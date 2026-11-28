@@ -1045,6 +1045,9 @@ fun DashboardScreen(
                                     onOpenCustomerListPage = { request ->
                                         activeBerandaListPage = request
                                     },
+                                    onOpenCustomerDetail = { customer ->
+                                        showDetailDialogForCustomer = customer
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -4569,11 +4572,26 @@ fun DashboardScreen(
                                 color = Color(0xFFD32F2F)
                             )
                             // Baris 1: Tunggakan Pokok, Tunggakan Bunga, Penalty (Denda) (3 kolom)
-                            val extraColsForHp = customer.extraColumns
-                            val hpPairs = extraColsForHp.split("||").mapNotNull {
-                                val parts = it.split("::")
-                                if (parts.size >= 2) parts[0].trim() to parts[1].trim() else null
-                            }.toMap()
+                            val hpPairs = remember(customer.extraColumns, monitoringMatchedCustomer?.extraColumns, resolvedMasterCustomer?.extraColumns) {
+                                val combined = mutableMapOf<String, String>()
+                                listOf(
+                                    monitoringMatchedCustomer?.extraColumns,
+                                    resolvedMasterCustomer?.extraColumns,
+                                    customer.extraColumns
+                                ).forEach { rawCols ->
+                                    rawCols?.split("||")?.forEach { entry ->
+                                        val parts = entry.split("::")
+                                        if (parts.size >= 2) {
+                                            val k = parts[0].trim()
+                                            val v = parts[1].trim()
+                                            if (k.isNotBlank() && v.isNotBlank()) {
+                                                combined[k] = v
+                                            }
+                                        }
+                                    }
+                                }
+                                combined.toMap()
+                            }
                             val noHp1 = hpPairs["No HP 1"] ?: ""
                             val noHp2 = hpPairs["No HP 2"] ?: ""
 
@@ -4903,8 +4921,11 @@ fun DashboardScreen(
                             IconButton(
                                 onClick = {
                                     val numbers = mutableListOf<String>()
-                                    val extraCols = customer.extraColumns
-                                    if (extraCols.isNotBlank()) {
+                                    listOfNotNull(
+                                        customer.extraColumns.takeIf { it.isNotBlank() },
+                                        monitoringMatchedCustomer?.extraColumns?.takeIf { it.isNotBlank() },
+                                        resolvedMasterCustomer?.extraColumns?.takeIf { it.isNotBlank() }
+                                    ).forEach { extraCols ->
                                         val listPairs = extraCols.split("||").mapNotNull {
                                             val p = it.split("::")
                                             if (p.size >= 2) p[0].trim() to p[1].trim() else null

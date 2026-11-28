@@ -76,7 +76,8 @@ import kotlinx.coroutines.withContext
 
 enum class BerandaListFilterType {
     KUALITAS,
-    SEGMEN
+    SEGMEN,
+    REALISASI
 }
 
 data class BerandaCustomerListPageRequest(
@@ -88,6 +89,7 @@ data class BerandaCustomerListPageRequest(
 
 private enum class BerandaListSortOption(val key: String, val label: String) {
     OS_DESC("os_desc", "OS Terbesar"),
+    PLAFOND_DESC("plafond_desc", "Plafond"),
     TUNGGAKAN_DESC("tgk_desc", "Tunggakan"),
     UMUR_TGK_DESC("umur_desc", "Umur Tgk"),
     NAMA_ASC("nama_asc", "Nama A-Z")
@@ -97,6 +99,7 @@ private data class ProcessedBerandaCustomerList(
     val categoryCount: Int = 0,
     val filteredCustomers: List<CustomerEntity> = emptyList(),
     val totalOs: Double = 0.0,
+    val totalPlafond: Double = 0.0,
     val totalTunggakan: Double = 0.0
 )
 
@@ -108,12 +111,19 @@ fun BerandaFilteredCustomerListPage(
     onCustomerClick: (CustomerEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isRealisasi = request.filterType == BerandaListFilterType.REALISASI
     val isUrgentKolek = request.filterType == BerandaListFilterType.KUALITAS &&
         (request.filterValue.equals("SML", ignoreCase = true) || request.filterValue.equals("NPL", ignoreCase = true))
 
     var searchQuery by remember(request.filterType, request.filterValue, request.scopeLabel) { mutableStateOf("") }
     var sortOption by remember(request.filterType, request.filterValue, request.scopeLabel) {
-        mutableStateOf(if (isUrgentKolek) BerandaListSortOption.TUNGGAKAN_DESC else BerandaListSortOption.OS_DESC)
+        mutableStateOf(
+            when {
+                isRealisasi -> BerandaListSortOption.PLAFOND_DESC
+                isUrgentKolek -> BerandaListSortOption.TUNGGAKAN_DESC
+                else -> BerandaListSortOption.OS_DESC
+            }
+        )
     }
 
     val (accentColor, badgeBgColor, badgeBorderColor) = remember(request.filterType, request.filterValue) {
@@ -130,23 +140,23 @@ fun BerandaFilteredCustomerListPage(
     }
 
     val pageTitle = remember(request.filterType, request.filterValue) {
-        if (request.filterType == BerandaListFilterType.KUALITAS) {
-            "Nasabah ${request.filterValue}"
-        } else {
-            "Segmen ${request.filterValue}"
+        when (request.filterType) {
+            BerandaListFilterType.KUALITAS -> "Nasabah ${request.filterValue}"
+            BerandaListFilterType.SEGMEN -> "Segmen ${request.filterValue}"
+            BerandaListFilterType.REALISASI -> "Realisasi ${request.filterValue}"
         }
     }
 
     val categoryTagLabel = remember(request.filterType, request.filterValue) {
-        if (request.filterType == BerandaListFilterType.KUALITAS) {
-            when (request.filterValue.uppercase()) {
+        when (request.filterType) {
+            BerandaListFilterType.KUALITAS -> when (request.filterValue.uppercase()) {
                 "LANCAR" -> "Kolektibilitas 1 (Lancar)"
                 "SML" -> "Dalam Perhatian Khusus"
                 "NPL" -> "Kurang Lancar, Diragukan & Macet"
                 else -> "Kualitas Kredit"
             }
-        } else {
-            "Daftar Nasabah Segmen"
+            BerandaListFilterType.SEGMEN -> "Daftar Nasabah Segmen"
+            BerandaListFilterType.REALISASI -> "Daftar Debitur Realisasi Kredit"
         }
     }
 
@@ -177,6 +187,7 @@ fun BerandaFilteredCustomerListPage(
                 BerandaListFilterType.SEGMEN -> request.customers.filter { cust ->
                     cust.segmen.trim().uppercase().ifBlank { "LAINNYA" } == targetValueUpper
                 }
+                BerandaListFilterType.REALISASI -> request.customers
             }
 
             val q = searchQuery.trim()
@@ -200,6 +211,11 @@ fun BerandaFilteredCustomerListPage(
                         .thenByDescending { it.totalTunggakan }
                         .thenBy { it.namaNasabah.lowercase() }
                 )
+                BerandaListSortOption.PLAFOND_DESC -> filtered.sortedWith(
+                    compareByDescending<CustomerEntity> { it.plafond }
+                        .thenByDescending { it.osPinjaman }
+                        .thenBy { it.namaNasabah.lowercase() }
+                )
                 BerandaListSortOption.TUNGGAKAN_DESC -> filtered.sortedWith(
                     compareByDescending<CustomerEntity> { it.totalTunggakan }
                         .thenByDescending { it.osPinjaman }
@@ -217,6 +233,7 @@ fun BerandaFilteredCustomerListPage(
                 categoryCount = categoryMatched.size,
                 filteredCustomers = sorted,
                 totalOs = sorted.sumOf { it.osPinjaman },
+                totalPlafond = sorted.sumOf { it.plafond },
                 totalTunggakan = sorted.sumOf { it.totalTunggakan }
             )
         }
@@ -350,14 +367,14 @@ fun BerandaFilteredCustomerListPage(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Total OS Pinjaman",
+                                    text = if (isRealisasi) "Total Realisasi" else "Total OS Pinjaman",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color.White.copy(alpha = 0.82f)
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Rp ${formatDoubleClean(processedState.totalOs, formatter)}",
+                                    text = "Rp ${formatDoubleClean(if (isRealisasi) processedState.totalPlafond else processedState.totalOs, formatter)}",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
@@ -366,7 +383,7 @@ fun BerandaFilteredCustomerListPage(
                                 )
                             }
 
-                            if (processedState.totalTunggakan > 0.0) {
+                            if (!isRealisasi && processedState.totalTunggakan > 0.0) {
                                 Column(
                                     horizontalAlignment = Alignment.End,
                                     modifier = Modifier.padding(end = 12.dp)
@@ -383,6 +400,26 @@ fun BerandaFilteredCustomerListPage(
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFFFEF08A),
+                                        maxLines = 1
+                                    )
+                                }
+                            } else if (isRealisasi) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier.padding(end = 12.dp)
+                                ) {
+                                    Text(
+                                        text = "Posisi OS",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color(0xFFBAE6FD)
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = "Rp ${formatDoubleClean(processedState.totalOs, formatter)}",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFE0F2FE),
                                         maxLines = 1
                                     )
                                 }
@@ -657,6 +694,7 @@ fun BerandaFilteredCustomerListPage(
                                         index = idx + 1,
                                         customer = customer,
                                         showMantri = request.scopeLabel.equals("Unit", ignoreCase = true),
+                                        isRealisasiMode = isRealisasi,
                                         accentColor = accentColor,
                                         badgeBgColor = badgeBgColor,
                                         badgeBorderColor = badgeBorderColor,
@@ -691,6 +729,7 @@ private fun BerandaFilteredCustomerCard(
     index: Int,
     customer: CustomerEntity,
     showMantri: Boolean,
+    isRealisasiMode: Boolean,
     accentColor: Color,
     badgeBgColor: Color,
     badgeBorderColor: Color,
@@ -826,6 +865,21 @@ private fun BerandaFilteredCustomerCard(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
+                    if (isRealisasiMode && customer.tglReal.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFEFF6FF),
+                            border = BorderStroke(0.8.dp, Color(0xFFBFDBFE))
+                        ) {
+                            Text(
+                                text = "Real: ${customer.tglReal.trim()}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1D4ED8),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (customer.umurTgk > 0) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -844,21 +898,38 @@ private fun BerandaFilteredCustomerCard(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "Rp ${formatDoubleClean(customer.osPinjaman, formatter)}",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF0F172A),
-                        maxLines = 1
-                    )
-                    if (customer.totalTunggakan > 0.0) {
+                    if (isRealisasiMode) {
                         Text(
-                            text = "Tgk Rp ${formatDoubleClean(customer.totalTunggakan, formatter)}",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFBE123C),
+                            text = "Plafond Rp ${formatDoubleClean(customer.plafond, formatter)}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF005FAF),
                             maxLines = 1
                         )
+                        Text(
+                            text = "OS Rp ${formatDoubleClean(customer.osPinjaman, formatter)}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF475569),
+                            maxLines = 1
+                        )
+                    } else {
+                        Text(
+                            text = "Rp ${formatDoubleClean(customer.osPinjaman, formatter)}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0F172A),
+                            maxLines = 1
+                        )
+                        if (customer.totalTunggakan > 0.0) {
+                            Text(
+                                text = "Tgk Rp ${formatDoubleClean(customer.totalTunggakan, formatter)}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFBE123C),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

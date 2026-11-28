@@ -68,6 +68,8 @@ data class RealisasiNetMetrics(
 data class MonthlyRealisasiSnapshot(
     val unit: RealisasiNetMetrics = RealisasiNetMetrics(),
     val byMantri: Map<String, RealisasiNetMetrics> = emptyMap(),
+    val unitCustomers: List<com.example.data.model.CustomerEntity> = emptyList(),
+    val byMantriCustomers: Map<String, List<com.example.data.model.CustomerEntity>> = emptyMap(),
     val hasData: Boolean = false
 )
 
@@ -1108,6 +1110,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 var unitNet = 0.0
                 var unitDeb = 0
                 val mantriAcc = mutableMapOf<String, Triple<Double, Double, Int>>()
+                val mantriCustAcc = mutableMapOf<String, MutableList<CustomerEntity>>()
 
                 for (cust in realizedInMonth) {
                     val realAmt = cust.plafond
@@ -1132,6 +1135,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     } else {
                         Triple(old.first + realAmt, old.second + netAmt, old.third + 1)
                     }
+                    mantriCustAcc.getOrPut(targetName) { mutableListOf() }.add(cust)
                 }
 
                 resultMap[yr * 100 + mo] = MonthlyRealisasiSnapshot(
@@ -1147,6 +1151,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             debtors = t.third
                         )
                     },
+                    unitCustomers = realizedInMonth,
+                    byMantriCustomers = mantriCustAcc.mapValues { it.value.toList() },
                     hasData = unitDeb > 0
                 )
             }

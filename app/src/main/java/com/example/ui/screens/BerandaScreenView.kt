@@ -156,7 +156,8 @@ private data class MonthlyRealisasiPoint(
     val realisasi: Double,
     val netDisburs: Double,
     val debtors: Int,
-    val hasData: Boolean
+    val hasData: Boolean,
+    val customers: List<CustomerEntity> = emptyList()
 )
 
 private data class MonthlyKolekTrendPoint(
@@ -212,6 +213,20 @@ private enum class PantauanCategory(
         accentColor = Color(0xFFBE123C),
         containerColor = Color(0xFFFFF1F2),
         borderColor = Color(0xFFFECDD3)
+    ),
+    NEW_SML(
+        title = "New SML",
+        subtitle = "Nasabah dengan kolek bulan lalu Lancar yang hari ini menjadi SML",
+        accentColor = Color(0xFFD97706),
+        containerColor = Color(0xFFFFFBEB),
+        borderColor = Color(0xFFFDE68A)
+    ),
+    NEW_NPL(
+        title = "New NPL",
+        subtitle = "Nasabah dengan kolek bulan lalu SML yang hari ini menjadi NPL",
+        accentColor = Color(0xFF9F1239),
+        containerColor = Color(0xFFFFF1F2),
+        borderColor = Color(0xFFFDA4AF)
     )
 }
 
@@ -219,13 +234,15 @@ private data class BerandaAlertCustomerItem(
     val namaNasabah: String,
     val noRekening: String,
     val kolek: String,
+    val kolekBulanLalu: String = "",
     val osPinjaman: Double,
     val totalTunggakan: Double,
     val saldoTabungan: Double,
     val umurTunggakanHari: Int,
     val lamaPinjamanBulan: Int?,
     val namaMantri: String,
-    val segmen: String
+    val segmen: String,
+    val customer: CustomerEntity
 )
 
 private data class BerandaAlertCategoryData(
@@ -275,6 +292,8 @@ private data class BerandaPortfolioDerived(
     val tusimData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val tucilData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val tunggakanUnder6Data: BerandaAlertCategoryData = BerandaAlertCategoryData(),
+    val newSmlData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
+    val newNplData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val notificationCustomers: List<BerandaNotificationCustomerItem> = emptyList()
 )
 
@@ -282,8 +301,10 @@ private class BerandaPortfolioCacheEntry(
     val monitoring: List<CustomerEntity>,
     val daily: List<CustomerEntity>,
     val akhir: List<CustomerEntity>,
+    val bulanLalu: List<CustomerEntity>,
     val kelolaanCustomers: List<CustomerEntity>,
     val dailyDataMap: Map<String, CustomerEntity>,
+    val priorMonthLw321KolekMap: Map<String, String>,
     val di319Rows: List<com.example.data.model.Di319Row>,
     val kunjunganKeys: Set<String>,
     val loggedInPN: String,
@@ -309,6 +330,7 @@ fun BerandaScreenView(
     onOpenLogin: () -> Unit,
     onOpenUpdateDialog: () -> Unit,
     onOpenCustomerListPage: (BerandaCustomerListPageRequest) -> Unit,
+    onOpenCustomerDetail: (CustomerEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -339,7 +361,9 @@ fun BerandaScreenView(
     val monitoringCustomers by viewModel.monitoringCustomers.collectAsState()
     val dailyCustomers by viewModel.dailyCustomers.collectAsState()
     val akhirBulanCustomers by viewModel.akhirBulanCustomers.collectAsState()
+    val bulanLaluCustomers by viewModel.bulanLaluCustomers.collectAsState()
     val dailyDataMap by viewModel.dailyDataMap.collectAsState()
+    val priorMonthLw321KolekMap by viewModel.priorMonthLw321KolekMap.collectAsState()
     val di319Rows by viewModel.di319Rows.collectAsState()
     val kunjunganKeys by viewModel.kunjunganKeys.collectAsState()
     val activeVisitDateStr by viewModel.activeVisitDateStr.collectAsState()
@@ -356,6 +380,9 @@ fun BerandaScreenView(
         }
         if (summaryAkhirBulan.debtors == 0) {
             viewModel.loadSummaryForPeriod("AKHIR_BULAN")
+        }
+        if (summaryBulanLalu.debtors == 0 && bulanLaluCustomers.isEmpty()) {
+            viewModel.loadSummaryForPeriod("BULAN_LALU")
         }
     }
 
@@ -614,6 +641,16 @@ fun BerandaScreenView(
             }?.value
         }
 
+        fun findMantriRealisasiCustomers(map: Map<String, List<CustomerEntity>>): List<CustomerEntity> {
+            if (loggedInPN.isBlank() || map.isEmpty()) return emptyList()
+            return map.entries.firstOrNull { entry ->
+                val keyClean = cleanMantriNameOnly(entry.key)
+                keyClean.equals(targetCleanName, ignoreCase = true) ||
+                    entry.key.contains(displayName, ignoreCase = true) ||
+                    (cleanPnDigits.isNotBlank() && entry.key.contains(cleanPnDigits))
+            }?.value ?: emptyList()
+        }
+
         val monthCount = realisasiPeriodMonths.coerceIn(3, 12)
         (-(monthCount - 1)..0).map { offset ->
             val totalMonths = endYear * 12 + (endMonth - 1) + offset
@@ -627,6 +664,12 @@ fun BerandaScreenView(
                 snapshot?.unit ?: RealisasiNetMetrics()
             }
 
+            val monthCustomers = if (effectiveScope == BerandaScope.KELOLAAN) {
+                snapshot?.byMantriCustomers?.let { findMantriRealisasiCustomers(it) }.orEmpty()
+            } else {
+                snapshot?.unitCustomers.orEmpty()
+            }
+
             MonthlyRealisasiPoint(
                 monthNumber = mo,
                 yearNumber = yr,
@@ -635,7 +678,8 @@ fun BerandaScreenView(
                 realisasi = metrics.realisasi,
                 netDisburs = metrics.netDisburs,
                 debtors = metrics.debtors,
-                hasData = metrics.debtors > 0 || metrics.realisasi > 0.0
+                hasData = metrics.debtors > 0 || metrics.realisasi > 0.0,
+                customers = monthCustomers
             )
         }
     }
@@ -774,8 +818,10 @@ fun BerandaScreenView(
         monitoringCustomers,
         dailyCustomers,
         akhirBulanCustomers,
+        bulanLaluCustomers,
         kelolaanCustomers,
         dailyDataMap,
+        priorMonthLw321KolekMap,
         di319Rows,
         kunjunganKeys,
         loggedInPN,
@@ -788,8 +834,10 @@ fun BerandaScreenView(
             cached.monitoring === monitoringCustomers &&
             cached.daily === dailyCustomers &&
             cached.akhir === akhirBulanCustomers &&
+            cached.bulanLalu === bulanLaluCustomers &&
             cached.kelolaanCustomers === kelolaanCustomers &&
             cached.dailyDataMap === dailyDataMap &&
+            cached.priorMonthLw321KolekMap === priorMonthLw321KolekMap &&
             cached.di319Rows === di319Rows &&
             cached.kunjunganKeys == kunjunganKeys &&
             cached.loggedInPN == loggedInPN &&
@@ -808,8 +856,10 @@ fun BerandaScreenView(
         monitoringCustomers,
         dailyCustomers,
         akhirBulanCustomers,
+        bulanLaluCustomers,
         kelolaanCustomers,
         dailyDataMap,
+        priorMonthLw321KolekMap,
         di319Rows,
         kunjunganKeys,
         loggedInPN,
@@ -870,6 +920,27 @@ fun BerandaScreenView(
                     .ifEmpty { monitoringCustomers }
             }
 
+            val blnLaluKolekByKey = HashMap<String, String>(bulanLaluCustomers.size * 3)
+            for (b in bulanLaluCustomers) {
+                val bk = b.kolek.trim()
+                if (bk.isBlank()) continue
+                val rawRek = b.noRekening.trim()
+                val cleanRek = rawRek.filter { it.isDigit() }
+                val noZeroRek = cleanRek.trimStart('0')
+                val fmt15 = com.example.data.network.SpreadsheetService.formatRekening15(rawRek)
+                val rawCif = b.cif.trim().uppercase()
+                val normCif = normalizeBerandaCif(b.cif)
+                if (rawRek.isNotBlank()) blnLaluKolekByKey.putIfAbsent(rawRek, bk)
+                if (cleanRek.isNotBlank()) blnLaluKolekByKey.putIfAbsent(cleanRek, bk)
+                if (noZeroRek.isNotBlank()) blnLaluKolekByKey.putIfAbsent(noZeroRek, bk)
+                if (fmt15.isNotBlank()) blnLaluKolekByKey.putIfAbsent(fmt15, bk)
+                if (rawCif.isNotBlank()) blnLaluKolekByKey.putIfAbsent(rawCif, bk)
+                if (normCif.isNotBlank()) {
+                    blnLaluKolekByKey.putIfAbsent(normCif, bk)
+                    blnLaluKolekByKey.putIfAbsent("CIF-$normCif", bk)
+                }
+            }
+
             val savingsMaxByNormCif = HashMap<String, Double>(di319Rows.size)
             for (row in di319Rows) {
                 val norm = normalizeBerandaCif(row.cif)
@@ -897,12 +968,26 @@ fun BerandaScreenView(
             var tg6Count = 0
             val tg6List = mutableListOf<BerandaAlertCustomerItem>()
 
+            var newSmlOs = 0.0
+            var newSmlCount = 0
+            val newSmlList = mutableListOf<BerandaAlertCustomerItem>()
+
+            var newNplOs = 0.0
+            var newNplCount = 0
+            val newNplList = mutableListOf<BerandaAlertCustomerItem>()
+
             val seenNotifKeys = HashSet<String>()
             val notifResult = mutableListOf<BerandaNotificationCustomerItem>()
 
             for (cust in segmenSource) {
+                val rawRek = cust.noRekening.trim()
+                val cleanRek = rawRek.replace("-", "").replace(".", "").trim()
+                val mainCust = mainByRek[rawRek]
+                    ?: mainByRek[cleanRek]
+                    ?: (if (cust.cif.isNotBlank()) mainByCif[cust.cif.trim().uppercase()] else null)
+
                 val dailyCust = resolveBerandaDailyCustomer(cust, dailyDataMap)
-                val resolvedCust = if (dailyCust != null) {
+                val baseCust = if (dailyCust != null) {
                     cust.copy(
                         kolek = dailyCust.kolek.ifBlank { cust.kolek },
                         osPinjaman = dailyCust.osPinjaman,
@@ -913,6 +998,15 @@ fun BerandaScreenView(
                     )
                 } else {
                     cust
+                }
+                val resolvedCust = if (mainCust != null) {
+                    baseCust.copy(
+                        alamat = baseCust.alamat.ifBlank { mainCust.alamat },
+                        kolekBlnLalu = baseCust.kolekBlnLalu.ifBlank { mainCust.kolekBlnLalu },
+                        extraColumns = baseCust.extraColumns.ifBlank { mainCust.extraColumns }
+                    )
+                } else {
+                    baseCust
                 }
                 resolvedCustomers.add(resolvedCust)
 
@@ -932,8 +1026,29 @@ fun BerandaScreenView(
                 val savingsSaldo = if (normCif.isNotBlank()) savingsMaxByNormCif[normCif] ?: 0.0 else 0.0
                 val mantriLabel = cleanMantriNameOnly(cust.namaMantri).ifBlank { cust.namaMantri.trim() }
 
+                val digitsRek = rawRek.filter { it.isDigit() }
+                val noZeroRek = digitsRek.trimStart('0')
+                val fmt15Rek = com.example.data.network.SpreadsheetService.formatRekening15(rawRek)
+                val rawCifUpper = cust.cif.trim().uppercase()
+
+                val rawBlnLaluKolek = (blnLaluKolekByKey[rawRek]
+                    ?: (if (digitsRek.isNotBlank()) blnLaluKolekByKey[digitsRek] else null)
+                    ?: (if (noZeroRek.isNotBlank()) blnLaluKolekByKey[noZeroRek] else null)
+                    ?: (if (fmt15Rek.isNotBlank()) blnLaluKolekByKey[fmt15Rek] else null)
+                    ?: (if (rawCifUpper.isNotBlank()) blnLaluKolekByKey[rawCifUpper] else null)
+                    ?: (if (normCif.isNotBlank()) blnLaluKolekByKey[normCif] ?: blnLaluKolekByKey["CIF-$normCif"] else null)
+                    ?: resolvedCust.kolekBlnLalu.takeIf { it.isNotBlank() }
+                    ?: mainCust?.kolekBlnLalu?.takeIf { it.isNotBlank() }
+                    ?: priorMonthLw321KolekMap[rawRek]
+                    ?: (if (digitsRek.isNotBlank()) priorMonthLw321KolekMap[digitsRek] else null)
+                    ?: (if (noZeroRek.isNotBlank()) priorMonthLw321KolekMap[noZeroRek] else null)
+                    ?: (if (fmt15Rek.isNotBlank()) priorMonthLw321KolekMap[fmt15Rek] else null)
+                    ?: (if (rawCifUpper.isNotBlank()) priorMonthLw321KolekMap[rawCifUpper] else null)
+                    ?: (if (normCif.isNotBlank()) priorMonthLw321KolekMap[normCif] ?: priorMonthLw321KolekMap["CIF-$normCif"] else null)
+                    ?: "").trim()
+
                 val rawTglReal = cust.tglReal.ifBlank {
-                    cust.extraColumns.split("||")
+                    resolvedCust.extraColumns.split("||")
                         .firstOrNull { part ->
                             part.startsWith("Tgl Real::", ignoreCase = true) ||
                                 part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
@@ -946,16 +1061,18 @@ fun BerandaScreenView(
                 val elapsedMonths = DateTenorUtils.monthsElapsedSince(rawTglReal, nowDate)
 
                 fun buildAlertItem(): BerandaAlertCustomerItem = BerandaAlertCustomerItem(
-                    namaNasabah = cust.namaNasabah.trim().ifBlank { "Tanpa Nama" },
-                    noRekening = cust.noRekening.trim(),
+                    namaNasabah = resolvedCust.namaNasabah.trim().ifBlank { "Tanpa Nama" },
+                    noRekening = resolvedCust.noRekening.trim(),
                     kolek = currentKolek.trim().ifBlank { "-" },
+                    kolekBulanLalu = rawBlnLaluKolek,
                     osPinjaman = currentOs,
                     totalTunggakan = currentTunggakan,
                     saldoTabungan = savingsSaldo,
                     umurTunggakanHari = currentUmurTgk,
                     lamaPinjamanBulan = elapsedMonths,
                     namaMantri = mantriLabel,
-                    segmen = cust.segmen.trim()
+                    segmen = resolvedCust.segmen.trim(),
+                    customer = resolvedCust
                 )
 
                 if (currentTunggakan > 0.0) {
@@ -978,6 +1095,18 @@ fun BerandaScreenView(
                     tg6Os += currentOs
                     tg6Count++
                     tg6List.add(buildAlertItem())
+                }
+
+                val prevKolekGroup = classifyBerandaKolekGroup(rawBlnLaluKolek)
+                val currKolekGroup = classifyBerandaKolekGroup(currentKolek)
+                if (prevKolekGroup == "LANCAR" && currKolekGroup == "SML") {
+                    newSmlOs += currentOs
+                    newSmlCount++
+                    newSmlList.add(buildAlertItem())
+                } else if (prevKolekGroup == "SML" && currKolekGroup == "NPL") {
+                    newNplOs += currentOs
+                    newNplCount++
+                    newNplList.add(buildAlertItem())
                 }
 
                 // Notification evaluation (within active scope)
@@ -1069,6 +1198,14 @@ fun BerandaScreenView(
                     summary = UnitSummaryData(os = tg6Os, debtors = tg6Count),
                     customers = tg6List.sortedWith(itemComparator)
                 ),
+                newSmlData = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = newSmlOs, debtors = newSmlCount),
+                    customers = newSmlList.sortedWith(itemComparator)
+                ),
+                newNplData = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = newNplOs, debtors = newNplCount),
+                    customers = newNplList.sortedWith(itemComparator)
+                ),
                 notificationCustomers = sortedNotifications
             )
         }
@@ -1077,8 +1214,10 @@ fun BerandaScreenView(
             monitoring = monitoringCustomers,
             daily = dailyCustomers,
             akhir = akhirBulanCustomers,
+            bulanLalu = bulanLaluCustomers,
             kelolaanCustomers = kelolaanCustomers,
             dailyDataMap = dailyDataMap,
+            priorMonthLw321KolekMap = priorMonthLw321KolekMap,
             di319Rows = di319Rows,
             kunjunganKeys = kunjunganKeys,
             loggedInPN = loggedInPN,
@@ -1095,9 +1234,13 @@ fun BerandaScreenView(
     val tusimData = portfolioDerived.tusimData
     val tucilData = portfolioDerived.tucilData
     val tunggakanUnder6Data = portfolioDerived.tunggakanUnder6Data
+    val newSmlData = portfolioDerived.newSmlData
+    val newNplData = portfolioDerived.newNplData
     val tusimSummary = tusimData.summary
     val tucilSummary = tucilData.summary
     val tunggakanUnder6Summary = tunggakanUnder6Data.summary
+    val newSmlSummary = newSmlData.summary
+    val newNplSummary = newNplData.summary
     val notificationCustomers = portfolioDerived.notificationCustomers
 
     val bellBadgeCount = notificationCustomers.size +
@@ -1178,7 +1321,7 @@ fun BerandaScreenView(
                             contentDescription = "Logo MONBER!",
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier
-                                .height(72.dp)
+                                .height(78.dp)
                                 .aspectRatio(80f / 64f, matchHeightConstraintsFirst = true)
                         )
                         Text(
@@ -1806,6 +1949,42 @@ fun BerandaScreenView(
                             .testTag("beranda_card_tunggakan_under_6")
                     )
                 }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BerandaAlertMiniCard(
+                        title = "New SML",
+                        osText = formatFullIdr(newSmlSummary.os, formatter),
+                        debText = formatter.format(newSmlSummary.debtors),
+                        hasDebtors = newSmlSummary.debtors > 0,
+                        accentColor = PantauanCategory.NEW_SML.accentColor,
+                        containerColor = PantauanCategory.NEW_SML.containerColor,
+                        borderColor = PantauanCategory.NEW_SML.borderColor,
+                        onClick = { activePantauanCategory = PantauanCategory.NEW_SML },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("beranda_card_new_sml")
+                    )
+                    BerandaAlertMiniCard(
+                        title = "New NPL",
+                        osText = formatFullIdr(newNplSummary.os, formatter),
+                        debText = formatter.format(newNplSummary.debtors),
+                        hasDebtors = newNplSummary.debtors > 0,
+                        accentColor = PantauanCategory.NEW_NPL.accentColor,
+                        containerColor = PantauanCategory.NEW_NPL.containerColor,
+                        borderColor = PantauanCategory.NEW_NPL.borderColor,
+                        onClick = { activePantauanCategory = PantauanCategory.NEW_NPL },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("beranda_card_new_npl")
+                    )
+                }
             }
 
             // Realisasi & Netdisburse Section Header
@@ -1899,6 +2078,16 @@ fun BerandaScreenView(
                 selectedMonthIndex = selectedChartMonthIndex,
                 onSelectMonthIndex = { idx ->
                     selectedChartMonthIndex = if (selectedChartMonthIndex == idx) -1 else idx
+                },
+                onOpenMonthCustomers = { pt ->
+                    onOpenCustomerListPage(
+                        BerandaCustomerListPageRequest(
+                            filterType = BerandaListFilterType.REALISASI,
+                            filterValue = pt.fullLabel,
+                            scopeLabel = effectiveScope.label,
+                            customers = pt.customers
+                        )
+                    )
                 },
                 scopeLabel = effectiveScope.label,
                 formatter = formatter
@@ -2045,12 +2234,15 @@ fun BerandaScreenView(
             PantauanCategory.TUSIM -> tusimData
             PantauanCategory.TUCIL -> tucilData
             PantauanCategory.TUNGGAKAN_UNDER_6 -> tunggakanUnder6Data
+            PantauanCategory.NEW_SML -> newSmlData
+            PantauanCategory.NEW_NPL -> newNplData
         }
         PantauanNasabahBottomSheet(
             category = category,
             data = categoryData,
             scopeLabel = effectiveScope.label,
             formatter = formatter,
+            onCustomerClick = { customer -> onOpenCustomerDetail(customer) },
             onDismiss = { activePantauanCategory = null }
         )
     }
@@ -2063,6 +2255,7 @@ private fun RealisasiBarChartCard(
     onSelectPeriodMonths: (Int) -> Unit,
     selectedMonthIndex: Int,
     onSelectMonthIndex: (Int) -> Unit,
+    onOpenMonthCustomers: (MonthlyRealisasiPoint) -> Unit,
     scopeLabel: String,
     formatter: NumberFormat
 ) {
@@ -2325,25 +2518,50 @@ private fun RealisasiBarChartCard(
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = Color.Black.copy(alpha = 0.24f),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .then(
+                                    if (pt.hasData) {
+                                        Modifier
+                                            .clickable { onOpenMonthCustomers(pt) }
+                                            .testTag("chart_popup_view_debtors_btn")
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
-                            Text(
-                                text = if (pt.hasData) {
-                                    "${pt.fullLabel} (${formatter.format(pt.debtors)} Debitur): Realisasi ${formatFullIdr(pt.realisasi, formatter)} • Netdisburs ${formatSignedFullIdr(pt.netDisburs, formatter)}"
-                                } else {
-                                    "${pt.fullLabel}: Belum ada realisasi tercatat"
-                                },
-                                fontSize = 9.5.sp,
-                                lineHeight = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (pt.hasData) {
+                                        "${pt.fullLabel} (${formatter.format(pt.debtors)} Debitur): Realisasi ${formatFullIdr(pt.realisasi, formatter)} • Netdisburs ${formatSignedFullIdr(pt.netDisburs, formatter)}"
+                                    } else {
+                                        "${pt.fullLabel}: Belum ada realisasi tercatat"
+                                    },
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White,
+                                    textAlign = if (pt.hasData) TextAlign.Start else TextAlign.Center,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (pt.hasData) {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Lihat daftar debitur",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -3227,6 +3445,7 @@ private fun PantauanNasabahBottomSheet(
     data: BerandaAlertCategoryData,
     scopeLabel: String,
     formatter: NumberFormat,
+    onCustomerClick: (CustomerEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     var searchQuery by remember(category, scopeLabel) { mutableStateOf("") }
@@ -3562,6 +3781,7 @@ private fun PantauanNasabahBottomSheet(
                             item = item,
                             showMantriName = scopeLabel.equals("Unit", ignoreCase = true),
                             formatter = formatter,
+                            onClick = { requestDismiss { onCustomerClick(item.customer) } },
                             modifier = Modifier
                                 .animateItem()
                                 .testTag("beranda_pantauan_sheet_item_$idx")
@@ -3590,6 +3810,7 @@ private fun PantauanCustomerCard(
     item: BerandaAlertCustomerItem,
     showMantriName: Boolean,
     formatter: NumberFormat,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val metaParts = buildList {
@@ -3608,10 +3829,15 @@ private fun PantauanCustomerCard(
             val ageText = item.lamaPinjamanBulan?.let { "$it bln" } ?: "<6 bln"
             if (item.umurTunggakanHari > 0) "Usia Pinjaman: $ageText • Tgk ${item.umurTunggakanHari} hr" else "Usia Pinjaman: $ageText"
         }
+        PantauanCategory.NEW_SML -> "Bln Lalu: ${item.kolekBulanLalu.ifBlank { "Lancar" }} ➔ Hari Ini: ${item.kolek}"
+        PantauanCategory.NEW_NPL -> "Bln Lalu: ${item.kolekBulanLalu.ifBlank { "SML" }} ➔ Hari Ini: ${item.kolek}"
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFFF8FAFC),
         border = BorderStroke(1.dp, Color(0xFFE2E8F0))
@@ -3699,6 +3925,13 @@ private fun PantauanCustomerCard(
                     maxLines = 1
                 )
             }
+
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = "Lihat detail debitur",
+                tint = Color(0xFF94A3B8),
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -5063,7 +5296,7 @@ private fun BerandaAlertMiniCard(
 ) {
     Surface(
         modifier = modifier
-            .heightIn(min = 68.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
@@ -5072,9 +5305,9 @@ private fun BerandaAlertMiniCard(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 7.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .fillMaxWidth()
+                .padding(horizontal = 7.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -5104,8 +5337,6 @@ private fun BerandaAlertMiniCard(
                     verticalPadding = 1.5.dp
                 )
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = osText,
@@ -5140,6 +5371,18 @@ private fun resolveBerandaDailyCustomer(
         ?: (if (cleanRek.isNotBlank()) dailyMap[cleanRek] else null)
         ?: (if (noZeroRek.isNotBlank()) dailyMap[noZeroRek] else null)
         ?: (if (formatted15.isNotBlank()) dailyMap[formatted15] else null)
+}
+
+private fun classifyBerandaKolekGroup(kolek: String): String {
+    val k = kolek.trim().uppercase()
+    if (k.isBlank()) return ""
+    return when {
+        k == "KL" || k.contains("KURANG") || k == "D" || k.contains("DIRAGUKAN") ||
+            k == "M" || k.contains("MACET") || k == "3" || k == "4" || k == "5" || k == "NPL" -> "NPL"
+        k.startsWith("SML") || k.contains("DPK") || k == "2" -> "SML"
+        k == "L" || k == "LANCAR" || k == "1" || (k.contains("LANCAR") && !k.contains("KURANG")) -> "LANCAR"
+        else -> ""
+    }
 }
 
 private fun isNonLancarBerandaKolek(kolek: String): Boolean {
