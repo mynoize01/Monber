@@ -320,13 +320,57 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     // Independent Filter Mantri per Menu
     val filterMantriDashboard = MutableStateFlow("SEMUA")
 
-    // 12-Month Kolek & Tunggakan History for Customer Detail Dialog (from LW321 All Links)
-    private val monthlyLw321KolekCache = mutableMapOf<Int, Map<String, String>>()
-    private val monthlyLw321TunggakanCache = mutableMapOf<Int, Map<String, Double>>()
+    // 12-Month Kolek & Tunggakan History for Customer Detail Dialog & Pipeline Pinjaman (from LW321 All Links)
+    private val monthlyLw321KolekCache = java.util.concurrent.ConcurrentHashMap<Int, Map<String, String>>()
+    private val monthlyLw321TunggakanCache = java.util.concurrent.ConcurrentHashMap<Int, Map<String, Double>>()
+    val monthlyKolekHistoryByMonth = MutableStateFlow<Map<Int, Map<String, String>>>(emptyMap())
     val monthlyKolekHistory = MutableStateFlow<Map<Int, String>>(emptyMap())
     val monthlyTunggakanHistory = MutableStateFlow<Map<Int, Double?>>(emptyMap())
     val isMonthlyKolekLoading = MutableStateFlow(false)
+    private val isPrefetchingMonthlyHistory = MutableStateFlow(false)
     private var lastMonthlyHistoryCustomerKey: String = ""
+
+    private fun publishMonthlyKolekHistory() {
+        monthlyKolekHistoryByMonth.value = monthlyLw321KolekCache.entries.associate { it.key to it.value }
+    }
+
+    private fun buildHistoryMapsFromEntities(
+        list: List<com.example.data.model.CustomerEntity>
+    ): Pair<Map<String, String>, Map<String, Double>> {
+        val kolekMap = HashMap<String, String>(list.size * 4)
+        val tgkMap = HashMap<String, Double>(list.size * 4)
+        for (item in list) {
+            val k = item.kolek.trim()
+            val t = item.totalTunggakan
+            val keys = ArrayList<String>(7)
+            val rawRek = item.noRekening.trim()
+            if (rawRek.isNotBlank()) {
+                keys.add(rawRek)
+                val cleanRek = rawRek.filter { it.isDigit() }
+                if (cleanRek.isNotBlank()) {
+                    keys.add(cleanRek)
+                    val noZeroRek = cleanRek.trimStart('0')
+                    if (noZeroRek.isNotBlank()) keys.add(noZeroRek)
+                    if (cleanRek.length >= 15) keys.add(cleanRek.takeLast(15))
+                }
+                val fmt15 = SpreadsheetService.formatRekening15(rawRek)
+                if (fmt15.isNotBlank()) keys.add(fmt15)
+            }
+            val rawCif = item.cif.trim()
+            if (rawCif.isNotBlank()) {
+                val cleanCif = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                if (cleanCif.isNotBlank()) {
+                    keys.add(cleanCif)
+                    keys.add("CIF-$cleanCif")
+                }
+            }
+            for (key in keys) {
+                if (k.isNotBlank()) kolekMap.putIfAbsent(key, k)
+                tgkMap.putIfAbsent(key, t)
+            }
+        }
+        return kolekMap to tgkMap
+    }
 
     // Prior Month Kolek Map for Dashboard Kolek Downgrade & Upgrade (from LW321 All)
     val priorMonthLw321KolekMap = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -440,6 +484,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         if (prevUrl != trimmed) {
             monthlyLw321KolekCache.remove(month)
             monthlyLw321TunggakanCache.remove(month)
+            publishMonthlyKolekHistory()
         }
     }
 
@@ -898,6 +943,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         )
                         updatedKolek[m] = calculateKolekSummary(cachedRoomMonth)
                         updatedMantri[m] = calculateMantriSummaries(cachedRoomMonth)
+                        if (monthlyLw321KolekCache[m].isNullOrEmpty()) {
+                            val (derivedK, derivedT) = buildHistoryMapsFromEntities(cachedRoomMonth)
+                            if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
+                            if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
+                        }
                         changed = true
                         continue
                     }
@@ -920,6 +970,12 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             )
                             updatedKolek[m] = calculateKolekSummary(uniqueMonth)
                             updatedMantri[m] = calculateMantriSummaries(uniqueMonth)
+                            val (derivedK, derivedT) = buildHistoryMapsFromEntities(uniqueMonth)
+                            if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
+                            if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
+                            if (derivedK.isNotEmpty() || derivedT.isNotEmpty()) {
+                                repository.saveMonthlyHistory(m, derivedK, derivedT)
+                            }
                             changed = true
                         }
                     }
@@ -929,6 +985,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     dashboardMonthlySummary.value = updatedSummary
                     dashboardMonthlyKolekSummary.value = updatedKolek
                     dashboardMonthlyMantriSummary.value = updatedMantri
+                    publishMonthlyKolekHistory()
                     persistCurrentSummaries()
                 }
                 recomputeMonthlyRealisasiChartInternal(force = forceRefresh || changed)
@@ -1303,7 +1360,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 }
                 recomputeMonthlyRealisasiChartInternal()
 
-                // 4. Hydrate / migrate 12-month history caches from Room MonthlyHistoryDao
+                // 4. Hydrate / migrate 12-month history caches from Room MonthlyHistoryDao (or PERIOD_LW321_ALL_1..12)
                 val cachedHistoryMonths = repository.getCachedHistoryMonthsOnce()
                 for (m in 1..12) {
                     if (m in cachedHistoryMonths) {
@@ -1317,9 +1374,20 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             if (legacyKolek.isNotEmpty()) monthlyLw321KolekCache[m] = legacyKolek
                             if (legacyTgk.isNotEmpty()) monthlyLw321TunggakanCache[m] = legacyTgk
                             repository.saveMonthlyHistory(m, legacyKolek, legacyTgk)
+                        } else {
+                            val cachedPeriodMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
+                            if (cachedPeriodMonth.isNotEmpty()) {
+                                val (derivedK, derivedT) = buildHistoryMapsFromEntities(cachedPeriodMonth)
+                                if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
+                                if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
+                                if (derivedK.isNotEmpty() || derivedT.isNotEmpty()) {
+                                    repository.saveMonthlyHistory(m, derivedK, derivedT)
+                                }
+                            }
                         }
                     }
                 }
+                publishMonthlyKolekHistory()
             } catch (e: Exception) {
                 android.util.Log.e("CustomerViewModel", "Error loading Room cached datasets", e)
             }
@@ -1452,10 +1520,28 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         if (fetchedKolek.isNotEmpty()) monthlyLw321KolekCache[m] = fetchedKolek
                         if (fetchedTgk.isNotEmpty()) monthlyLw321TunggakanCache[m] = fetchedTgk
                         repository.saveMonthlyHistory(m, fetchedKolek, fetchedTgk)
+                        publishMonthlyKolekHistory()
                     }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("CustomerViewModel", "Prefetch failed for month $m", e)
+            }
+        }
+        publishMonthlyKolekHistory()
+    }
+
+    fun ensureMonthlyKolekHistoryLoaded(forceRefresh: Boolean = false) {
+        if (isPrefetchingMonthlyHistory.value && !forceRefresh) return
+        if (!forceRefresh && monthlyLw321KolekCache.size >= 12) {
+            publishMonthlyKolekHistory()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            isPrefetchingMonthlyHistory.value = true
+            try {
+                prefetchAllMonthlyKolek(forceRefresh = forceRefresh)
+            } finally {
+                isPrefetchingMonthlyHistory.value = false
             }
         }
     }
@@ -1570,6 +1656,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
                 monthlyKolekHistory.value = resultMap
                 monthlyTunggakanHistory.value = tunggakanResultMap
+                publishMonthlyKolekHistory()
             } catch (e: Exception) {
                 android.util.Log.e("CustomerViewModel", "Failed to load monthly customer history", e)
             } finally {
@@ -1595,6 +1682,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             if (roomKolek.isNotEmpty()) {
                 monthlyLw321KolekCache[month] = roomKolek
                 priorMonthLw321KolekMap.value = roomKolek
+                publishMonthlyKolekHistory()
                 return@launch
             }
 
@@ -1602,6 +1690,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             if (!legacyCached.isNullOrEmpty()) {
                 monthlyLw321KolekCache[month] = legacyCached
                 priorMonthLw321KolekMap.value = legacyCached
+                publishMonthlyKolekHistory()
                 repository.saveMonthlyHistory(month, legacyCached, LocalSummaryCache.loadMonthlyTunggakanMap(getApplication(), month).orEmpty())
                 return@launch
             }
@@ -1623,6 +1712,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 if (fetchedKolek.isNotEmpty()) {
                     monthlyLw321KolekCache[month] = fetchedKolek
                     priorMonthLw321KolekMap.value = fetchedKolek
+                    publishMonthlyKolekHistory()
                     repository.saveMonthlyHistory(month, fetchedKolek, fetchedTgk)
                 }
             }

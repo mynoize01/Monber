@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +35,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -44,8 +47,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -60,7 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,16 +71,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomerEntity
 import com.example.data.model.desa
+import com.example.data.util.DateTenorUtils
 import com.example.ui.components.LazyLoadingFooterRow
 import com.example.ui.components.rememberLazyPagedItems
 import java.text.NumberFormat
+import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 enum class BerandaListFilterType {
     KUALITAS,
     SEGMEN,
-    REALISASI
+    REALISASI,
+    PIPELINE
 }
 
 data class BerandaCustomerListPageRequest(
@@ -89,10 +95,17 @@ data class BerandaCustomerListPageRequest(
 
 private enum class BerandaListSortOption(val key: String, val label: String) {
     OS_DESC("os_desc", "OS Terbesar"),
+    SISA_ASC("sisa_asc", "Lunas Terdekat"),
     PLAFOND_DESC("plafond_desc", "Plafond"),
     TUNGGAKAN_DESC("tgk_desc", "Tunggakan"),
     UMUR_TGK_DESC("umur_desc", "Umur Tgk"),
     NAMA_ASC("nama_asc", "Nama A-Z")
+}
+
+private enum class PipelineSegmenFilter(val key: String, val label: String) {
+    SEMUA("semua", "Semua"),
+    KUR("kur", "KUR (12 Bln)"),
+    KUPEDES_KUPRA("kupedes_kupra", "Kupedes / Kupra (6 Bln)")
 }
 
 private data class ProcessedBerandaCustomerList(
@@ -112,14 +125,19 @@ fun BerandaFilteredCustomerListPage(
     modifier: Modifier = Modifier
 ) {
     val isRealisasi = request.filterType == BerandaListFilterType.REALISASI
+    val isPipeline = request.filterType == BerandaListFilterType.PIPELINE
     val isUrgentKolek = request.filterType == BerandaListFilterType.KUALITAS &&
         (request.filterValue.equals("SML", ignoreCase = true) || request.filterValue.equals("NPL", ignoreCase = true))
 
     var searchQuery by remember(request.filterType, request.filterValue, request.scopeLabel) { mutableStateOf("") }
+    var pipelineSegmenFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
+        mutableStateOf(PipelineSegmenFilter.SEMUA)
+    }
     var sortOption by remember(request.filterType, request.filterValue, request.scopeLabel) {
         mutableStateOf(
             when {
                 isRealisasi -> BerandaListSortOption.PLAFOND_DESC
+                isPipeline -> BerandaListSortOption.SISA_ASC
                 isUrgentKolek -> BerandaListSortOption.TUNGGAKAN_DESC
                 else -> BerandaListSortOption.OS_DESC
             }
@@ -128,6 +146,8 @@ fun BerandaFilteredCustomerListPage(
 
     val (accentColor, badgeBgColor, badgeBorderColor) = remember(request.filterType, request.filterValue) {
         when {
+            request.filterType == BerandaListFilterType.PIPELINE ->
+                Triple(Color(0xFF047857), Color(0xFFECFDF5), Color(0xFFA7F3D0))
             request.filterType == BerandaListFilterType.KUALITAS && request.filterValue.equals("Lancar", ignoreCase = true) ->
                 Triple(Color(0xFF16A34A), Color(0xFFF0FDF4), Color(0xFFBBF7D0))
             request.filterType == BerandaListFilterType.KUALITAS && request.filterValue.equals("SML", ignoreCase = true) ->
@@ -144,6 +164,7 @@ fun BerandaFilteredCustomerListPage(
             BerandaListFilterType.KUALITAS -> "Nasabah ${request.filterValue}"
             BerandaListFilterType.SEGMEN -> "Segmen ${request.filterValue}"
             BerandaListFilterType.REALISASI -> "Realisasi ${request.filterValue}"
+            BerandaListFilterType.PIPELINE -> "Pipeline Pinjaman"
         }
     }
 
@@ -157,6 +178,7 @@ fun BerandaFilteredCustomerListPage(
             }
             BerandaListFilterType.SEGMEN -> "Daftar Nasabah Segmen"
             BerandaListFilterType.REALISASI -> "Daftar Debitur Realisasi Kredit"
+            BerandaListFilterType.PIPELINE -> "Lunas <6 bln • ≥1/2 Tenor • Riwayat Lancar"
         }
     }
 
@@ -169,7 +191,7 @@ fun BerandaFilteredCustomerListPage(
         mutableStateOf(true)
     }
 
-    LaunchedEffect(request, searchQuery, sortOption) {
+    LaunchedEffect(request, searchQuery, sortOption, pipelineSegmenFilter) {
         isProcessing = processedState.filteredCustomers.isEmpty() && processedState.categoryCount == 0
         val result = withContext(Dispatchers.Default) {
             val targetValueUpper = request.filterValue.trim().uppercase()
@@ -188,6 +210,17 @@ fun BerandaFilteredCustomerListPage(
                     cust.segmen.trim().uppercase().ifBlank { "LAINNYA" } == targetValueUpper
                 }
                 BerandaListFilterType.REALISASI -> request.customers
+                BerandaListFilterType.PIPELINE -> when (pipelineSegmenFilter) {
+                    PipelineSegmenFilter.SEMUA -> request.customers
+                    PipelineSegmenFilter.KUR -> request.customers.filter { cust ->
+                        val seg = cust.segmen.trim().uppercase()
+                        seg.contains("KUR") && !seg.contains("KUPRA")
+                    }
+                    PipelineSegmenFilter.KUPEDES_KUPRA -> request.customers.filter { cust ->
+                        val seg = cust.segmen.trim().uppercase()
+                        seg.contains("KUPEDES") || seg.contains("KUPRA")
+                    }
+                }
             }
 
             val q = searchQuery.trim()
@@ -205,10 +238,18 @@ fun BerandaFilteredCustomerListPage(
                 }
             }
 
+            val nowDate = LocalDate.now()
             val sorted = when (sortOption) {
                 BerandaListSortOption.OS_DESC -> filtered.sortedWith(
                     compareByDescending<CustomerEntity> { it.osPinjaman }
                         .thenByDescending { it.totalTunggakan }
+                        .thenBy { it.namaNasabah.lowercase() }
+                )
+                BerandaListSortOption.SISA_ASC -> filtered.sortedWith(
+                    compareBy<CustomerEntity> { cust ->
+                        DateTenorUtils.monthsRemainingUntil(cust.tglLunas, nowDate) ?: Int.MAX_VALUE
+                    }
+                        .thenByDescending { it.osPinjaman }
                         .thenBy { it.namaNasabah.lowercase() }
                 )
                 BerandaListSortOption.PLAFOND_DESC -> filtered.sortedWith(
@@ -230,7 +271,7 @@ fun BerandaFilteredCustomerListPage(
             }
 
             ProcessedBerandaCustomerList(
-                categoryCount = categoryMatched.size,
+                categoryCount = if (isPipeline) request.customers.size else categoryMatched.size,
                 filteredCustomers = sorted,
                 totalOs = sorted.sumOf { it.osPinjaman },
                 totalPlafond = sorted.sumOf { it.plafond },
@@ -243,7 +284,7 @@ fun BerandaFilteredCustomerListPage(
 
     val listState = rememberLazyListState()
     val paginationResetKey = Triple(
-        "${request.filterType}_${request.filterValue}_${request.scopeLabel}",
+        "${request.filterType}_${request.filterValue}_${request.scopeLabel}_${pipelineSegmenFilter.key}",
         searchQuery.trim(),
         sortOption
     )
@@ -347,11 +388,11 @@ fun BerandaFilteredCustomerListPage(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
 
                     // Summary Metrics Card inside header
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = Color.White.copy(alpha = 0.14f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                         modifier = Modifier
@@ -361,21 +402,20 @@ fun BerandaFilteredCustomerListPage(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = if (isRealisasi) "Total Realisasi" else "Total OS Pinjaman",
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = Color.White.copy(alpha = 0.82f)
                                 )
-                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = "Rp ${formatDoubleClean(if (isRealisasi) processedState.totalPlafond else processedState.totalOs, formatter)}",
-                                    fontSize = 15.sp,
+                                    fontSize = 13.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
                                     maxLines = 1,
@@ -386,38 +426,36 @@ fun BerandaFilteredCustomerListPage(
                             if (!isRealisasi && processedState.totalTunggakan > 0.0) {
                                 Column(
                                     horizontalAlignment = Alignment.End,
-                                    modifier = Modifier.padding(end = 12.dp)
+                                    modifier = Modifier.padding(end = 10.dp)
                                 ) {
                                     Text(
                                         text = "Total Tunggakan",
-                                        fontSize = 10.5.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = Color(0xFFFDE68A)
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = "Rp ${formatDoubleClean(processedState.totalTunggakan, formatter)}",
-                                        fontSize = 13.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFFFEF08A),
                                         maxLines = 1
                                     )
                                 }
-                            } else if (isRealisasi) {
+                            } else if (isRealisasi || isPipeline) {
                                 Column(
                                     horizontalAlignment = Alignment.End,
-                                    modifier = Modifier.padding(end = 12.dp)
+                                    modifier = Modifier.padding(end = 10.dp)
                                 ) {
                                     Text(
-                                        text = "Posisi OS",
-                                        fontSize = 10.5.sp,
+                                        text = if (isPipeline) "Total Plafond" else "Posisi OS",
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = Color(0xFFBAE6FD)
                                     )
-                                    Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "Rp ${formatDoubleClean(processedState.totalOs, formatter)}",
-                                        fontSize = 13.sp,
+                                        text = "Rp ${formatDoubleClean(if (isPipeline) processedState.totalPlafond else processedState.totalOs, formatter)}",
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFFE0F2FE),
                                         maxLines = 1
@@ -462,56 +500,134 @@ fun BerandaFilteredCustomerListPage(
                     .weight(1f)
                     .padding(horizontal = 16.dp)
             ) {
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                val searchInteraction = remember { MutableInteractionSource() }
+                val isSearchFocused by searchInteraction.collectIsFocusedAsState()
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .height(38.dp)
                         .testTag("beranda_list_page_search"),
-                    placeholder = {
-                        Text(
-                            text = "Cari nama, no. rekening, CIF, desa, mantri...",
-                            fontSize = 12.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White,
+                    border = BorderStroke(
+                        width = if (isSearchFocused) 1.3.dp else 1.dp,
+                        color = if (isSearchFocused) accentColor else Color(0xFFCBD5E1)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = "Cari",
-                            tint = Color(0xFF64748B)
+                            tint = Color(0xFF64748B),
+                            modifier = Modifier.size(16.dp)
                         )
-                    },
-                    trailingIcon = {
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "Cari nama, no. rekening, CIF, desa, mantri...",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                interactionSource = searchInteraction,
+                                cursorBrush = SolidColor(accentColor),
+                                textStyle = TextStyle(
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF0F172A),
+                                    fontWeight = FontWeight.Medium
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                         if (searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier.testTag("beranda_list_page_clear_search")
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(CircleShape)
+                                    .clickable { searchQuery = "" }
+                                    .testTag("beranda_list_page_clear_search"),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Hapus pencarian",
-                                    tint = Color(0xFF64748B)
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(15.dp)
                                 )
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentColor,
-                        unfocusedBorderColor = Color(0xFFCBD5E1),
-                        focusedContainerColor = Color.White,
-                        unfocusedContainerColor = Color.White
-                    )
-                )
+                    }
+                }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                if (isPipeline) {
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        PipelineSegmenFilter.entries.forEach { segFilter ->
+                            val selected = pipelineSegmenFilter == segFilter
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { pipelineSegmenFilter = segFilter }
+                                    .testTag("beranda_pipeline_segmen_${segFilter.key}"),
+                                shape = RoundedCornerShape(999.dp),
+                                color = if (selected) Color(0xFF065F46) else Color(0xFFECFDF5),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) Color(0xFF065F46) else Color(0xFFA7F3D0)
+                                )
+                            ) {
+                                Text(
+                                    text = segFilter.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (selected) Color.White else Color(0xFF047857),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
 
                 // Sort Chips Row
+                val visibleSortOptions = remember(isPipeline) {
+                    if (isPipeline) {
+                        listOf(
+                            BerandaListSortOption.SISA_ASC,
+                            BerandaListSortOption.OS_DESC,
+                            BerandaListSortOption.PLAFOND_DESC,
+                            BerandaListSortOption.NAMA_ASC
+                        )
+                    } else {
+                        BerandaListSortOption.entries.filter { it != BerandaListSortOption.SISA_ASC }
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -519,7 +635,7 @@ fun BerandaFilteredCustomerListPage(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BerandaListSortOption.entries.forEach { option ->
+                    visibleSortOptions.forEach { option ->
                         val selected = sortOption == option
                         Surface(
                             modifier = Modifier
@@ -695,6 +811,7 @@ fun BerandaFilteredCustomerListPage(
                                         customer = customer,
                                         showMantri = request.scopeLabel.equals("Unit", ignoreCase = true),
                                         isRealisasiMode = isRealisasi,
+                                        isPipelineMode = isPipeline,
                                         accentColor = accentColor,
                                         badgeBgColor = badgeBgColor,
                                         badgeBorderColor = badgeBorderColor,
@@ -730,6 +847,7 @@ private fun BerandaFilteredCustomerCard(
     customer: CustomerEntity,
     showMantri: Boolean,
     isRealisasiMode: Boolean,
+    isPipelineMode: Boolean,
     accentColor: Color,
     badgeBgColor: Color,
     badgeBorderColor: Color,
@@ -849,6 +967,7 @@ private fun BerandaFilteredCustomerCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -864,6 +983,51 @@ private fun BerandaFilteredCustomerCard(
                             color = kolekAccent,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
+                    }
+                    if (isPipelineMode) {
+                        val nowDate = remember { LocalDate.now() }
+                        val remMonths = remember(customer.tglLunas, customer.tglReal, customer.tenor) {
+                            DateTenorUtils.monthsRemainingUntil(customer.tglLunas, nowDate)
+                        }
+                        val elapsedMonths = remember(customer.tglReal) {
+                            DateTenorUtils.monthsElapsedSince(customer.tglReal, nowDate)
+                        }
+                        val effTenor = remember(customer.tenor, customer.tglReal, customer.tglLunas) {
+                            DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas)
+                        }
+                        val remLabel = when (remMonths) {
+                            0 -> "JT Bln Ini"
+                            null -> "<6 Bln"
+                            else -> "Sisa $remMonths Bln"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFECFDF5),
+                            border = BorderStroke(0.8.dp, Color(0xFFA7F3D0))
+                        ) {
+                            Text(
+                                text = remLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF047857),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (elapsedMonths != null && effTenor != null && effTenor > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFEFF6FF),
+                                border = BorderStroke(0.8.dp, Color(0xFFBFDBFE))
+                            ) {
+                                Text(
+                                    text = "$elapsedMonths/${effTenor} bln",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1D4ED8),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                     if (isRealisasiMode && customer.tglReal.isNotBlank()) {
                         Surface(
@@ -908,6 +1072,21 @@ private fun BerandaFilteredCustomerCard(
                         )
                         Text(
                             text = "OS Rp ${formatDoubleClean(customer.osPinjaman, formatter)}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF475569),
+                            maxLines = 1
+                        )
+                    } else if (isPipelineMode) {
+                        Text(
+                            text = "OS Rp ${formatDoubleClean(customer.osPinjaman, formatter)}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF047857),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Plafond Rp ${formatDoubleClean(customer.plafond, formatter)}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF475569),

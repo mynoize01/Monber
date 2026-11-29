@@ -24,6 +24,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +54,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
@@ -78,8 +81,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -119,6 +121,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -294,6 +297,10 @@ private data class BerandaPortfolioDerived(
     val tunggakanUnder6Data: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val newSmlData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val newNplData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
+    val pipelineCustomers: List<CustomerEntity> = emptyList(),
+    val pipelineSummary: UnitSummaryData = UnitSummaryData(),
+    val pipelineKurCount: Int = 0,
+    val pipelineKupraKupedesCount: Int = 0,
     val notificationCustomers: List<BerandaNotificationCustomerItem> = emptyList()
 )
 
@@ -305,6 +312,10 @@ private class BerandaPortfolioCacheEntry(
     val kelolaanCustomers: List<CustomerEntity>,
     val dailyDataMap: Map<String, CustomerEntity>,
     val priorMonthLw321KolekMap: Map<String, String>,
+    val monthlyKolekHistoryByMonth: Map<Int, Map<String, String>>,
+    val periodDateDaily: String,
+    val periodDateAkhirBulan: String,
+    val periodDateBulanLalu: String,
     val di319Rows: List<com.example.data.model.Di319Row>,
     val kunjunganKeys: Set<String>,
     val loggedInPN: String,
@@ -364,6 +375,7 @@ fun BerandaScreenView(
     val bulanLaluCustomers by viewModel.bulanLaluCustomers.collectAsState()
     val dailyDataMap by viewModel.dailyDataMap.collectAsState()
     val priorMonthLw321KolekMap by viewModel.priorMonthLw321KolekMap.collectAsState()
+    val monthlyKolekHistoryByMonth by viewModel.monthlyKolekHistoryByMonth.collectAsState()
     val di319Rows by viewModel.di319Rows.collectAsState()
     val kunjunganKeys by viewModel.kunjunganKeys.collectAsState()
     val activeVisitDateStr by viewModel.activeVisitDateStr.collectAsState()
@@ -375,6 +387,7 @@ fun BerandaScreenView(
     LaunchedEffect(Unit) {
         delay(220)
         viewModel.loadAllMonthlyChartData()
+        viewModel.ensureMonthlyKolekHistoryLoaded()
         if (summaryDaily.debtors == 0) {
             viewModel.loadSummaryForPeriod("DAILY")
         }
@@ -822,6 +835,10 @@ fun BerandaScreenView(
         kelolaanCustomers,
         dailyDataMap,
         priorMonthLw321KolekMap,
+        monthlyKolekHistoryByMonth,
+        periodDateDaily,
+        periodDateAkhirBulan,
+        periodDateBulanLalu,
         di319Rows,
         kunjunganKeys,
         loggedInPN,
@@ -838,6 +855,10 @@ fun BerandaScreenView(
             cached.kelolaanCustomers === kelolaanCustomers &&
             cached.dailyDataMap === dailyDataMap &&
             cached.priorMonthLw321KolekMap === priorMonthLw321KolekMap &&
+            cached.monthlyKolekHistoryByMonth === monthlyKolekHistoryByMonth &&
+            cached.periodDateDaily == periodDateDaily &&
+            cached.periodDateAkhirBulan == periodDateAkhirBulan &&
+            cached.periodDateBulanLalu == periodDateBulanLalu &&
             cached.di319Rows === di319Rows &&
             cached.kunjunganKeys == kunjunganKeys &&
             cached.loggedInPN == loggedInPN &&
@@ -860,6 +881,10 @@ fun BerandaScreenView(
         kelolaanCustomers,
         dailyDataMap,
         priorMonthLw321KolekMap,
+        monthlyKolekHistoryByMonth,
+        periodDateDaily,
+        periodDateAkhirBulan,
+        periodDateBulanLalu,
         di319Rows,
         kunjunganKeys,
         loggedInPN,
@@ -952,6 +977,12 @@ fun BerandaScreenView(
 
             val nowDate = LocalDate.now()
             val todayDayOfMonth = nowDate.dayOfMonth
+            val refYmParsed = DateTenorUtils.parseYearMonthDay(periodDateDaily)
+                ?: DateTenorUtils.parseYearMonthDay(periodDateAkhirBulan)
+                ?: DateTenorUtils.parseYearMonthDay(periodDateBulanLalu)
+            val refYear = refYmParsed?.first ?: nowDate.year
+            val refMonth = refYmParsed?.second ?: nowDate.monthValue
+            val hasRefMonthSnapshot = !monthlyKolekHistoryByMonth[refMonth].isNullOrEmpty()
 
             val resolvedCustomers = ArrayList<CustomerEntity>(segmenSource.size)
             val segmenBuckets = HashMap<String, Pair<Double, Int>>()
@@ -975,6 +1006,11 @@ fun BerandaScreenView(
             var newNplOs = 0.0
             var newNplCount = 0
             val newNplList = mutableListOf<BerandaAlertCustomerItem>()
+
+            var pipelineOs = 0.0
+            var pipelineKurCount = 0
+            var pipelineKupraKupedesCount = 0
+            val pipelineList = mutableListOf<CustomerEntity>()
 
             val seenNotifKeys = HashSet<String>()
             val notifResult = mutableListOf<BerandaNotificationCustomerItem>()
@@ -1003,6 +1039,10 @@ fun BerandaScreenView(
                     baseCust.copy(
                         alamat = baseCust.alamat.ifBlank { mainCust.alamat },
                         kolekBlnLalu = baseCust.kolekBlnLalu.ifBlank { mainCust.kolekBlnLalu },
+                        tglReal = baseCust.tglReal.ifBlank { mainCust.tglReal },
+                        tglLunas = baseCust.tglLunas.ifBlank { mainCust.tglLunas },
+                        tenor = baseCust.tenor.takeIf { it > 0 } ?: mainCust.tenor,
+                        segmen = baseCust.segmen.ifBlank { mainCust.segmen },
                         extraColumns = baseCust.extraColumns.ifBlank { mainCust.extraColumns }
                     )
                 } else {
@@ -1010,26 +1050,27 @@ fun BerandaScreenView(
                 }
                 resolvedCustomers.add(resolvedCust)
 
-                val segKey = cust.segmen.trim().uppercase().ifBlank { "LAINNYA" }
+                val segKey = resolvedCust.segmen.trim().uppercase().ifBlank { "LAINNYA" }
                 val prevSeg = segmenBuckets[segKey]
                 segmenBuckets[segKey] = if (prevSeg == null) {
-                    cust.osPinjaman to 1
+                    resolvedCust.osPinjaman to 1
                 } else {
-                    (prevSeg.first + cust.osPinjaman) to (prevSeg.second + 1)
+                    (prevSeg.first + resolvedCust.osPinjaman) to (prevSeg.second + 1)
                 }
 
                 val currentTunggakan = resolvedCust.totalTunggakan
                 val currentUmurTgk = resolvedCust.umurTgk
                 val currentKolek = resolvedCust.kolek
                 val currentOs = resolvedCust.osPinjaman
-                val normCif = normalizeBerandaCif(cust.cif)
+                val normCif = normalizeBerandaCif(resolvedCust.cif)
                 val savingsSaldo = if (normCif.isNotBlank()) savingsMaxByNormCif[normCif] ?: 0.0 else 0.0
-                val mantriLabel = cleanMantriNameOnly(cust.namaMantri).ifBlank { cust.namaMantri.trim() }
+                val mantriLabel = cleanMantriNameOnly(resolvedCust.namaMantri).ifBlank { resolvedCust.namaMantri.trim() }
 
                 val digitsRek = rawRek.filter { it.isDigit() }
                 val noZeroRek = digitsRek.trimStart('0')
                 val fmt15Rek = com.example.data.network.SpreadsheetService.formatRekening15(rawRek)
-                val rawCifUpper = cust.cif.trim().uppercase()
+                val last15Rek = if (digitsRek.length >= 15) digitsRek.takeLast(15) else ""
+                val rawCifUpper = resolvedCust.cif.trim().uppercase()
 
                 val rawBlnLaluKolek = (blnLaluKolekByKey[rawRek]
                     ?: (if (digitsRek.isNotBlank()) blnLaluKolekByKey[digitsRek] else null)
@@ -1047,12 +1088,24 @@ fun BerandaScreenView(
                     ?: (if (normCif.isNotBlank()) priorMonthLw321KolekMap[normCif] ?: priorMonthLw321KolekMap["CIF-$normCif"] else null)
                     ?: "").trim()
 
-                val rawTglReal = cust.tglReal.ifBlank {
+                val rawTglReal = resolvedCust.tglReal.ifBlank {
                     resolvedCust.extraColumns.split("||")
                         .firstOrNull { part ->
                             part.startsWith("Tgl Real::", ignoreCase = true) ||
                                 part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
                                 part.startsWith("TGL_REAL::", ignoreCase = true)
+                        }
+                        ?.substringAfter("::")
+                        ?.trim()
+                        ?: ""
+                }
+                val rawTglLunas = resolvedCust.tglLunas.ifBlank {
+                    resolvedCust.extraColumns.split("||")
+                        .firstOrNull { part ->
+                            part.startsWith("Tgl Lunas::", ignoreCase = true) ||
+                                part.startsWith("Jatuh Tempo::", ignoreCase = true) ||
+                                part.startsWith("Tgl JT::", ignoreCase = true) ||
+                                part.startsWith("TGL_LUNAS::", ignoreCase = true)
                         }
                         ?.substringAfter("::")
                         ?.trim()
@@ -1107,6 +1160,76 @@ fun BerandaScreenView(
                     newNplOs += currentOs
                     newNplCount++
                     newNplList.add(buildAlertItem())
+                }
+
+                // Pipeline Pinjaman:
+                // 1) Akan lunas < 6 bulan (0..5 bulan tersisa)
+                // 2) Sudah >= 1/2 jangka waktu
+                // 3) KUR: riwayat 1 tahun (12 bulan) Lancar; KUPEDES / KUPRA: 6 bulan terakhir Lancar
+                if (currentOs > 0.0 &&
+                    currKolekGroup == "LANCAR" &&
+                    (prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR")
+                ) {
+                    val isKurSeg = segKey.contains("KUR") && !segKey.contains("KUPRA")
+                    val isKupedesOrKupRaSeg = segKey.contains("KUPEDES") || segKey.contains("KUPRA")
+                    if (isKurSeg || isKupedesOrKupRaSeg) {
+                        val effectiveTenor = DateTenorUtils.effectiveTenor(resolvedCust.tenor, rawTglReal, rawTglLunas)
+                        val lunasParsed = DateTenorUtils.parseYearMonthDay(rawTglLunas)
+                        val signedRemainingMonths = when {
+                            lunasParsed != null -> (lunasParsed.first - nowDate.year) * 12 + (lunasParsed.second - nowDate.monthValue)
+                            elapsedMonths != null && effectiveTenor != null -> effectiveTenor - elapsedMonths
+                            else -> null
+                        }
+                        val willPayOffUnder6 = signedRemainingMonths != null && signedRemainingMonths in 0..5
+                        val hasHalfTenor = elapsedMonths != null && effectiveTenor != null &&
+                            effectiveTenor > 0 && (elapsedMonths * 2 >= effectiveTenor)
+
+                        if (willPayOffUnder6 && hasHalfTenor) {
+                            val requiredHistoryMonths = if (isKurSeg) 12 else 6
+                            val offsetsRange = if (hasRefMonthSnapshot) {
+                                -(requiredHistoryMonths - 1)..0
+                            } else {
+                                -requiredHistoryMonths..-1
+                            }
+                            val realParsed = DateTenorUtils.parseYearMonthDay(rawTglReal)
+                            val realTotalMonths = realParsed?.let { it.first * 12 + (it.second - 1) }
+
+                            var historyAllLancar = true
+                            for (offset in offsetsRange) {
+                                val targetTotalMonths = refYear * 12 + (refMonth - 1) + offset
+                                if (realTotalMonths != null && targetTotalMonths < realTotalMonths) {
+                                    continue
+                                }
+                                val targetMo = (targetTotalMonths % 12 + 12) % 12 + 1
+                                val monthMap = monthlyKolekHistoryByMonth[targetMo]
+                                if (!monthMap.isNullOrEmpty()) {
+                                    val foundHistKolek = monthMap[rawRek]
+                                        ?: (if (digitsRek.isNotBlank()) monthMap[digitsRek] else null)
+                                        ?: (if (noZeroRek.isNotBlank()) monthMap[noZeroRek] else null)
+                                        ?: (if (fmt15Rek.isNotBlank()) monthMap[fmt15Rek] else null)
+                                        ?: (if (last15Rek.isNotBlank()) monthMap[last15Rek] else null)
+                                        ?: (if (rawCifUpper.isNotBlank()) monthMap[rawCifUpper] else null)
+                                        ?: (if (normCif.isNotBlank()) monthMap[normCif] ?: monthMap["CIF-$normCif"] else null)
+                                    if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
+                                        if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
+                                            historyAllLancar = false
+                                            break
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (historyAllLancar) {
+                                pipelineOs += currentOs
+                                pipelineList.add(resolvedCust)
+                                if (isKurSeg) {
+                                    pipelineKurCount++
+                                } else {
+                                    pipelineKupraKupedesCount++
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Notification evaluation (within active scope)
@@ -1206,6 +1329,14 @@ fun BerandaScreenView(
                     summary = UnitSummaryData(os = newNplOs, debtors = newNplCount),
                     customers = newNplList.sortedWith(itemComparator)
                 ),
+                pipelineCustomers = pipelineList.sortedWith(
+                    compareBy<CustomerEntity> {
+                        DateTenorUtils.monthsRemainingUntil(it.tglLunas, nowDate) ?: Int.MAX_VALUE
+                    }.thenByDescending { it.osPinjaman }
+                ),
+                pipelineSummary = UnitSummaryData(os = pipelineOs, debtors = pipelineList.size),
+                pipelineKurCount = pipelineKurCount,
+                pipelineKupraKupedesCount = pipelineKupraKupedesCount,
                 notificationCustomers = sortedNotifications
             )
         }
@@ -1218,6 +1349,10 @@ fun BerandaScreenView(
             kelolaanCustomers = kelolaanCustomers,
             dailyDataMap = dailyDataMap,
             priorMonthLw321KolekMap = priorMonthLw321KolekMap,
+            monthlyKolekHistoryByMonth = monthlyKolekHistoryByMonth,
+            periodDateDaily = periodDateDaily,
+            periodDateAkhirBulan = periodDateAkhirBulan,
+            periodDateBulanLalu = periodDateBulanLalu,
             di319Rows = di319Rows,
             kunjunganKeys = kunjunganKeys,
             loggedInPN = loggedInPN,
@@ -1236,6 +1371,10 @@ fun BerandaScreenView(
     val tunggakanUnder6Data = portfolioDerived.tunggakanUnder6Data
     val newSmlData = portfolioDerived.newSmlData
     val newNplData = portfolioDerived.newNplData
+    val pipelineCustomers = portfolioDerived.pipelineCustomers
+    val pipelineSummary = portfolioDerived.pipelineSummary
+    val pipelineKurCount = portfolioDerived.pipelineKurCount
+    val pipelineKupraKupedesCount = portfolioDerived.pipelineKupraKupedesCount
     val tusimSummary = tusimData.summary
     val tucilSummary = tucilData.summary
     val tunggakanUnder6Summary = tunggakanUnder6Data.summary
@@ -1863,12 +2002,100 @@ fun BerandaScreenView(
                 }
             }
 
+            // Pipeline Pinjaman Button (below Kualitas & Segmen)
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 58.dp)
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable {
+                        onOpenCustomerListPage(
+                            BerandaCustomerListPageRequest(
+                                filterType = BerandaListFilterType.PIPELINE,
+                                filterValue = "Pipeline Pinjaman",
+                                scopeLabel = effectiveScope.label,
+                                customers = pipelineCustomers
+                            )
+                        )
+                    }
+                    .testTag("beranda_btn_pipeline_pinjaman"),
+                shape = RoundedCornerShape(16.dp),
+                color = Color(0xFFF3FBF7),
+                shadowElevation = 2.dp,
+                border = BorderStroke(1.dp, Color(0xFFA7F3D0))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .background(Color(0xFFD1FAE5), RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                            contentDescription = "Pipeline Pinjaman",
+                            tint = Color(0xFF047857),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Pipeline Pinjaman",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F172A),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            BerandaDebtorCountBadge(
+                                countText = formatter.format(pipelineSummary.debtors),
+                                accentColor = if (pipelineSummary.debtors > 0) Color(0xFF047857) else Color(0xFF94A3B8),
+                                contentDescription = "Total Debitur Pipeline Pinjaman",
+                                modifier = Modifier.testTag("beranda_badge_pipeline_pinjaman")
+                            )
+                        }
+                        Text(
+                            text = "${formatFullIdr(pipelineSummary.os, formatter)} • KUR ${formatter.format(pipelineKurCount)} • Kupedes/KupRA ${formatter.format(pipelineKupraKupedesCount)}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF475569),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Buka Pipeline Pinjaman",
+                        tint = Color(0xFF047857),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
             // Pantauan Khusus Section (below Kualitas & Segmen): Tusim, Tucil <100 rb, Tunggakan <6 bln
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("beranda_pantauan_khusus_section"),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3211,10 +3438,10 @@ private fun SegmenPopupBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = Color(0xFFF8FBFF),
                 border = BorderStroke(1.dp, Color(0xFFDBEAFE)),
                 modifier = Modifier.fillMaxWidth()
@@ -3222,27 +3449,27 @@ private fun SegmenPopupBottomSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Total OS Segmen",
-                        fontSize = 11.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF475569)
                     )
                     val totalSegmenOsText = formatFullIdr(segmenTotalOs, formatter)
                     Text(
                         text = totalSegmenOsText,
-                        fontSize = adaptiveOsFontSize(totalSegmenOsText, maxSp = 13f),
+                        fontSize = adaptiveOsFontSize(totalSegmenOsText, maxSp = 12f),
                         fontWeight = FontWeight.ExtraBold,
                         color = Color(0xFF005FAF)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             if (segmenGroups.isEmpty()) {
                 Surface(
@@ -3549,32 +3776,34 @@ private fun PantauanNasabahBottomSheet(
                 color = Color(0xFF64748B)
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = category.containerColor,
                     border = BorderStroke(1.dp, category.borderColor)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
                             text = "Total OS",
-                            fontSize = 10.5.sp,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = category.accentColor
                         )
                         val totalOsText = formatFullIdr(data.summary.os, formatter)
                         Text(
                             text = totalOsText,
-                            fontSize = adaptiveOsFontSize(totalOsText, maxSp = 13f),
+                            fontSize = adaptiveOsFontSize(totalOsText, maxSp = 11.5f),
+                            lineHeight = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF0F172A),
                             maxLines = 1,
@@ -3585,24 +3814,26 @@ private fun PantauanNasabahBottomSheet(
 
                 Surface(
                     modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = Color(0xFFF8FAFC),
                     border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Text(
                             text = "Total Tunggakan",
-                            fontSize = 10.5.sp,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF475569)
                         )
                         val totalTgkText = formatFullIdr(totalTunggakan, formatter)
                         Text(
                             text = totalTgkText,
-                            fontSize = adaptiveOsFontSize(totalTgkText, maxSp = 13f),
+                            fontSize = adaptiveOsFontSize(totalTgkText, maxSp = 11.5f),
+                            lineHeight = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFFBE123C),
                             maxLines = 1,
@@ -3613,52 +3844,17 @@ private fun PantauanNasabahBottomSheet(
             }
 
             if (data.customers.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("beranda_pantauan_sheet_search"),
-                    placeholder = {
-                        Text(
-                            text = "Cari nama nasabah, rekening, atau mantri...",
-                            fontSize = 12.sp,
-                            color = Color(0xFF94A3B8)
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Cari",
-                            tint = Color(0xFF64748B),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Hapus pencarian",
-                                    tint = Color(0xFF64748B),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = category.accentColor,
-                        unfocusedBorderColor = Color(0xFFE2E8F0),
-                        focusedContainerColor = Color(0xFFF8FAFC),
-                        unfocusedContainerColor = Color(0xFFF8FAFC)
-                    )
+                CompactBerandaSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Cari nama nasabah, rekening, atau mantri...",
+                    accentColor = category.accentColor,
+                    testTag = "beranda_pantauan_sheet_search"
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -3781,7 +3977,7 @@ private fun PantauanNasabahBottomSheet(
                             item = item,
                             showMantriName = scopeLabel.equals("Unit", ignoreCase = true),
                             formatter = formatter,
-                            onClick = { requestDismiss { onCustomerClick(item.customer) } },
+                            onClick = { onCustomerClick(item.customer) },
                             modifier = Modifier
                                 .animateItem()
                                 .testTag("beranda_pantauan_sheet_item_$idx")
@@ -3829,8 +4025,8 @@ private fun PantauanCustomerCard(
             val ageText = item.lamaPinjamanBulan?.let { "$it bln" } ?: "<6 bln"
             if (item.umurTunggakanHari > 0) "Usia Pinjaman: $ageText • Tgk ${item.umurTunggakanHari} hr" else "Usia Pinjaman: $ageText"
         }
-        PantauanCategory.NEW_SML -> "Bln Lalu: ${item.kolekBulanLalu.ifBlank { "Lancar" }} ➔ Hari Ini: ${item.kolek}"
-        PantauanCategory.NEW_NPL -> "Bln Lalu: ${item.kolekBulanLalu.ifBlank { "SML" }} ➔ Hari Ini: ${item.kolek}"
+        PantauanCategory.NEW_SML -> "${formatReadableBerandaKolek(item.kolekBulanLalu, "Lancar")} --> ${formatReadableBerandaKolek(item.kolek, "SML")}"
+        PantauanCategory.NEW_NPL -> "${formatReadableBerandaKolek(item.kolekBulanLalu, "SML")} --> ${formatReadableBerandaKolek(item.kolek, "Kurang Lancar")}"
     }
 
     Surface(
@@ -4291,52 +4487,17 @@ private fun NotifikasiNasabahBottomSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("beranda_notif_sheet_search"),
-                    placeholder = {
-                        Text(
-                            text = "Cari nama nasabah, rekening, atau mantri...",
-                            fontSize = 12.sp,
-                            color = Color(0xFF94A3B8)
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Cari",
-                            tint = Color(0xFF64748B),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Hapus pencarian",
-                                    tint = Color(0xFF64748B),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = Color(0xFF005FAF),
-                        unfocusedBorderColor = Color(0xFFE2E8F0),
-                        focusedContainerColor = Color(0xFFF8FAFC),
-                        unfocusedContainerColor = Color(0xFFF8FAFC)
-                    )
+                CompactBerandaSearchField(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = "Cari nama nasabah, rekening, atau mantri...",
+                    accentColor = Color(0xFF005FAF),
+                    testTag = "beranda_notif_sheet_search"
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -5283,6 +5444,90 @@ private fun BerandaDebtorCountBadge(
 }
 
 @Composable
+private fun CompactBerandaSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    accentColor: Color,
+    testTag: String,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isFocused by interactionSource.collectIsFocusedAsState()
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(38.dp)
+            .testTag(testTag),
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFFF8FAFC),
+        border = BorderStroke(
+            width = if (isFocused) 1.3.dp else 1.dp,
+            color = if (isFocused) accentColor else Color(0xFFE2E8F0)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = "Cari",
+                tint = Color(0xFF64748B),
+                modifier = Modifier.size(16.dp)
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = 11.5.sp,
+                        color = Color(0xFF94A3B8),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    interactionSource = interactionSource,
+                    cursorBrush = SolidColor(accentColor),
+                    textStyle = TextStyle(
+                        fontSize = 12.sp,
+                        color = Color(0xFF0F172A),
+                        fontWeight = FontWeight.Medium
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable { onQueryChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Hapus pencarian",
+                        tint = Color(0xFF64748B),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BerandaAlertMiniCard(
     title: String,
     osText: String,
@@ -5296,18 +5541,18 @@ private fun BerandaAlertMiniCard(
 ) {
     Surface(
         modifier = modifier
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 7.dp, vertical = 7.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -5316,31 +5561,32 @@ private fun BerandaAlertMiniCard(
             ) {
                 Text(
                     text = title,
-                    fontSize = 9.5.sp,
-                    lineHeight = 11.sp,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
                     fontWeight = FontWeight.Bold,
                     color = accentColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 4.dp)
+                        .padding(end = 3.dp)
                 )
 
                 BerandaDebtorCountBadge(
                     countText = debText,
                     accentColor = if (hasDebtors) accentColor else Color(0xFF94A3B8),
                     contentDescription = "Debitur $title",
-                    iconSize = 8.dp,
-                    fontSize = 8.5.sp,
-                    horizontalPadding = 4.5.dp,
-                    verticalPadding = 1.5.dp
+                    iconSize = 7.5.dp,
+                    fontSize = 8.sp,
+                    horizontalPadding = 4.dp,
+                    verticalPadding = 1.dp
                 )
             }
 
             Text(
                 text = osText,
-                fontSize = adaptiveOsFontSize(osText, maxSp = 12f),
+                fontSize = adaptiveOsFontSize(osText, maxSp = 11.5f),
+                lineHeight = 13.sp,
                 letterSpacing = (-0.3).sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color(0xFF0F172A),
@@ -5382,6 +5628,24 @@ private fun classifyBerandaKolekGroup(kolek: String): String {
         k.startsWith("SML") || k.contains("DPK") || k == "2" -> "SML"
         k == "L" || k == "LANCAR" || k == "1" || (k.contains("LANCAR") && !k.contains("KURANG")) -> "LANCAR"
         else -> ""
+    }
+}
+
+private fun formatReadableBerandaKolek(raw: String, fallback: String): String {
+    val clean = raw.trim()
+    if (clean.isBlank() || clean == "-") return fallback
+    val k = clean.uppercase()
+    return when {
+        k == "L" || k == "LANCAR" || k == "1" || (k.contains("LANCAR") && !k.contains("KURANG")) -> "Lancar"
+        k == "SML1" || k == "SML 1" || k == "SML-1" || k == "2.1" || k.contains("DPK1") || k.contains("DPK 1") || k.contains("1-30") -> "SML1"
+        k == "SML2" || k == "SML 2" || k == "SML-2" || k == "2.2" || k.contains("DPK2") || k.contains("DPK 2") || k.contains("31-60") -> "SML2"
+        k == "SML3" || k == "SML 3" || k == "SML-3" || k == "2.3" || k.contains("DPK3") || k.contains("DPK 3") || k.contains("61-90") -> "SML3"
+        k == "SML" || k == "DPK" || k == "2" -> "SML"
+        k == "KL" || k == "3" || k.contains("KURANG") -> "Kurang Lancar"
+        k == "D" || k == "4" || k.contains("DIRAGUKAN") || k.contains("DIRAGKAN") -> "Diragukan"
+        k == "M" || k == "5" || k.contains("MACET") -> "Macet"
+        k == "NPL" -> "NPL"
+        else -> clean
     }
 }
 
