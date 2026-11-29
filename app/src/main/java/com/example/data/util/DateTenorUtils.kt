@@ -3,6 +3,8 @@ package com.example.data.util
 import java.time.LocalDate
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 object DateTenorUtils {
@@ -177,19 +179,29 @@ object DateTenorUtils {
     }
 
     /**
+     * Parses a raw tenor cell strictly (e.g., "36", "36.0", "24 Bulan") without falling back to dates.
+     * Rejects date-like strings and values outside 1..360 months.
+     */
+    fun parseDirectTenorMonths(tenorStr: String): Int? {
+        val clean = tenorStr.trim()
+        if (clean.isBlank() || clean.contains('/') || clean.contains('-')) return null
+        if (clean.count { it == '.' } > 1 || clean.count { it == ',' } > 1) return null
+        val numberToken = Regex("""\d+(?:[.,]\d+)?""").find(clean)?.value ?: return null
+        val normalized = numberToken.replace(',', '.')
+        val afterDot = normalized.substringAfter('.', "")
+        if (afterDot.length == 3 && afterDot != "000") return null
+        val parsed = normalized.toDoubleOrNull()?.roundToInt() ?: return null
+        return if (parsed in 1..360) parsed else null
+    }
+
+    /**
      * Parses a raw tenor cell (e.g., "36", "36.0", "24 Bulan") cleanly without turning "24.0" into 240.
      * Falls back to monthsBetween(tglReal, tglLunas) if the cell is missing or invalid, then 24.
      */
     fun parseTenorMonths(tenorStr: String, tglReal: String, tglLunas: String): Int {
-        val clean = tenorStr.trim()
-        if (clean.isNotBlank()) {
-            val numberToken = Regex("""\d+(?:[.,]\d+)?""").find(clean)?.value
-            if (numberToken != null) {
-                val parsed = numberToken.replace(',', '.').toDoubleOrNull()?.roundToInt()
-                if (parsed != null && parsed in 1..360) {
-                    return parsed
-                }
-            }
+        val direct = parseDirectTenorMonths(tenorStr)
+        if (direct != null) {
+            return direct
         }
         val span = monthsBetween(tglReal, tglLunas)
         if (span != null && span in 1..360) {
@@ -209,6 +221,46 @@ object DateTenorUtils {
             rawTenor in 1..240 -> rawTenor
             span != null -> span
             else -> null
+        }
+    }
+
+    /**
+     * Calculates monthly installment using the annuity system (sistem anuitas):
+     * plafond * (r / (1 - (1 + r)^(-tenor))).
+     * Flag Y keeps the exact calculated installment without Rp 100 rounding,
+     * while non-Y flags (e.g., Flag N) round up to the nearest Rp 100.
+     */
+    fun calculateMonthlyInstallment(
+        plafond: Double,
+        annualRatePercent: Double,
+        tenorMonths: Int,
+        flag: String
+    ): Double {
+        if (plafond <= 0.0 || tenorMonths <= 0) return 0.0
+
+        val rawInstallment = if (annualRatePercent <= 0.0) {
+            plafond / tenorMonths.toDouble()
+        } else {
+            val rPart = (annualRatePercent / 12.0) / 100.0
+            val denom = 1.0 - (1.0 + rPart).pow(-tenorMonths.toDouble())
+            if (denom == 0.0) 0.0 else plafond * (rPart / denom)
+        }
+
+        val flagClean = flag.trim().uppercase()
+        val isFlagY = flagClean == "Y" || flagClean == "FLAG Y" || flagClean.endsWith(" Y") ||
+            flagClean == "YES" || flagClean == "YA"
+
+        if (isFlagY) {
+            return rawInstallment
+        }
+
+        val hasNFlag = flagClean == "N" || flagClean == "FLAG N" || flagClean.endsWith(" N") ||
+            flagClean == "NO" || flagClean == "TIDAK"
+
+        return if (rawInstallment > 0.0 && (hasNFlag || annualRatePercent > 0.0)) {
+            ceil((rawInstallment - 1e-6) / 100.0) * 100.0
+        } else {
+            rawInstallment
         }
     }
 }

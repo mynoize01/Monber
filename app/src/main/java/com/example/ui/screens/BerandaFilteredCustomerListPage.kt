@@ -104,8 +104,8 @@ private enum class BerandaListSortOption(val key: String, val label: String) {
 
 private enum class PipelineSegmenFilter(val key: String, val label: String) {
     SEMUA("semua", "Semua"),
-    KUR("kur", "KUR (12 Bln)"),
-    KUPEDES_KUPRA("kupedes_kupra", "Kupedes / Kupra (6 Bln)")
+    KUR("kur", "KUR"),
+    KUPEDES("kupedes", "Kupedes")
 }
 
 private data class ProcessedBerandaCustomerList(
@@ -216,9 +216,11 @@ fun BerandaFilteredCustomerListPage(
                         val seg = cust.segmen.trim().uppercase()
                         seg.contains("KUR") && !seg.contains("KUPRA")
                     }
-                    PipelineSegmenFilter.KUPEDES_KUPRA -> request.customers.filter { cust ->
+                    PipelineSegmenFilter.KUPEDES -> request.customers.filter { cust ->
                         val seg = cust.segmen.trim().uppercase()
-                        seg.contains("KUPEDES") || seg.contains("KUPRA")
+                        val isKur = seg.contains("KUR") && !seg.contains("KUPRA")
+                        val isPumk = seg.contains("PUMK")
+                        !isKur && !isPumk
                     }
                 }
             }

@@ -1172,6 +1172,7 @@ object SpreadsheetService {
         // Default indices if headers not found dynamically
         var nameIdx = -1
         var plafondIdx = -1
+        var hasExactPlafondCol = false
         var osIdx = -1
         var kolekLancarIdx = -1
         var kolekDpkIdx = -1
@@ -1192,8 +1193,11 @@ object SpreadsheetService {
         var rekeningIdx = -1
         var kolekBlnLaluIdx = -1
         var rateIdx = -1
+        var hasExactRateCol = false
         var flagIdx = -1
+        var hasExactFlagCol = false
         var tenorIdx = -1
+        var hasExactTenorCol = false
         var segmenIdx = -1
         var periodeIdx = -1
         var nextPmtDateIdx = -1
@@ -1366,7 +1370,11 @@ object SpreadsheetService {
 
                     when {
                         cleanCol.contains("nama_debitur") || cleanCol.contains("nama debitur") || cleanCol.contains("debitur") || cleanCol.contains("nama nasabah") || cleanCol == "nama" -> nameIdx = idx
-                        cleanCol.contains("plafond") || cleanCol.contains("plafon") -> plafondIdx = idx
+                        cleanCol == "plafond" || cleanCol == "plafon" || normCol == "plafond" || normCol == "plafon" -> {
+                            plafondIdx = idx
+                            hasExactPlafondCol = true
+                        }
+                        !hasExactPlafondCol && plafondIdx == -1 && (cleanCol.contains("plafond") || cleanCol.contains("plafon")) -> plafondIdx = idx
                         cleanCol.contains("sisa pokok") || cleanCol.contains("sisa_pokok") || cleanCol.contains("baki debet") || cleanCol.contains("os") || cleanCol.contains("outstanding") || cleanCol.contains("baki") -> osIdx = idx
                         
                         // Kolektibilitas columns (new)
@@ -1388,9 +1396,27 @@ object SpreadsheetService {
                         normCol == "cif" || normCol.contains("cif") || normCol.contains("nocif") || normCol.contains("idnasabah") || normCol.contains("customerid") -> cifIdx = idx
                         cleanCol.contains("rekening") || cleanCol.contains("no_rek") || cleanCol.contains("no rekening") -> rekeningIdx = idx
                         cleanCol.contains("kolek bln lalu") || cleanCol.contains("kol_lalu") || cleanCol.contains("kol bln lalu") || cleanCol.contains("dpk_lalu") || cleanCol.contains("dpk bln lalu") || cleanCol.contains("rekening lalu") -> kolekBlnLaluIdx = idx
-                        cleanCol.contains("rate") || cleanCol.contains("suku bunga") || cleanCol.contains("bunga %") || cleanCol.contains("suku_bunga") -> rateIdx = idx
-                        cleanCol.contains("flag") || cleanCol.contains("keterangan") || cleanCol.contains("status") || cleanCol.contains("ket") -> flagIdx = idx
-                        normCol.contains("tenor") || normCol.contains("jangkawaktu") || normCol.contains("jkwaktu") || normCol == "jw" || normCol == "jangka" -> tenorIdx = idx
+                        normCol == "rate" || normCol == "sukubunga" || cleanCol == "bunga %" -> {
+                            if (!hasExactRateCol || normCol == "rate") {
+                                rateIdx = idx
+                                hasExactRateCol = true
+                            }
+                        }
+                        !hasExactRateCol && rateIdx == -1 && (cleanCol.contains("suku bunga") || cleanCol.contains("suku_bunga") || cleanCol.contains("bunga %") || Regex("\\brate\\b").containsMatchIn(cleanCol)) -> rateIdx = idx
+                        normCol == "flag" || cleanCol.contains("flag") -> {
+                            if (!hasExactFlagCol || normCol == "flag") {
+                                flagIdx = idx
+                                hasExactFlagCol = true
+                            }
+                        }
+                        !hasExactFlagCol && flagIdx == -1 && (cleanCol.contains("keterangan") || cleanCol.contains("status") || cleanCol == "ket") -> flagIdx = idx
+                        normCol == "tenor" || normCol == "jangkawaktu" || normCol == "jkwaktu" || normCol == "jw" || normCol == "jkw" || normCol == "t4" -> {
+                            if (!hasExactTenorCol || normCol == "tenor" || normCol == "t4") {
+                                tenorIdx = idx
+                                hasExactTenorCol = true
+                            }
+                        }
+                        !hasExactTenorCol && tenorIdx == -1 && (normCol.contains("tenor") || normCol.contains("jangkawaktu") || normCol.contains("jkwaktu") || normCol == "jangka") -> tenorIdx = idx
                         
                         cleanCol == "tunggakan pokok" || cleanCol.contains("tunggakan pokok") || cleanCol.contains("tgk pokok") -> tunggakanPokokIdx = idx
                         
@@ -1726,8 +1752,7 @@ object SpreadsheetService {
             val plafond = if (menuType == "EKSTRAKOMP") {
                 parseCustomFormulaDouble(rawPlafondStr)
             } else {
-                val processedPlafondStr = plafondStr.replace(",", "").replace(".", ",")
-                parseFormattedDouble(processedPlafondStr)
+                parseFormattedDouble(plafondStr)
             }
 
             // Sisa Bunga: ambil data dari kolom/header SISA AWAL PH BUNGA (baris ke 8)
@@ -1797,8 +1822,32 @@ object SpreadsheetService {
                 }
             }
             val finalSetorPokok = setorPokokVal
-            val rate = parseFormattedDouble(rateStr)
-            val tenor = DateTenorUtils.parseTenorMonths(tenorStr, tglReal, tglLunas)
+            val rate = parseRateDouble(rateStr)
+            val colTIdx = if (isBCMerged) 18 else 19
+            val headerAtColT = headerCols.getOrNull(colTIdx)?.trim()?.lowercase().orEmpty()
+            val isColTOtherField = headerAtColT.isNotBlank() && (
+                headerAtColT.contains("rate") ||
+                headerAtColT.contains("suku bunga") ||
+                headerAtColT.contains("flag") ||
+                headerAtColT.contains("cif") ||
+                headerAtColT.contains("rekening") ||
+                headerAtColT.contains("plafond") ||
+                headerAtColT.contains("plafon") ||
+                headerAtColT.contains("sisa pokok") ||
+                headerAtColT.contains("baki") ||
+                headerAtColT.contains("nama") ||
+                headerAtColT.contains("alamat") ||
+                headerAtColT.contains("kolek") ||
+                headerAtColT.contains("tunggakan") ||
+                headerAtColT.contains("tgl") ||
+                headerAtColT.contains("tanggal")
+            )
+            val directColTTenor = if (menuType != "EKSTRAKOMP" && !isColTOtherField && colTIdx < originalCols.size) {
+                DateTenorUtils.parseDirectTenorMonths(originalCols[colTIdx])
+            } else {
+                null
+            }
+            val tenor = directColTTenor ?: DateTenorUtils.parseTenorMonths(tenorStr, tglReal, tglLunas)
             
             // 1. Calculate Umur Tgk: mengitung hari dari tgl NEXT_PMT_DATE (N4) terhadap Periode (B4) using requested calculateUmurTgk function
             val calculatedUmurTgk = calculateUmurTgk(originalCols, isBCMerged).toInt()
@@ -2215,6 +2264,32 @@ object SpreadsheetService {
         } catch (e: Exception) {
             return 0.0
         }
+    }
+
+    internal fun parseRateDouble(str: String): Double {
+        val clean = str.trim()
+            .replace("%", "")
+            .replace("\"", "")
+            .replace("'", "")
+            .replace("\u00A0", "")
+            .replace("\u2007", "")
+            .replace("\u202F", "")
+            .replace(" ", "")
+
+        if (clean.isBlank() || clean == "-" || clean == "--" || clean.equals("N/A", ignoreCase = true) || clean.equals("null", ignoreCase = true) || clean.startsWith("#")) {
+            return 0.0
+        }
+
+        val lastDot = clean.lastIndexOf('.')
+        val lastComma = clean.lastIndexOf(',')
+        val normalized = when {
+            lastDot >= 0 && lastComma >= 0 -> {
+                if (lastDot > lastComma) clean.replace(",", "") else clean.replace(".", "").replace(",", ".")
+            }
+            lastComma >= 0 -> clean.replace(",", ".")
+            else -> clean
+        }
+        return normalized.toDoubleOrNull() ?: 0.0
     }
 
     private fun mapToSegmenCategory(lnType: String?): String {

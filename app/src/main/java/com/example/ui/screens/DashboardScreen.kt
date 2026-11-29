@@ -3803,30 +3803,33 @@ fun DashboardScreen(
         val generalTindakLanjutVal = tindakLanjutMap[custKey] ?: "-"
         val kunjunganTindakLanjutVal = tindakLanjutMap["kunjungan_$custKey"] ?: "-"
 
-        val jumlahAngsuran = remember(customer, dailyInfo) {
-            val rate = customer.rate
-            val tenor = DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas) ?: customer.tenor
-            val plafond = customer.plafond
-            val rawInstallment = if (tenor <= 0) {
-                0.0
-            } else if (rate <= 0.0) {
-                plafond / tenor.toDouble()
+        val resolvedRate = remember(customer, dailyInfo) {
+            customer.rate.takeIf { it > 0.0 } ?: (dailyInfo?.rate?.takeIf { it > 0.0 } ?: customer.rate)
+        }
+        val resolvedFlag = remember(customer, dailyInfo) {
+            val custFlag = customer.flag.trim()
+            if ((custFlag.isBlank() || custFlag.equals("AKTIF", ignoreCase = true)) && !dailyInfo?.flag.isNullOrBlank()) {
+                dailyInfo!!.flag.trim()
             } else {
-                val rPart = (rate / 12.0) / 100.0
-                val denom = 1.0 - java.lang.Math.pow(1.0 + rPart, -tenor.toDouble())
-                if (denom == 0.0) {
-                    0.0
-                } else {
-                    plafond * (rPart / denom)
-                }
+                custFlag
             }
-            val flagClean = customer.flag.trim().uppercase()
-            val isFlagN = flagClean == "N" || flagClean == "FLAG N" || flagClean.endsWith(" N")
-            if (rawInstallment > 0.0 && isFlagN) {
-                kotlin.math.ceil(kotlin.math.round(rawInstallment) / 100.0) * 100.0
-            } else {
-                rawInstallment
+        }
+        val resolvedTenor = remember(customer, dailyInfo, monitoringMatchedCustomer) {
+            when {
+                customer.tenor in 1..240 -> customer.tenor
+                (dailyInfo?.tenor ?: 0) in 1..240 -> dailyInfo!!.tenor
+                (monitoringMatchedCustomer?.tenor ?: 0) in 1..240 -> monitoringMatchedCustomer!!.tenor
+                else -> DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas) ?: customer.tenor
             }
+        }
+        val jumlahAngsuran = remember(customer, dailyInfo, resolvedRate, resolvedFlag, resolvedTenor) {
+            val plafond = if (customer.plafond > 0.0) customer.plafond else (dailyInfo?.plafond ?: 0.0)
+            DateTenorUtils.calculateMonthlyInstallment(
+                plafond = plafond,
+                annualRatePercent = resolvedRate,
+                tenorMonths = resolvedTenor,
+                flag = resolvedFlag
+            )
         }
 
         val minAngsuran = remember(customer, dailyInfo, jumlahAngsuran) {
@@ -3985,10 +3988,7 @@ fun DashboardScreen(
                                         DetailItemCol(label = "Segmen", value = if (customer.menuType == "EKSTRAKOMP") mapEkstrakompSegmen(customer.segmen) else customer.segmen)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        val effectiveTenorVal = remember(customer.tenor, customer.tglReal, customer.tglLunas) {
-                                            DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas) ?: customer.tenor
-                                        }
-                                        DetailItemCol(label = "Tenor", value = "$effectiveTenorVal Bulan")
+                                        DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan")
                                     }
                                 }
                                 
@@ -4017,7 +4017,7 @@ fun DashboardScreen(
                                         DetailItemCol(label = "CIF", value = customer.cif)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Segmen - Rate (%)", value = "${customer.segmen} - ${customer.rate}%")
+                                        DetailItemCol(label = "Segmen - Rate (%)", value = "${customer.segmen} - $resolvedRate%")
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         DetailItemCol(label = "Jumlah Angsuran", value = formatDoubleClean(jumlahAngsuran, formatter), showWarningIcon = true)
@@ -4036,10 +4036,7 @@ fun DashboardScreen(
                                         DetailItemCol(label = "Tanggal Lunas", annotatedValue = lunasAnnotated)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        val effectiveTenorVal = remember(customer.tenor, customer.tglReal, customer.tglLunas) {
-                                            DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas) ?: customer.tenor
-                                        }
-                                        DetailItemCol(label = "Tenor", value = "$effectiveTenorVal Bulan")
+                                        DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan")
                                     }
                                 }
                             }
@@ -4305,7 +4302,7 @@ fun DashboardScreen(
                                         DetailItemCol(label = "Kolek Bulan Lalu", value = resolvedKolekBlnLalu)
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Flag", value = customer.flag)
+                                        DetailItemCol(label = "Flag", value = resolvedFlag.ifBlank { "-" })
                                     }
                                 }
                             }

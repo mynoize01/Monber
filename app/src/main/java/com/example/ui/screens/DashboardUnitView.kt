@@ -732,7 +732,49 @@ fun DashboardUnitView(
             isDateInYearMonth(tglPh, currentYearMonth)
         }
 
-        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, nplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList)
+        val dhNewKeys = HashSet<String>(dhNewList.size * 6)
+        dhNewList.forEach { d ->
+            val rawRek = d.noRekening.trim().uppercase()
+            if (rawRek.isNotBlank()) dhNewKeys.add(rawRek)
+            val cr = rawRek.filter { it.isDigit() }
+            if (cr.isNotBlank()) {
+                dhNewKeys.add(cr)
+                val noZero = cr.trimStart('0')
+                if (noZero.isNotBlank()) dhNewKeys.add(noZero)
+                if (cr.length >= 15) dhNewKeys.add(cr.takeLast(15))
+            }
+            val fmt15 = com.example.data.network.SpreadsheetService.formatRekening15(d.noRekening).trim().uppercase()
+            if (fmt15.isNotBlank()) dhNewKeys.add(fmt15)
+            val rawCif = d.cif.trim().uppercase()
+            if (rawCif.isNotBlank()) dhNewKeys.add(rawCif)
+            val cc = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+            if (cc.isNotBlank()) {
+                dhNewKeys.add(cc)
+                dhNewKeys.add("CIF-$cc")
+            }
+        }
+
+        val filteredNplLunasList = if (dhNewKeys.isEmpty()) {
+            nplLunasList
+        } else {
+            nplLunasList.filterNot { nCust ->
+                val rawRek = nCust.noRekening.trim().uppercase()
+                val cr = rawRek.filter { it.isDigit() }
+                val noZero = cr.trimStart('0')
+                val fmt15 = com.example.data.network.SpreadsheetService.formatRekening15(nCust.noRekening).trim().uppercase()
+                val rawCif = nCust.cif.trim().uppercase()
+                val cc = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                (rawRek.isNotBlank() && rawRek in dhNewKeys) ||
+                    (cr.isNotBlank() && cr in dhNewKeys) ||
+                    (noZero.isNotBlank() && noZero in dhNewKeys) ||
+                    (cr.length >= 15 && cr.takeLast(15) in dhNewKeys) ||
+                    (fmt15.isNotBlank() && fmt15 in dhNewKeys) ||
+                    (rawCif.isNotBlank() && rawCif in dhNewKeys) ||
+                    (cc.isNotBlank() && (cc in dhNewKeys || "CIF-$cc" in dhNewKeys))
+            }
+        }
+
+        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList)
         }
     }
 

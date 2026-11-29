@@ -61,4 +61,36 @@ class DateTenorUtilsTest {
         assertNull(DateTenorUtils.monthsElapsedSince("", now))
         assertNull(DateTenorUtils.monthsRemainingUntil("", now))
     }
+
+    @Test
+    fun `calculateMonthlyInstallment uses annuity system without Rp 100 rounding for Flag Y`() {
+        // Flag Y (Anuitas tanpa pembulatan ratusan): 50,000,000 at 12% for 24 months = 2,353,673.61
+        assertEquals(2353673.61, DateTenorUtils.calculateMonthlyInstallment(50_000_000.0, 12.0, 24, "Y"), 0.01)
+        // Lowercase y also returns exact annuity value without Rp 100 rounding
+        assertEquals(1129763.33, DateTenorUtils.calculateMonthlyInstallment(24_000_000.0, 12.0, 24, "y"), 0.01)
+        // Flag N (Anuitas dengan pembulatan Rp 100): 10,000,000 at 12% for 12 months = 888,487.89 -> 888,500
+        assertEquals(888500.0, DateTenorUtils.calculateMonthlyInstallment(10_000_000.0, 12.0, 12, "N"), 0.01)
+        // Zero rate
+        assertEquals(1000000.0, DateTenorUtils.calculateMonthlyInstallment(12_000_000.0, 0.0, 12, "Y"), 0.01)
+        assertEquals(0.0, DateTenorUtils.calculateMonthlyInstallment(0.0, 12.0, 12, "Y"), 0.01)
+    }
+
+    @Test
+    fun `parseRateDouble handles percent signs and 3-decimal rate formatting`() {
+        assertEquals(6.0, com.example.data.network.SpreadsheetService.parseRateDouble("6.000"), 0.001)
+        assertEquals(15.5, com.example.data.network.SpreadsheetService.parseRateDouble("15,500"), 0.001)
+        assertEquals(6.0, com.example.data.network.SpreadsheetService.parseRateDouble("6%"), 0.001)
+        assertEquals(14.75, com.example.data.network.SpreadsheetService.parseRateDouble("14,75%"), 0.001)
+    }
+
+    @Test
+    fun `parseDirectTenorMonths parses Column T values strictly and rejects dates`() {
+        assertEquals(24, DateTenorUtils.parseDirectTenorMonths("24"))
+        assertEquals(36, DateTenorUtils.parseDirectTenorMonths("36.0"))
+        assertEquals(18, DateTenorUtils.parseDirectTenorMonths("18 Bulan"))
+        assertEquals(60, DateTenorUtils.parseDirectTenorMonths("060"))
+        assertNull(DateTenorUtils.parseDirectTenorMonths("15/01/2026"))
+        assertNull(DateTenorUtils.parseDirectTenorMonths("0"))
+        assertNull(DateTenorUtils.parseDirectTenorMonths("-"))
+    }
 }
