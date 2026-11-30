@@ -67,6 +67,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -543,6 +544,9 @@ fun DashboardScreen(
     var selectedSpCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
     var showGlobalSearchPopup by remember { mutableStateOf(false) }
     var globalSearchQuery by remember { mutableStateOf("") }
+    var scaffoldContentTopY by remember { mutableFloatStateOf(0f) }
+    var sharedSearchBarBottomY by remember { mutableFloatStateOf(0f) }
+    var settingSearchBarBottomY by remember { mutableFloatStateOf(0f) }
     val globalSearchFocusRequester = remember { FocusRequester() }
     LaunchedEffect(showGlobalSearchPopup) {
         if (showGlobalSearchPopup) {
@@ -798,7 +802,11 @@ fun DashboardScreen(
                                     keyboardController?.hide()
                                 },
                                 focusRequester = globalSearchFocusRequester,
-                                modifier = Modifier.padding(vertical = 4.dp)
+                                modifier = Modifier
+                                    .padding(vertical = 4.dp)
+                                    .onGloballyPositioned { coords ->
+                                        sharedSearchBarBottomY = coords.positionInWindow().y + coords.size.height
+                                    }
                             )
                         } else {
                             Box(modifier = Modifier.fillMaxWidth()) {
@@ -978,6 +986,9 @@ fun DashboardScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .onGloballyPositioned { coords ->
+                        scaffoldContentTopY = coords.positionInWindow().y
+                    }
                     .padding(bottom = innerPadding.calculateBottomPadding())
                     .background(MaterialTheme.colorScheme.background)
                     .clipToBounds()
@@ -1095,7 +1106,11 @@ fun DashboardScreen(
                                                         keyboardController?.hide()
                                                     },
                                                     focusRequester = globalSearchFocusRequester,
-                                                    modifier = Modifier.padding(vertical = 6.dp)
+                                                    modifier = Modifier
+                                                        .padding(vertical = 6.dp)
+                                                        .onGloballyPositioned { coords ->
+                                                            settingSearchBarBottomY = coords.positionInWindow().y + coords.size.height
+                                                        }
                                                 )
                                             } else {
                                                 Box(modifier = Modifier.fillMaxWidth()) {
@@ -2223,8 +2238,18 @@ fun DashboardScreen(
                 }
             }
 
+    val density = LocalDensity.current
+    val statusBarTopDp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val activeSearchBarBottomY = if (isSettingScreen) settingSearchBarBottomY else sharedSearchBarBottomY
+    val fallbackDropdownTopDp = statusBarTopDp + if (isSettingScreen) 52.dp else 50.dp
+    val dropdownTopPaddingDp = if (activeSearchBarBottomY > scaffoldContentTopY) {
+        with(density) { (activeSearchBarBottomY - scaffoldContentTopY).coerceAtLeast(0f).toDp() } + 4.dp
+    } else {
+        fallbackDropdownTopDp
+    }
+
     androidx.compose.animation.AnimatedVisibility(
-        visible = showGlobalSearchPopup,
+        visible = showGlobalSearchPopup && isBerandaScreen,
         enter = slideInVertically(
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
@@ -2247,47 +2272,67 @@ fun DashboardScreen(
             .align(Alignment.TopCenter)
             .zIndex(99f)
     ) {
-        if (isBerandaScreen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.35f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    showGlobalSearchPopup = false
+                    globalSearchQuery = ""
+                }
+                .statusBarsPadding()
+                .padding(top = 12.dp)
+        ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.35f))
+                    .fillMaxWidth()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) {
+                    ) {}
+            ) {
+                GlobalSearchPopup(
+                    query = globalSearchQuery,
+                    onQueryChange = { globalSearchQuery = it },
+                    allCustomers = allCustomers,
+                    formatter = formatter,
+                    onCustomerClick = { customer ->
+                        showDetailDialogForCustomer = customer
+                    },
+                    onDismiss = {
                         showGlobalSearchPopup = false
                         globalSearchQuery = ""
-                    }
-                    .statusBarsPadding()
-                    .padding(top = 12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}
-                ) {
-                    GlobalSearchPopup(
-                        query = globalSearchQuery,
-                        onQueryChange = { globalSearchQuery = it },
-                        allCustomers = allCustomers,
-                        formatter = formatter,
-                        onCustomerClick = { customer ->
-                            showDetailDialogForCustomer = customer
-                        },
-                        onDismiss = {
-                            showGlobalSearchPopup = false
-                            globalSearchQuery = ""
-                        },
-                        showInputField = true,
-                        focusRequester = globalSearchFocusRequester
-                    )
-                }
+                    },
+                    showInputField = true,
+                    focusRequester = globalSearchFocusRequester
+                )
             }
-        } else if (isSettingScreen) {
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                top = dropdownTopPaddingDp,
+                bottom = innerPadding.calculateBottomPadding()
+            )
+            .clipToBounds()
+            .zIndex(99f)
+    ) {
+        androidx.compose.animation.AnimatedVisibility(
+            visible = showGlobalSearchPopup && !isBerandaScreen,
+            enter = fadeIn(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            ),
+            exit = fadeOut(
+                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+            ),
+            modifier = Modifier.fillMaxSize()
+        ) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2300,12 +2345,32 @@ fun DashboardScreen(
                         globalSearchQuery = ""
                         keyboardController?.hide()
                     }
-                    .statusBarsPadding()
-                    .padding(top = 52.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateEnterExit(
+                            enter = slideInVertically(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold
+                                )
+                            ) { -it / 3 } + fadeIn(
+                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                            ),
+                            exit = slideOutVertically(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold
+                                )
+                            ) { -it / 3 } + fadeOut(
+                                animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+                            )
+                        )
+                        .padding(horizontal = 8.dp)
+                        .imePadding()
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -2328,21 +2393,6 @@ fun DashboardScreen(
                     )
                 }
             }
-        } else {
-            GlobalSearchPopup(
-                query = globalSearchQuery,
-                onQueryChange = { globalSearchQuery = it },
-                allCustomers = allCustomers,
-                formatter = formatter,
-                onCustomerClick = { customer ->
-                    showDetailDialogForCustomer = customer
-                },
-                onDismiss = {
-                    showGlobalSearchPopup = false
-                    globalSearchQuery = ""
-                },
-                showInputField = false
-            )
         }
     }
 }
@@ -4358,7 +4408,35 @@ fun DashboardScreen(
                             // 12 Kotak Kolek LW321 Bulanan (Januari - Desember)
                             var selectedHistoryMonth by remember(customer) { mutableStateOf<Int?>(null) }
                             var selectedHistoryIdx by remember(customer) { mutableStateOf(0) }
-                            val currentMonth = java.time.LocalDate.now().monthValue
+                            val resolvedTglRealForHistory = remember(customer, resolvedMasterCustomer, monitoringMatchedCustomer, dailyInfo) {
+                                val candidates = listOfNotNull(
+                                    customer.tglReal.takeIf { it.isNotBlank() && it != "-" },
+                                    resolvedMasterCustomer?.tglReal?.takeIf { it.isNotBlank() && it != "-" },
+                                    monitoringMatchedCustomer?.tglReal?.takeIf { it.isNotBlank() && it != "-" },
+                                    dailyInfo?.tglReal?.takeIf { it.isNotBlank() && it != "-" }
+                                )
+                                candidates.firstOrNull() ?: listOfNotNull(
+                                    customer.extraColumns,
+                                    resolvedMasterCustomer?.extraColumns,
+                                    monitoringMatchedCustomer?.extraColumns
+                                ).firstNotNullOfOrNull { rawCols ->
+                                    rawCols.split("||").firstOrNull { part ->
+                                        part.startsWith("Tgl Real::", ignoreCase = true) ||
+                                            part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
+                                            part.startsWith("Tgl Realisasi Pinjaman::", ignoreCase = true)
+                                    }?.substringAfter("::")?.trim()?.takeIf { it.isNotBlank() && it != "-" }
+                                }.orEmpty()
+                            }
+                            val realDateTriple = remember(resolvedTglRealForHistory) {
+                                DateTenorUtils.parseYearMonthDay(resolvedTglRealForHistory)
+                            }
+                            val latestClosedYm = remember(periodDateAkhirBulan, periodDateBulanLalu) {
+                                DateTenorUtils.parseYearMonthDay(periodDateAkhirBulan.ifBlank { periodDateBulanLalu })
+                                    ?.let { it.first to it.second }
+                            }
+                            val nowDate = remember { java.time.LocalDate.now() }
+                            val currentYear = nowDate.year
+                            val currentMonth = nowDate.monthValue
                             val monthsOrder = remember(currentMonth) { (0 until 12).map { i -> ((currentMonth - 1 + i) % 12) + 1 } }
                             val normalizeShortKolek: (String) -> String = remember {
                                 { rawKol ->
@@ -4375,6 +4453,42 @@ fun DashboardScreen(
                                         rawClean == "5" || rawClean.contains("MACET") || rawClean == "M" -> "5"
                                         else -> rawKol.take(3)
                                     }
+                                }
+                            }
+                            val isRealizationHistoryMonth: (Int) -> Boolean = remember(realDateTriple, currentYear, currentMonth, latestClosedYm) {
+                                { monthNum ->
+                                    val triple = realDateTriple
+                                    if (triple == null) {
+                                        false
+                                    } else {
+                                        val realYear = triple.first
+                                        val realMonth = triple.second
+                                        if (realMonth != monthNum) {
+                                            false
+                                        } else {
+                                            when {
+                                                monthNum < currentMonth -> realYear == currentYear
+                                                monthNum > currentMonth -> realYear == currentYear - 1
+                                                else -> {
+                                                    val hasCurrentMonthSnapshot = latestClosedYm != null &&
+                                                        (latestClosedYm.first > currentYear ||
+                                                            (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
+                                                    val expectedSlotYear = if (realYear == currentYear || hasCurrentMonthSnapshot) {
+                                                        currentYear
+                                                    } else {
+                                                        currentYear - 1
+                                                    }
+                                                    realYear == expectedSlotYear
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            val resolveDisplayShortKolek: (Int, String) -> String = remember(normalizeShortKolek, isRealizationHistoryMonth) {
+                                { monthNum, rawKol ->
+                                    val normalized = normalizeShortKolek(rawKol)
+                                    if (normalized == "1" && isRealizationHistoryMonth(monthNum)) "-" else normalized
                                 }
                             }
 
@@ -4429,7 +4543,7 @@ fun DashboardScreen(
                                         }
                                         val monthLabel = monthNamesShort.getOrElse(selMonth - 1) { "Bln $selMonth" }
                                         val selTgk = monthlyTunggakanHistory[selMonth]
-                                        val selKol = normalizeShortKolek(monthlyKolekHistory[selMonth] ?: "-")
+                                        val selKol = resolveDisplayShortKolek(selMonth, monthlyKolekHistory[selMonth] ?: "-")
 
                                         Box(
                                             modifier = Modifier
@@ -4506,7 +4620,7 @@ fun DashboardScreen(
                                     ) {
                                         monthsOrder.forEachIndexed { index, monthNum ->
                                             val rawKol = monthlyKolekHistory[monthNum] ?: "-"
-                                            val shortKol = normalizeShortKolek(rawKol)
+                                            val shortKol = resolveDisplayShortKolek(monthNum, rawKol)
                                             val (bgColor, textColor, borderColor) = when {
                                                 shortKol == "1" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Color(0xFFA5D6A7))
                                                 shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), Color(0xFFFFEE58))
@@ -8504,320 +8618,559 @@ fun CustomerTable(
         if (showEkstrakompTabunganDialog && selectedMenu == "EKSTRAKOMP") {
             AnimatedFadeSlideDialog(onDismiss = { showEkstrakompTabunganDialog = false }) { requestDismiss ->
                 var searchEkstraTab by remember { mutableStateOf("") }
-                val filteredEkstraTab = remember(ekstrakompTabunganEntries, searchEkstraTab) {
+                var ekstraSortKey by remember { mutableStateOf("SALDO_TAB") }
+                var ekstraSortDir by remember { mutableStateOf(SortDirection.DESC) }
+
+                val filteredEkstraTab = remember(ekstrakompTabunganEntries, searchEkstraTab, ekstraSortKey, ekstraSortDir) {
                     val q = searchEkstraTab.trim().lowercase()
-                    if (q.isBlank()) {
+                    val filtered = if (q.isBlank()) {
                         ekstrakompTabunganEntries
                     } else {
                         ekstrakompTabunganEntries.filter { entry ->
                             entry.customer.namaNasabah.lowercase().contains(q) ||
                                 entry.customer.cif.lowercase().contains(q) ||
                                 entry.customer.noRekening.lowercase().contains(q) ||
-                                entry.primarySaving.noRekening.lowercase().contains(q)
+                                entry.primarySaving.noRekening.lowercase().contains(q) ||
+                                entry.customer.namaMantri.lowercase().contains(q) ||
+                                entry.customer.alamat.lowercase().contains(q)
+                        }
+                    }
+
+                    when (ekstraSortKey) {
+                        "NAMA" -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedBy { it.customer.namaNasabah.trim().lowercase() }
+                        } else {
+                            filtered.sortedByDescending { it.customer.namaNasabah.trim().lowercase() }
+                        }
+                        "SISA_POKOK" -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedBy { it.customer.osPinjaman }
+                        } else {
+                            filtered.sortedByDescending { it.customer.osPinjaman }
+                        }
+                        "ALIH_TAGIH" -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedBy { it.customer.pinalty }
+                        } else {
+                            filtered.sortedByDescending { it.customer.pinalty }
+                        }
+                        "TOTAL_OS" -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedBy { it.osEkstrakomp }
+                        } else {
+                            filtered.sortedByDescending { it.osEkstrakomp }
+                        }
+                        "SEGMEN" -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedBy { mapEkstrakompSegmen(it.customer.segmen).lowercase() }
+                        } else {
+                            filtered.sortedByDescending { mapEkstrakompSegmen(it.customer.segmen).lowercase() }
+                        }
+                        "MANTRI" -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedBy { cleanMantriNameOnly(it.customer.namaMantri).lowercase() }
+                        } else {
+                            filtered.sortedByDescending { cleanMantriNameOnly(it.customer.namaMantri).lowercase() }
+                        }
+                        else -> if (ekstraSortDir == SortDirection.ASC) {
+                            filtered.sortedWith(
+                                compareBy<EkstrakompTabunganEntry> { it.primarySaving.saldo }
+                                    .thenBy { it.totalSaldo }
+                                    .thenBy { it.osEkstrakomp }
+                            )
+                        } else {
+                            filtered.sortedWith(
+                                compareByDescending<EkstrakompTabunganEntry> { it.primarySaving.saldo }
+                                    .thenByDescending { it.totalSaldo }
+                                    .thenByDescending { it.osEkstrakomp }
+                                    .thenBy { it.customer.namaNasabah.lowercase() }
+                            )
                         }
                     }
                 }
 
-                Surface(
+                val filteredOs = remember(filteredEkstraTab) { filteredEkstraTab.sumOf { it.osEkstrakomp } }
+                val filteredTotalSaldo = remember(filteredEkstraTab) { filteredEkstraTab.sumOf { it.totalSaldo } }
+                val filteredSisaPokok = remember(filteredEkstraTab) { filteredEkstraTab.sumOf { it.customer.osPinjaman } }
+                val filteredAlihTagih = remember(filteredEkstraTab) { filteredEkstraTab.sumOf { it.customer.pinalty } }
+
+                val onSortHeaderClick: (String) -> Unit = { clickedKey ->
+                    if (ekstraSortKey == clickedKey) {
+                        ekstraSortDir = if (ekstraSortDir == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC
+                    } else {
+                        ekstraSortKey = clickedKey
+                        ekstraSortDir = when (clickedKey) {
+                            "NAMA", "SEGMEN", "MANTRI" -> SortDirection.ASC
+                            else -> SortDirection.DESC
+                        }
+                    }
+                }
+
+                Card(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
+                        .fillMaxWidth(0.96f)
+                        .fillMaxHeight(0.90f)
+                        .testTag("ekstrakomp_tabungan_dialog_card"),
                     shape = RoundedCornerShape(16.dp),
-                    color = Color.White
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        // Header Bar Dialog - identik dengan Info Kualitas (CustomerTablePopupDialog)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF00386B))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
                                 Text(
-                                    text = "Ekstrakomp Memiliki Tabungan",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = Color(0xFF004D40)
+                                    text = "Daftar Nasabah Ekstrakomp Memiliki Tabungan",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        fontSize = 13.5.sp
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Diurutkan dari saldo tabungan terbesar",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                    color = Color(0xFF64748B)
+                                    text = "Total OS: Rp ${formatDoubleClean(filteredOs, formatter)} | Tabungan: Rp ${formatDoubleClean(filteredTotalSaldo, formatter)} | ${filteredEkstraTab.size} Debitur",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        color = Color.White.copy(alpha = 0.85f),
+                                        fontSize = 10.5.sp
+                                    ),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
+
                             IconButton(
                                 onClick = requestDismiss,
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Tutup",
-                                    tint = Color(0xFF475569)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        // Kolom Pencarian Cepat - identik dengan Info Kualitas (CustomerTablePopupDialog)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         ) {
-                            Surface(
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFFFEBEE),
-                                border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFFFFCDD2))
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                                    Text(
-                                        text = "Total OS • $ekstrakompTabunganCount Deb",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFFB71C1C),
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = "Rp ${formatDoubleClean(ekstrakompTabunganOs, formatter)}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFC62828),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            Surface(
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFE0F2F1),
-                                border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFF80CBC4))
-                            ) {
-                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                                    Text(
-                                        text = "Total Saldo Tabungan",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF00695C),
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = "Rp ${formatDoubleClean(ekstrakompTabunganTotalSaldo, formatter)}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF004D40),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFFF8FAFC),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
+                            BasicTextField(
+                                value = searchEkstraTab,
+                                onValueChange = { searchEkstraTab = it },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF001C3B),
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = null,
-                                    tint = Color(0xFF64748B),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                BasicTextField(
-                                    value = searchEkstraTab,
-                                    onValueChange = { searchEkstraTab = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFF0F172A)
-                                    ),
-                                    decorationBox = { innerTextField ->
-                                        if (searchEkstraTab.isEmpty()) {
-                                            Text(
-                                                text = "Cari nama, CIF, atau no. rekening...",
-                                                fontSize = 11.5.sp,
-                                                color = Color(0xFF94A3B8)
-                                            )
-                                        }
-                                        innerTextField()
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (searchEkstraTab.isNotEmpty()) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Hapus pencarian",
-                                        tint = Color(0xFF64748B),
+                                    .height(33.dp)
+                                    .testTag("ekstrakomp_tabungan_search_field"),
+                                decorationBox = { innerTextField ->
+                                    Row(
                                         modifier = Modifier
-                                            .size(16.dp)
-                                            .clickable { searchEkstraTab = "" }
-                                    )
-                                }
-                            }
-                        }
-
-                        if (filteredEkstraTab.isEmpty()) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (ekstrakompTabunganEntries.isEmpty()) {
-                                        "Tidak ada debitur Ekstrakomp yang memiliki saldo tabungan."
-                                    } else {
-                                        "Tidak ada debitur yang cocok dengan pencarian."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF64748B),
-                                    textAlign = TextAlign.Center
-                                )
-                            }
-                        } else {
-                            val listState = rememberLazyListState()
-                            val pagedItems = rememberLazyPagedItems(
-                                items = filteredEkstraTab,
-                                listState = listState,
-                                pageSize = 30,
-                                prefetchDistance = 6,
-                                resetKey = searchEkstraTab
-                            )
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 400.dp)
-                                    .testTag("ekstrakomp_tabungan_dialog_list"),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                itemsIndexed(
-                                    items = pagedItems.visibleItems,
-                                    key = { idx, item -> "${item.customer.noRekening}_${item.primarySaving.noRekening}_$idx" }
-                                ) { idx, item ->
-                                    val cust = item.customer
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = Color(0xFFF8FAFC),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onCustomerClick(cust) }
-                                            .testTag("ekstrakomp_tabungan_item_$idx")
+                                            .fillMaxSize()
+                                            .background(Color(0xFFEEF4FC), shape = RoundedCornerShape(16.dp))
+                                            .border(0.8.dp, Color(0xFFFFCCB0), shape = RoundedCornerShape(16.dp))
+                                            .padding(horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(24.dp)
-                                                    .background(Color(0xFFE0F2F1), shape = androidx.compose.foundation.shape.CircleShape),
-                                                contentAlignment = Alignment.Center
-                                            ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Search,
+                                            contentDescription = "Cari",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(15.dp).padding(end = 4.dp)
+                                        )
+                                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                            if (searchEkstraTab.isEmpty()) {
                                                 Text(
-                                                    text = "${idx + 1}",
-                                                    fontSize = 10.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = Color(0xFF00695C)
+                                                    text = "Cari nama, rekening, CIF, mantri...",
+                                                    color = Color(0xFF64748B),
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium
                                                 )
                                             }
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            Box(modifier = Modifier.fillMaxWidth()) {
+                                                innerTextField()
+                                            }
+                                        }
+                                        if (searchEkstraTab.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { searchEkstraTab = "" },
+                                                modifier = Modifier.size(18.dp)
                                             ) {
-                                                Text(
-                                                    text = cust.namaNasabah.uppercase(),
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFF0F172A),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                Icon(
+                                                    imageVector = Icons.Default.Close,
+                                                    contentDescription = "Hapus",
+                                                    tint = Color(0xFF43474E),
+                                                    modifier = Modifier.size(12.dp)
                                                 )
-                                                val meta = listOfNotNull(
-                                                    cust.cif.takeIf { it.isNotBlank() }?.let { "CIF $it" },
-                                                    cust.noRekening.takeIf { it.isNotBlank() },
-                                                    mapEkstrakompSegmen(cust.segmen).takeIf { it.isNotBlank() }
-                                                ).joinToString(" • ")
-                                                if (meta.isNotBlank()) {
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                        }
+
+                        // Tabel Nasabah (Desain sama seperti Info Kualitas / CustomerTable)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                        ) {
+                            if (filteredEkstraTab.isEmpty()) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (ekstrakompTabunganEntries.isEmpty()) {
+                                            "Tidak ada debitur Ekstrakomp yang memiliki saldo tabungan."
+                                        } else {
+                                            "Tidak ada nasabah yang cocok"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.Gray,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            } else {
+                                val tableScrollState = rememberScrollState()
+                                val listState = rememberLazyListState()
+                                val frozenColWidth = 110.dp
+                                val colSaldoTabWidth = 74.dp
+                                val colNoTabWidth = 84.dp
+                                val colSisaPokokWidth = 64.dp
+                                val colAlihTagihWidth = 58.dp
+                                val colTotalOsWidth = 66.dp
+                                val colSegmenWidth = 58.dp
+                                val colMantriWidth = 110.dp
+
+                                LaunchedEffect(searchEkstraTab.trim(), ekstraSortKey, ekstraSortDir) {
+                                    if (listState.firstVisibleItemIndex > 0) {
+                                        listState.scrollToItem(0)
+                                    }
+                                }
+
+                                val pagedItems = rememberLazyPagedItems(
+                                    items = filteredEkstraTab,
+                                    listState = listState,
+                                    pageSize = 30,
+                                    prefetchDistance = 6,
+                                    resetKey = Triple(searchEkstraTab.trim(), ekstraSortKey, ekstraSortDir)
+                                )
+
+                                Card(
+                                    modifier = Modifier.fillMaxSize(),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFCCB0)),
+                                    shape = RoundedCornerShape(16.dp)
+                                ) {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        // Header Tabel
+                                        Row(
+                                            modifier = Modifier
+                                                .background(Color(0xFF005FAF))
+                                                .padding(vertical = 2.dp, horizontal = 4.dp)
+                                                .height(20.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            HeaderCell(
+                                                title = "Nama Nasabah",
+                                                width = frozenColWidth,
+                                                align = Alignment.CenterStart,
+                                                sorted = ekstraSortKey == "NAMA",
+                                                sortDir = ekstraSortDir,
+                                                onClick = { onSortHeaderClick("NAMA") }
+                                            )
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .fillMaxHeight()
+                                                    .background(Color.White.copy(alpha = 0.3f))
+                                            )
+
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .horizontalScroll(tableScrollState),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                HeaderCell(
+                                                    title = "Saldo Tab",
+                                                    width = colSaldoTabWidth,
+                                                    align = Alignment.CenterEnd,
+                                                    sorted = ekstraSortKey == "SALDO_TAB",
+                                                    sortDir = ekstraSortDir,
+                                                    onClick = { onSortHeaderClick("SALDO_TAB") }
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(colNoTabWidth)
+                                                        .fillMaxHeight()
+                                                        .padding(horizontal = 2.dp),
+                                                    contentAlignment = Alignment.CenterStart
+                                                ) {
                                                     Text(
-                                                        text = meta,
-                                                        fontSize = 9.5.sp,
-                                                        color = Color(0xFF64748B),
+                                                        text = "NO. TAB",
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            letterSpacing = 0.5.sp
+                                                        ),
+                                                        color = Color.White.copy(alpha = 0.85f),
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
-                                                Text(
-                                                    text = "No. Tab: ${item.primarySaving.noRekening}" + if (item.accountCount > 1) " (+${item.accountCount - 1} rek)" else "",
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF00695C),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
+                                                HeaderCell(
+                                                    title = "Sisa Pokok",
+                                                    width = colSisaPokokWidth,
+                                                    align = Alignment.CenterEnd,
+                                                    sorted = ekstraSortKey == "SISA_POKOK",
+                                                    sortDir = ekstraSortDir,
+                                                    onClick = { onSortHeaderClick("SISA_POKOK") }
+                                                )
+                                                HeaderCell(
+                                                    title = "Alih Tagih",
+                                                    width = colAlihTagihWidth,
+                                                    align = Alignment.CenterEnd,
+                                                    sorted = ekstraSortKey == "ALIH_TAGIH",
+                                                    sortDir = ekstraSortDir,
+                                                    onClick = { onSortHeaderClick("ALIH_TAGIH") }
+                                                )
+                                                HeaderCell(
+                                                    title = "Total OS",
+                                                    width = colTotalOsWidth,
+                                                    align = Alignment.CenterEnd,
+                                                    sorted = ekstraSortKey == "TOTAL_OS",
+                                                    sortDir = ekstraSortDir,
+                                                    onClick = { onSortHeaderClick("TOTAL_OS") }
+                                                )
+                                                HeaderCell(
+                                                    title = "Segmen",
+                                                    width = colSegmenWidth,
+                                                    align = Alignment.CenterEnd,
+                                                    sorted = ekstraSortKey == "SEGMEN",
+                                                    sortDir = ekstraSortDir,
+                                                    onClick = { onSortHeaderClick("SEGMEN") }
+                                                )
+                                                HeaderCell(
+                                                    title = "Nama Mantri",
+                                                    width = colMantriWidth,
+                                                    align = Alignment.CenterStart,
+                                                    sorted = ekstraSortKey == "MANTRI",
+                                                    sortDir = ekstraSortDir,
+                                                    onClick = { onSortHeaderClick("MANTRI") }
                                                 )
                                             }
-                                            Column(
-                                                horizontalAlignment = Alignment.End,
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFFE0F2F1)
+
+                                            Spacer(modifier = Modifier.width(20.dp))
+                                        }
+
+                                        HorizontalDivider(color = Color(0xFFFFCCB0))
+
+                                        // Baris Tabel
+                                        LazyColumn(
+                                            state = listState,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxWidth()
+                                                .testTag("ekstrakomp_tabungan_dialog_list")
+                                        ) {
+                                            itemsIndexed(
+                                                items = pagedItems.visibleItems,
+                                                key = { idx, item -> "${item.customer.noRekening}_${item.primarySaving.noRekening}_$idx" }
+                                            ) { idx, item ->
+                                                val cust = item.customer
+                                                val rowBg = if (idx % 2 == 0) Color(0xFFEEF4FC) else Color(0xFFD5E3F5)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .background(rowBg)
+                                                        .clickable { onCustomerClick(cust) }
+                                                        .padding(vertical = 1.dp, horizontal = 4.dp)
+                                                        .testTag("ekstrakomp_tabungan_item_$idx"),
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    Text(
-                                                        text = "Rp ${formatDoubleClean(item.primarySaving.saldo, formatter)}",
-                                                        fontSize = 10.sp,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        color = Color(0xFF004D40),
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                                        maxLines = 1
+                                                    // Kolom Beku: Nama Nasabah
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(frozenColWidth)
+                                                            .padding(horizontal = 4.dp),
+                                                        contentAlignment = Alignment.CenterStart
+                                                    ) {
+                                                        Text(
+                                                            text = cust.namaNasabah.uppercase(),
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                            fontWeight = FontWeight.Bold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            color = Color(0xFF001C3B)
+                                                        )
+                                                    }
+
+                                                    // Pembatas Vertikal Oranye Halus
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .width(1.dp)
+                                                            .height(18.dp)
+                                                            .background(Color(0xFFFFCCB0))
+                                                    )
+
+                                                    // Kolom Scrollable
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .horizontalScroll(tableScrollState),
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        // Saldo Tabungan
+                                                        Text(
+                                                            text = formatDoubleClean(item.primarySaving.saldo, formatter),
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
+                                                            textAlign = TextAlign.End,
+                                                            maxLines = 1,
+                                                            modifier = Modifier.width(colSaldoTabWidth).padding(horizontal = 2.dp),
+                                                            color = Color(0xFF1B5E20)
+                                                        )
+                                                        // No Tabungan
+                                                        val noTabText = if (item.accountCount > 1) {
+                                                            "${item.primarySaving.noRekening} (+${item.accountCount - 1})"
+                                                        } else {
+                                                            item.primarySaving.noRekening
+                                                        }
+                                                        Text(
+                                                            text = noTabText,
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                            textAlign = TextAlign.Start,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.width(colNoTabWidth).padding(horizontal = 2.dp),
+                                                            color = Color(0xFF005FAF)
+                                                        )
+                                                        // Sisa Pokok
+                                                        Text(
+                                                            text = formatDoubleClean(cust.osPinjaman, formatter),
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                            textAlign = TextAlign.End,
+                                                            maxLines = 1,
+                                                            modifier = Modifier.width(colSisaPokokWidth).padding(horizontal = 2.dp),
+                                                            color = Color(0xFF001C3B)
+                                                        )
+                                                        // Alih Tagih
+                                                        Text(
+                                                            text = formatDoubleClean(cust.pinalty, formatter),
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                            textAlign = TextAlign.End,
+                                                            maxLines = 1,
+                                                            modifier = Modifier.width(colAlihTagihWidth).padding(horizontal = 2.dp),
+                                                            color = Color(0xFF001C3B)
+                                                        )
+                                                        // Total OS Ekstrakomp
+                                                        Text(
+                                                            text = formatDoubleClean(item.osEkstrakomp, formatter),
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.SemiBold
+                                                            ),
+                                                            textAlign = TextAlign.End,
+                                                            maxLines = 1,
+                                                            modifier = Modifier.width(colTotalOsWidth).padding(horizontal = 2.dp),
+                                                            color = Color(0xFFC62828)
+                                                        )
+                                                        // Segmen
+                                                        Text(
+                                                            text = mapEkstrakompSegmen(cust.segmen),
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                            textAlign = TextAlign.End,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.width(colSegmenWidth).padding(horizontal = 2.dp),
+                                                            color = Color(0xFF001C3B)
+                                                        )
+                                                        // Nama Mantri
+                                                        val mantriDisplay = cleanMantriNameOnly(cust.namaMantri)
+                                                        Text(
+                                                            text = if (mantriDisplay.isBlank() || mantriDisplay == "TIDAK TERIDENTIFIKASI") "Blank PN" else mantriDisplay,
+                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.width(colMantriWidth).padding(horizontal = 4.dp),
+                                                            color = Color(0xFF43474E)
+                                                        )
+                                                    }
+
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(18.dp)
+                                                            .clip(RoundedCornerShape(4.dp))
+                                                            .clickable { onCustomerClick(cust) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.ChevronRight,
+                                                            contentDescription = "Buka detail nasabah",
+                                                            tint = Color(0xFF005FAF),
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
+                                                HorizontalDivider(color = Color(0xFFFFCCB0))
+                                            }
+
+                                            if (pagedItems.hasMore) {
+                                                item(key = "ekstrakomp_tab_lazy_footer") {
+                                                    LazyLoadingFooterRow(
+                                                        visibleCount = pagedItems.visibleItems.size,
+                                                        totalCount = pagedItems.totalCount
                                                     )
                                                 }
-                                                Text(
-                                                    text = "OS ${formatDoubleClean(item.osEkstrakomp, formatter)}",
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFC62828),
-                                                    maxLines = 1
-                                                )
                                             }
+                                        }
+
+                                        // Footer Tabel - konsisten dengan CustomerTable
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(Color(0xFFFFF7F2))
+                                                .padding(vertical = 6.dp, horizontal = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Tab: ${formatDoubleClean(filteredTotalSaldo, formatter)} | Pokok: ${formatDoubleClean(filteredSisaPokok, formatter)} | AT: ${formatDoubleClean(filteredAlihTagih, formatter)}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF005FAF),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                            )
+                                            Text(
+                                                text = "OS ${formatDoubleClean(filteredOs, formatter)} Deb ${filteredEkstraTab.size}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF43474E),
+                                                maxLines = 1
+                                            )
                                         }
                                     }
                                 }
-
-                                if (pagedItems.hasMore) {
-                                    item(key = "ekstrakomp_tab_lazy_footer") {
-                                        LazyLoadingFooterRow(
-                                            visibleCount = pagedItems.visibleItems.size,
-                                            totalCount = pagedItems.totalCount
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            TextButton(onClick = requestDismiss) {
-                                Text("TUTUP", color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -8921,7 +9274,7 @@ fun CustomerTableSkeleton(
                     modifier = Modifier
                         .background(headerBgColor)
                         .padding(vertical = 2.dp, horizontal = 4.dp)
-                        .height(26.dp),
+                        .height(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -8998,7 +9351,7 @@ fun CustomerTableSkeleton(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(rowBg)
-                                .padding(vertical = 7.dp, horizontal = 4.dp),
+                                .padding(vertical = 1.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             // Locked Name skeleton column
@@ -9150,7 +9503,7 @@ fun TableHeader(
         modifier = Modifier
             .background(headerBgColor) // Dynamic corporate background color
             .padding(vertical = 2.dp, horizontal = 4.dp)
-            .height(26.dp),
+            .height(20.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Nama Nasabah is fully LOCKED (does not scroll)
@@ -9347,7 +9700,7 @@ fun TableHeader(
                 }
             }
             
-            Spacer(modifier = Modifier.width(32.dp)) // padding matching action button
+            Spacer(modifier = Modifier.width(20.dp)) // padding matching action button
         }
     }
 }
@@ -9425,8 +9778,9 @@ fun TableRow(
     
     Row(
         modifier = Modifier
+            .fillMaxWidth()
             .background(backgroundCol)
-            .padding(horizontal = 4.dp),
+            .padding(vertical = 1.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Nama Nasabah is fully LOCKED (does not scroll)
@@ -9440,16 +9794,17 @@ fun TableRow(
                         !tindakLanjutMap["kunjungan_$rawUniqueKey"].isNullOrBlank()
                     Box(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 30.dp, minHeight = 30.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .width(24.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(4.dp))
                             .clickable { onShowTindakLanjutPopup(customer) }
-                            .padding(start = 2.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                            .padding(start = 2.dp, end = 4.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(16.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .size(14.dp)
+                                .clip(RoundedCornerShape(3.dp))
                                 .background(if (hasTindakLanjut) Color(0xFF4CAF50) else Color(0xFF005FAF)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -9457,29 +9812,30 @@ fun TableRow(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = "Tindak Lanjut",
                                 tint = Color.White,
-                                modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(10.dp)
                             )
                         }
                     }
                 } else {
                     Box(
                         modifier = Modifier
-                            .defaultMinSize(minWidth = 34.dp, minHeight = 32.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .width(24.dp)
+                            .height(18.dp)
+                            .clip(RoundedCornerShape(4.dp))
                             .clickable { onToggleKunjungan(customer) }
-                            .padding(start = 2.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                            .padding(start = 2.dp, end = 4.dp)
                             .testTag("kelolaan_kunjungan_checkbox_$idx"),
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(17.dp)
-                                .clip(RoundedCornerShape(4.dp))
+                                .size(13.dp)
+                                .clip(RoundedCornerShape(3.dp))
                                 .background(if (isRowChecked) Color(0xFF005FAF) else Color.White)
                                 .border(
-                                    width = 1.3.dp,
+                                    width = 1.1.dp,
                                     color = if (isRowChecked) Color(0xFF005FAF) else Color(0xFF64748B),
-                                    shape = RoundedCornerShape(4.dp)
+                                    shape = RoundedCornerShape(3.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -9488,7 +9844,7 @@ fun TableRow(
                                     imageVector = Icons.Default.Check,
                                     contentDescription = "Masuk daftar kunjungan",
                                     tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(9.dp)
                                 )
                             }
                         }
@@ -9534,9 +9890,8 @@ fun TableRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .defaultMinSize(minHeight = 30.dp)
                     .clickable { onRowClick() }
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
@@ -9557,7 +9912,7 @@ fun TableRow(
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(22.dp)
+                .height(18.dp)
                 .background(Color(0xFFFFCCB0))
         )
 
@@ -9565,10 +9920,8 @@ fun TableRow(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .defaultMinSize(minHeight = 30.dp)
                 .clickable { onRowClick() }
-                .horizontalScroll(scrollState)
-                .padding(vertical = 4.dp),
+                .horizontalScroll(scrollState),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Plafond
@@ -9781,16 +10134,19 @@ fun TableRow(
                 }
             }
 
-            // Compact vertical padding click area
+            // Compact click area matching SimpananTable row height
             if (selectedMenu == "KELOLAAN") {
                 val hasTindakLanjut = !tindakLanjutMap[uniqueKey].isNullOrBlank()
-                IconButton(
-                    onClick = { onShowTindakLanjutPopup(customer) },
-                    modifier = Modifier.size(18.dp)
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onShowTindakLanjutPopup(customer) },
+                    contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(15.dp)
+                            .size(14.dp)
                             .clip(RoundedCornerShape(3.dp))
                             .background(if (hasTindakLanjut) Color(0xFFF57C00) else Color(0xFF005FAF)),
                         contentAlignment = Alignment.Center
@@ -9799,14 +10155,17 @@ fun TableRow(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Isi Tindak Lanjut",
                             tint = Color.White,
-                            modifier = Modifier.size(11.dp)
+                            modifier = Modifier.size(10.dp)
                         )
                     }
                 }
             } else {
-                IconButton(
-                    onClick = { onRowClick() },
-                    modifier = Modifier.size(18.dp)
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable { onRowClick() },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
@@ -10688,7 +11047,7 @@ fun KolekBadge(kolek: String, compact: Boolean = false) {
             .background(bgCol)
             .padding(
                 horizontal = if (compact) 6.dp else 8.dp,
-                vertical = if (compact) 3.dp else 4.dp
+                vertical = if (compact) 1.5.dp else 4.dp
             ),
         contentAlignment = Alignment.Center
     ) {
