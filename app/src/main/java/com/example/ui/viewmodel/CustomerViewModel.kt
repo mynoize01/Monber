@@ -82,6 +82,11 @@ data class ToggleFilters(
     val jtH: Int = 0
 )
 
+data class MantriLoginOption(
+    val pn: String,
+    val name: String
+)
+
 data class CustomerListMetadata(
     val loggedInPN: String,
     val selectedMenu: String,
@@ -402,17 +407,23 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     (cust.namaMantri.isNotBlank() && cleanName(cust.namaMantri).isNotBlank() && cust.namaMantri.contains(cleanPn, ignoreCase = true))
                 }
 
-                val foundName = if (match != null && cleanName(match.namaMantri).isNotBlank()) {
-                    cleanName(match.namaMantri)
-                } else if (digits == "207803" || cleanPn.contains("207803")) {
-                    "Nurul Mubin"
-                } else if (cleanPn.contains(" - ") && cleanName(cleanPn.substringAfter(" - ")).isNotBlank()) {
-                    cleanName(cleanPn.substringAfter(" - "))
-                } else {
-                    "Nurul Mubin"
+                val foundName = when {
+                    match != null && cleanName(match.namaMantri).isNotBlank() ->
+                        cleanName(match.namaMantri)
+                    digits == "207803" || cleanPn.contains("207803") ->
+                        "Nurul Mubin"
+                    cleanPn.contains(" - ") && cleanName(cleanPn.substringAfter(" - ")).isNotBlank() ->
+                        cleanName(cleanPn.substringAfter(" - "))
+                    !cleanPn.any { it.isDigit() } && cleanName(cleanPn).isNotBlank() ->
+                        cleanName(cleanPn)
+                    else -> ""
                 }
 
-                "$digits - $foundName"
+                when {
+                    !digits.any { it.isDigit() } -> foundName.ifBlank { cleanPn }
+                    foundName.isNotBlank() -> "$digits - $foundName"
+                    else -> digits
+                }
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
@@ -2027,64 +2038,133 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun toggleKunjungan(customer: CustomerEntity) {
-        viewModelScope.launch {
-            val key = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-            val D = getActiveVisitDate()
-            if (isPastDate(D)) return@launch
-            
-            val isChecked = kunjunganKeys.value.contains(key)
-            
-            val deleted = (sharedPrefs.getStringSet("kunjungan_deleted_$D", emptySet()) ?: emptySet()).toMutableSet()
-            val added = (sharedPrefs.getStringSet("kunjungan_added_$D", emptySet()) ?: emptySet()).toMutableSet()
-            
-            if (isChecked) {
-                // Remove from kunjungan
-                added.remove(key)
-                deleted.add(key)
-                // Automatically delete tindak lanjut
-                deleteTindakLanjut(customer, isKunjungan = false)
-                deleteTindakLanjut(customer, isKunjungan = true)
-            } else {
-                // Add to kunjungan
-                added.add(key)
-                deleted.remove(key)
-                
-                // Add to history
-                val history = (sharedPrefs.getStringSet("kunjungan_history_$D", emptySet()) ?: emptySet()).toMutableSet()
-                history.add(key)
-                sharedPrefs.edit().putStringSet("kunjungan_history_$D", history).apply()
-            }
-            
-            sharedPrefs.edit().putStringSet("kunjungan_deleted_$D", deleted).apply()
-            sharedPrefs.edit().putStringSet("kunjungan_added_$D", added).apply()
-            
-            kunjunganUpdateTrigger.value = System.currentTimeMillis()
+    fun kunjunganCustomerKey(customer: CustomerEntity): String =
+        customer.noRekening.trim().ifBlank {
+            customer.cif.trim().ifBlank { customer.namaNasabah.trim() }
+        }
+
+    private fun rawKunjunganCustomerKey(customer: CustomerEntity): String =
+        if (customer.noRekening.isNotBlank()) customer.noRekening
+        else if (customer.cif.isNotBlank()) customer.cif
+        else customer.namaNasabah
+
+    private fun computeKunjunganKeysForDate(date: String): Set<String> {
+        return if (isPastDate(date)) {
+            (sharedPrefs.getStringSet("kunjungan_history_$date", emptySet()) ?: emptySet())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        } else {
+            val added = (sharedPrefs.getStringSet("kunjungan_added_$date", emptySet()) ?: emptySet())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val deleted = (sharedPrefs.getStringSet("kunjungan_deleted_$date", emptySet()) ?: emptySet())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            added - deleted
         }
     }
 
-    fun addKunjungan(customer: CustomerEntity) {
-        viewModelScope.launch {
-            val key = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-            val D = getActiveVisitDate()
-            if (isPastDate(D)) return@launch
+    fun toggleKunjungan(customer: CustomerEntity) {
+        val key = kunjunganCustomerKey(customer)
+        val rawKey = rawKunjunganCustomerKey(customer)
+        if (key.isBlank()) return
+        val D = getActiveVisitDate()
+        if (isPastDate(D)) return
 
-            val deleted = (sharedPrefs.getStringSet("kunjungan_deleted_$D", emptySet()) ?: emptySet()).toMutableSet()
-            val added = (sharedPrefs.getStringSet("kunjungan_added_$D", emptySet()) ?: emptySet()).toMutableSet()
-            
-            deleted.remove(key)
-            if (!added.contains(key)) {
-                added.add(key)
-                sharedPrefs.edit().putStringSet("kunjungan_added_$D", added).apply()
+        val deleted = (sharedPrefs.getStringSet("kunjungan_deleted_$D", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+        val added = (sharedPrefs.getStringSet("kunjungan_added_$D", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+
+        val isChecked = added.contains(key) && !deleted.contains(key)
+        val editor = sharedPrefs.edit()
+
+        if (isChecked) {
+            added.remove(key)
+            added.remove(rawKey)
+            deleted.add(key)
+
+            editor.remove("tindak_lanjut_$key")
+                .remove("tindak_lanjut_date_$key")
+                .remove("tindak_lanjut_kunjungan_$key")
+                .remove("tindak_lanjut_date_kunjungan_$key")
+            if (rawKey != key) {
+                editor.remove("tindak_lanjut_$rawKey")
+                    .remove("tindak_lanjut_date_$rawKey")
+                    .remove("tindak_lanjut_kunjungan_$rawKey")
+                    .remove("tindak_lanjut_date_kunjungan_$rawKey")
             }
-            sharedPrefs.edit().putStringSet("kunjungan_deleted_$D", deleted).apply()
-            
-            val history = (sharedPrefs.getStringSet("kunjungan_history_$D", emptySet()) ?: emptySet()).toMutableSet()
+            val currentMap = tindakLanjutMap.value.toMutableMap()
+            currentMap.remove(key)
+            currentMap.remove("kunjungan_$key")
+            currentMap.remove(rawKey)
+            currentMap.remove("kunjungan_$rawKey")
+            tindakLanjutMap.value = currentMap
+
+            if ((added - deleted).isEmpty()) {
+                editor.putBoolean("kunjungan_manually_cleared_$D", true)
+            }
+        } else {
+            added.add(key)
+            deleted.remove(key)
+            deleted.remove(rawKey)
+
+            val history = (sharedPrefs.getStringSet("kunjungan_history_$D", emptySet()) ?: emptySet())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toMutableSet()
             history.add(key)
-            sharedPrefs.edit().putStringSet("kunjungan_history_$D", history).apply()
-            
-            kunjunganUpdateTrigger.value = System.currentTimeMillis()
+            editor.putStringSet("kunjungan_history_$D", history)
+            editor.remove("kunjungan_manually_cleared_$D")
         }
+
+        editor.putStringSet("kunjungan_deleted_$D", deleted)
+        editor.putStringSet("kunjungan_added_$D", added)
+        editor.apply()
+
+        kunjunganUpdateTrigger.value = kunjunganUpdateTrigger.value + 1L
+    }
+
+    fun addKunjungan(customer: CustomerEntity) {
+        val key = kunjunganCustomerKey(customer)
+        val rawKey = rawKunjunganCustomerKey(customer)
+        if (key.isBlank()) return
+        val D = getActiveVisitDate()
+        if (isPastDate(D)) return
+
+        val deleted = (sharedPrefs.getStringSet("kunjungan_deleted_$D", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+        val added = (sharedPrefs.getStringSet("kunjungan_added_$D", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+        val history = (sharedPrefs.getStringSet("kunjungan_history_$D", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+
+        deleted.remove(key)
+        deleted.remove(rawKey)
+        added.add(key)
+        history.add(key)
+
+        sharedPrefs.edit()
+            .putStringSet("kunjungan_deleted_$D", deleted)
+            .putStringSet("kunjungan_added_$D", added)
+            .putStringSet("kunjungan_history_$D", history)
+            .remove("kunjungan_manually_cleared_$D")
+            .apply()
+
+        kunjunganUpdateTrigger.value = kunjunganUpdateTrigger.value + 1L
     }
 
     val tindakLanjutMap = MutableStateFlow<Map<String, String>>(emptyMap())
@@ -2151,29 +2231,27 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearAllKunjungan() {
-        viewModelScope.launch {
-            val D = getActiveVisitDate()
-            if (isPastDate(D)) return@launch
-            
-            val keysToClear = kunjunganKeys.value
-            val editor = sharedPrefs.edit()
-            for (k in keysToClear) {
-                editor.remove("tindak_lanjut_kunjungan_$k").remove("tindak_lanjut_date_kunjungan_$k")
-            }
-            editor.putStringSet("kunjungan_deleted_$D", keysToClear)
-            editor.putStringSet("kunjungan_added_$D", emptySet())
-            editor.putStringSet("kunjungan_history_$D", emptySet())
-            editor.putBoolean("kunjungan_manually_cleared_$D", true)
-            editor.apply()
-            
-            val current = tindakLanjutMap.value.toMutableMap()
-            for (k in keysToClear) {
-                current.remove("kunjungan_$k")
-            }
-            tindakLanjutMap.value = current
-            
-            kunjunganUpdateTrigger.value = System.currentTimeMillis()
+        val D = getActiveVisitDate()
+        if (isPastDate(D)) return
+
+        val keysToClear = kunjunganKeys.value
+        val editor = sharedPrefs.edit()
+        for (k in keysToClear) {
+            editor.remove("tindak_lanjut_kunjungan_$k").remove("tindak_lanjut_date_kunjungan_$k")
         }
+        editor.putStringSet("kunjungan_deleted_$D", keysToClear)
+        editor.putStringSet("kunjungan_added_$D", emptySet())
+        editor.putStringSet("kunjungan_history_$D", emptySet())
+        editor.putBoolean("kunjungan_manually_cleared_$D", true)
+        editor.apply()
+
+        val current = tindakLanjutMap.value.toMutableMap()
+        for (k in keysToClear) {
+            current.remove("kunjungan_$k")
+        }
+        tindakLanjutMap.value = current
+
+        kunjunganUpdateTrigger.value = kunjunganUpdateTrigger.value + 1L
     }
 
     fun selectVisitDate(dateStr: String) {
@@ -2260,7 +2338,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         // 1. Take up to 15 from prioritized desa(s)
         for (entry in sortedDesaEntries) {
             for (cust in entry.value) {
-                val key = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
+                val key = kunjunganCustomerKey(cust)
                 if (key.isNotBlank()) {
                     chosenKeys.add(key)
                     if (chosenKeys.size >= 15) break
@@ -2272,7 +2350,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         // 2. If still < 15, fallback to blank desa customers if any
         if (chosenKeys.size < 15) {
             for (cust in blankDesaList) {
-                val key = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
+                val key = kunjunganCustomerKey(cust)
                 if (key.isNotBlank()) {
                     chosenKeys.add(key)
                     if (chosenKeys.size >= 15) break
@@ -2286,7 +2364,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             editor.putStringSet("kunjungan_history_$D", chosenKeys)
             editor.putStringSet("kunjungan_deleted_$D", emptySet())
             editor.apply()
-            kunjunganUpdateTrigger.value = System.currentTimeMillis()
+            kunjunganUpdateTrigger.value = kunjunganUpdateTrigger.value + 1L
         }
     }
 
@@ -2396,29 +2474,36 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     val kunjunganUpdateTrigger = MutableStateFlow(0L)
 
     val kunjunganHistorySet: StateFlow<Set<String>> = combine(activeVisitDateStr, kunjunganUpdateTrigger) { date, _ ->
-        sharedPrefs.getStringSet("kunjungan_history_$date", emptySet()) ?: emptySet()
+        (sharedPrefs.getStringSet("kunjungan_history_$date", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val kunjunganDeletedSet: StateFlow<Set<String>> = combine(activeVisitDateStr, kunjunganUpdateTrigger) { date, _ ->
-        sharedPrefs.getStringSet("kunjungan_deleted_$date", emptySet()) ?: emptySet()
+        (sharedPrefs.getStringSet("kunjungan_deleted_$date", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val kunjunganAddedSet: StateFlow<Set<String>> = combine(activeVisitDateStr, kunjunganUpdateTrigger) { date, _ ->
-        sharedPrefs.getStringSet("kunjungan_added_$date", emptySet()) ?: emptySet()
+        (sharedPrefs.getStringSet("kunjungan_added_$date", emptySet()) ?: emptySet())
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val kunjunganKeys: StateFlow<Set<String>> = combine(
         activeVisitDateStr,
-        kunjunganDeletedSet,
-        kunjunganAddedSet,
-        kunjunganHistorySet
-    ) { date, deleted, added, history ->
-        if (isPastDate(date)) {
-            history
-        } else {
-            added - deleted
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        kunjunganUpdateTrigger
+    ) { date, _ ->
+        computeKunjunganKeysForDate(date)
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        computeKunjunganKeysForDate(activeVisitDateStr.value)
+    )
 
     // Intermediate helper state to compile additional filter params type-safely and avoid overflow
     private val filtersFlow = combine(
@@ -2515,6 +2600,53 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         val hasBlank = allDistinct.any { it == "Blank PN" }
         listWithAll(if (hasBlank) nonBlank + listOf("Blank PN") else nonBlank)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+
+    val availableLoginMantris: StateFlow<List<MantriLoginOption>> = combine(
+        repository.getCustomersFlow("INTRAKOMP"),
+        mantriSummaryBulanLalu,
+        mantriSummaryAkhirBulan,
+        mantriSummaryDaily
+    ) { customers, bln, akhir, daily ->
+        fun toDisplayTitleCase(upperName: String): String =
+            upperName.trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+                .joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+
+        val nameToPn = linkedMapOf<String, String>()
+        for (cust in customers) {
+            val rawClean = cleanMantriNameOnly(cust.namaMantri)
+            val cleanPn = cust.pnMantri.trim().filter { it.isDigit() }.trimStart('0')
+                .ifEmpty { cust.pnMantri.trim().filter { it.isDigit() } }
+            val resolvedUpperName = when {
+                rawClean.isNotBlank() && rawClean != "Blank PN" -> rawClean
+                cleanPn == "207803" -> "NURUL MUBIN"
+                else -> ""
+            }
+            if (resolvedUpperName.isNotBlank()) {
+                val existingPn = nameToPn[resolvedUpperName].orEmpty()
+                if (existingPn.isBlank()) {
+                    nameToPn[resolvedUpperName] = cleanPn
+                }
+            }
+        }
+        val summaryKeys = (bln.keys + akhir.keys + daily.keys)
+        for (rawKey in summaryKeys) {
+            val cleanName = cleanMantriNameOnly(rawKey)
+            if (cleanName.isNotBlank() && cleanName != "Blank PN" && !nameToPn.containsKey(cleanName)) {
+                val digitsFromKey = Regex("""\d{4,9}""").find(rawKey)?.value?.trimStart('0').orEmpty()
+                nameToPn[cleanName] = digitsFromKey
+            }
+        }
+        nameToPn.entries
+            .map { (upperName, pn) ->
+                MantriLoginOption(
+                    pn = pn,
+                    name = toDisplayTitleCase(upperName)
+                )
+            }
+            .sortedBy { it.name.lowercase() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun extractMonthFromDate(dateStr: String): String? = DateTenorUtils.extractMonthFromDate(dateStr)
 
@@ -2684,10 +2816,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     else -> kelolaanPool.filter { it.kolek.equals(kolek, ignoreCase = true) }
                 }
             } else {
-                filteredList = filteredList.filter { item ->
-                    val key = if (item.noRekening.isNotBlank()) item.noRekening else if (item.cif.isNotBlank()) item.cif else item.namaNasabah
-                    keys.contains(key)
-                }
+                filteredList = filteredList
+                    .filter { item ->
+                        val key = kunjunganCustomerKey(item)
+                        val rawKey = rawKunjunganCustomerKey(item)
+                        keys.contains(key) || keys.contains(rawKey)
+                    }
+                    .distinctBy { kunjunganCustomerKey(it) }
             }
         }
 
@@ -2703,8 +2838,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // 1b. NPD filter (specifically for KELOLAAN / KUNJUNGAN menu or general)
-        if (npd != "SEMUA" && npd.isNotBlank()) {
+        // 1b. NPD filter (specifically for KELOLAAN / INTRAKOMP menu; skip on KUNJUNGAN so checked customers aren't hidden)
+        if (npd != "SEMUA" && npd.isNotBlank() && selectedMenu != "KUNJUNGAN") {
             if (npd.startsWith("MULTI:")) {
                 val selectedDates = npd.substringAfter("MULTI:").split(",").map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
                 filteredList = filteredList.filter { selectedDates.contains(it.npd.trim().lowercase()) }
@@ -2714,14 +2849,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // 1c. Alamat explicit filter input
-        if (alamat.isNotBlank()) {
+        // 1c. Alamat explicit filter input (skip on KUNJUNGAN)
+        if (alamat.isNotBlank() && selectedMenu != "KUNJUNGAN") {
             val qAlamat = alamat.trim().lowercase()
             filteredList = filteredList.filter { it.alamat.lowercase().contains(qAlamat) }
         }
 
         // 1d. Setor Pokok filter (Filters customer whose principal loan has decreased)
-        if (setorPokok) {
+        if (setorPokok && selectedMenu != "KUNJUNGAN") {
             filteredList = filteredList.filter { cust ->
                 val dailyCust = dMap[cust.noRekening]
                 dailyCust != null && dailyCust.osPinjaman < cust.osPinjaman
@@ -2740,8 +2875,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 ?: (if (formatted15.isNotBlank()) dMap[formatted15] else null)
         }
 
-        // 1e. Tusim, Tucil <100 rb, & Tunggakan <6 bln filters
-        if (tusim) {
+        // 1e. Tusim, Tucil <100 rb, & Tunggakan <6 bln filters (skip on KUNJUNGAN)
+        if (tusim && selectedMenu != "KUNJUNGAN") {
             val normalizeCifLocal = { rawCif: String ->
                 var str = rawCif.trim().uppercase()
                 if (str.startsWith("CIF")) str = str.substring(3).trim()
@@ -2767,14 +2902,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 }
             }
         }
-        if (tucil) {
+        if (tucil && selectedMenu != "KUNJUNGAN") {
             filteredList = filteredList.filter { cust ->
                 val dailyCust = resolveDailyForCust(cust)
                 val currentTunggakan = dailyCust?.totalTunggakan ?: cust.totalTunggakan
                 currentTunggakan > 0.0 && currentTunggakan < 100000.0
             }
         }
-        if (tunggakanKurang6Bln) {
+        if (tunggakanKurang6Bln && selectedMenu != "KUNJUNGAN") {
             val nowDate = java.time.LocalDate.now()
             filteredList = filteredList.filter { cust ->
                 val dailyCust = resolveDailyForCust(cust)
@@ -2816,7 +2951,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
 
         // 1f. Jatuh Tempo Only filter based on active visit date and H-x (0..7)
-        if (filterParams.jatuhTempoOnly) {
+        if (filterParams.jatuhTempoOnly && selectedMenu != "KUNJUNGAN") {
             val targetDay = getTargetNpdDay(activeDate, filterParams.jatuhTempoH)
             filteredList = filteredList.filter { cust ->
                 val d = cust.npd.trim().toIntOrNull() ?: cust.tglLunas.trim().split('/', '-', '.').firstOrNull()?.toIntOrNull()
@@ -2833,8 +2968,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // 2a. Kolek Update filter
-        if (kolekUpdate != "SEMUA") {
+        // 2a. Kolek Update filter (skip on KUNJUNGAN)
+        if (kolekUpdate != "SEMUA" && selectedMenu != "KUNJUNGAN") {
             fun parseKolekCodeAndRank(k: String): Pair<String, Int> {
                 val s = k.trim().uppercase()
                 return when {
@@ -2912,9 +3047,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // 2a-2. Kolek Bulan Lalu filter
+        // 2a-2. Kolek Bulan Lalu filter (skip on KUNJUNGAN)
         val kolekBlnLaluFilter = filterParams.kolekBlnLalu
-        if (kolekBlnLaluFilter != "SEMUA") {
+        if (kolekBlnLaluFilter != "SEMUA" && selectedMenu != "KUNJUNGAN") {
             val isKolekL = { k: String ->
                 val s = k.trim().uppercase()
                 s == "L" || s == "LANCAR"
@@ -2959,9 +3094,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // 2b. Segmen filter
+        // 2b. Segmen filter (skip on KUNJUNGAN)
         val seg = filterParams.segmen
-        if (seg != "SEMUA") {
+        if (seg != "SEMUA" && selectedMenu != "KUNJUNGAN") {
             filteredList = filteredList.filter { 
                 val currentSeg = if (selectedMenu == "EKSTRAKOMP" || it.menuType == "EKSTRAKOMP") mapEkstrakompSegmen(it.segmen) else it.segmen
                 currentSeg.trim().uppercase() == seg.trim().uppercase()
@@ -3004,9 +3139,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // 5b. Desa filter
+        // 5b. Desa filter (KUNJUNGAN uses filterTahunLunas as its Desa dropdown)
         val desa = filterParams.desa
-        if (desa != "SEMUA" && desa.isNotBlank()) {
+        if (desa != "SEMUA" && desa.isNotBlank() && selectedMenu != "KUNJUNGAN") {
             filteredList = filteredList.filter { item ->
                 val itemDesa = item.extraColumns.split("||")
                     .firstOrNull { it.startsWith("Desa::") }
@@ -3016,7 +3151,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
 
         // 6. OS Percentage filter (<25%, <50%, <75%)
-        if (osVal != "SEMUA") {
+        if (osVal != "SEMUA" && selectedMenu != "KUNJUNGAN") {
             filteredList = if (selectedMenu == "EKSTRAKOMP") {
                 filteredList.filter {
                     val sum = it.osPinjaman + it.pinalty
@@ -3045,7 +3180,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
 
         // 7. Plafond Range filter (s.d 25 Juta, >25 - 50 Juta, >50 - 100 Juta, >100 Juta)
-        if (plVal != "SEMUA") {
+        if (plVal != "SEMUA" && selectedMenu != "KUNJUNGAN") {
             filteredList = filteredList.filter {
                 val amt = it.plafond
                 when (plVal) {
@@ -3059,7 +3194,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
 
         // 8. Tenor Range filter (<6 Bulan, <12 Bulan, > 12 Bulan, 1/2 Jalan)
-        if (tnVal != "SEMUA") {
+        if (tnVal != "SEMUA" && selectedMenu != "KUNJUNGAN") {
             val now = java.time.LocalDate.now()
             filteredList = filteredList.filter { cust ->
                 val elapsed = DateTenorUtils.monthsElapsedSince(cust.tglReal, now)
@@ -3118,9 +3253,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         if (tahun != "SEMUA") {
             filteredList = if (selectedMenu == "KUNJUNGAN") {
                 filteredList.filter { item ->
-                    val itemDesa = item.extraColumns.split("||")
-                        .firstOrNull { it.startsWith("Desa::") }
-                        ?.substringAfter("Desa::")?.trim()?.uppercase() ?: ""
+                    val itemDesa = item.desa.trim().uppercase().ifBlank {
+                        item.extraColumns.split("||")
+                            .firstOrNull { it.startsWith("Desa::") }
+                            ?.substringAfter("Desa::")?.trim()?.uppercase() ?: ""
+                    }
                     itemDesa == tahun.uppercase()
                 }
             } else if (selectedMenu == "EKSTRAKOMP") {
@@ -3291,9 +3428,10 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 }
             } else {
                 rawList.filter { item ->
-                    val key = if (item.noRekening.isNotBlank()) item.noRekening else if (item.cif.isNotBlank()) item.cif else item.namaNasabah
-                    keys.contains(key)
-                }
+                    val key = kunjunganCustomerKey(item)
+                    val rawKey = rawKunjunganCustomerKey(item)
+                    keys.contains(key) || keys.contains(rawKey)
+                }.distinctBy { kunjunganCustomerKey(it) }
             }
         } else {
             rawList
@@ -3811,7 +3949,29 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         isSwitchingMenu = true
         try {
             // Load new menu's filters or use default
-            val newFilters = menuFilterCache[menu] ?: loadMenuFiltersFromPrefs(menu)
+            val loadedFilters = menuFilterCache[menu] ?: loadMenuFiltersFromPrefs(menu)
+            val newFilters = if (menu == "KUNJUNGAN") {
+                val safeBulan = if (loadedFilters.bulan != "SEMUA" && isPastDate(loadedFilters.bulan)) "SEMUA" else loadedFilters.bulan
+                loadedFilters.copy(
+                    bulan = safeBulan,
+                    osVal = "SEMUA",
+                    plVal = "SEMUA",
+                    tnVal = "SEMUA",
+                    segmen = "SEMUA",
+                    kolekUpdate = "SEMUA",
+                    kolekBlnLalu = "SEMUA",
+                    npd = "SEMUA",
+                    alamat = "",
+                    setorPokok = false,
+                    tusim = false,
+                    tucil = false,
+                    tunggakanKurang6Bln = false,
+                    jatuhTempoOnly = false,
+                    desa = "SEMUA"
+                )
+            } else {
+                loadedFilters
+            }
 
             searchQuery.value = newFilters.search
             filterKolek.value = newFilters.kolek

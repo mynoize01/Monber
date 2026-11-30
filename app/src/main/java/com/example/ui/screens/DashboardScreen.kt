@@ -522,6 +522,7 @@ fun DashboardScreen(
     val sortDir by viewModel.sortDirection.collectAsState()
     val loggedInPN by viewModel.loggedInPN.collectAsState()
     val loggedInDetails by viewModel.loggedInMantriDetails.collectAsState()
+    val availableLoginMantris by viewModel.availableLoginMantris.collectAsState()
     val kunjunganKeys by viewModel.kunjunganKeys.collectAsState()
     val activeVisitDateStr by viewModel.activeVisitDateStr.collectAsState()
     val allCustomers by viewModel.allCustomersList.collectAsState()
@@ -587,8 +588,10 @@ fun DashboardScreen(
     val di319Rows by viewModel.di319Rows.collectAsState()
     val savingsMap = remember(di319Rows) {
         di319Rows.groupBy { row ->
-            val clean = row.cif.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
-            clean.dropWhile { it == '0' }
+            var str = row.cif.trim().uppercase()
+            if (str.startsWith("CIF")) str = str.substring(3).trim()
+            if (str.startsWith("-")) str = str.substring(1).trim()
+            str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
         }.mapValues { entry ->
             entry.value.map { com.example.data.model.SavingsAccount(noRekening = it.noRekening, saldo = it.saldo) }
         }
@@ -2204,7 +2207,9 @@ fun DashboardScreen(
                         onToggleJatuhTempoOnly = { viewModel.filterJatuhTempoOnly.value = !filterJatuhTempoOnly },
                         loggedInPN = loggedInPN,
                         onResetBayarFull = { viewModel.resetBayarFullTindakLanjut() },
-                        dailyDataMap = dailyDataMap
+                        onOpenKunjungan = { viewModel.setBottomNav("RENCANA") },
+                        dailyDataMap = dailyDataMap,
+                        savingsMap = savingsMap
                     )
                 }
             }
@@ -3785,8 +3790,10 @@ fun DashboardScreen(
         val hasOsDecreased = dailyInfo != null && dailyInfo.osPinjaman < customer.osPinjaman
 
         val customerCifKey = remember(customer) {
-            val clean = customer.cif.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
-            clean.dropWhile { it == '0' }
+            var str = customer.cif.trim().uppercase()
+            if (str.startsWith("CIF")) str = str.substring(3).trim()
+            if (str.startsWith("-")) str = str.substring(1).trim()
+            str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
         }
         val savingsList = remember(customerCifKey, savingsMap) {
             savingsMap[customerCifKey] ?: emptyList()
@@ -4999,8 +5006,9 @@ fun DashboardScreen(
                         // Right: Other Actions
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" || (loggedInPN.isNotBlank() && customer.menuType == "INTRAKOMP" && (customer.pnMantri.trim() == loggedInPN.trim() || customer.namaMantri.contains(loggedInPN, ignoreCase = true)))) {
-                                val uniqueKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                                val isChecked = kunjunganKeys.contains(uniqueKey)
+                                val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+                                val uniqueKey = rencanaCustomerKey(customer)
+                                val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
                                 TextButton(
                                     onClick = {
                                         viewModel.toggleKunjungan(customer)
@@ -6512,6 +6520,7 @@ fun DashboardScreen(
     if (showLoginDialog) {
         PnLoginPopupDialog(
             initialPn = viewModel.loggedInPN.value,
+            mantriOptions = availableLoginMantris,
             onDismiss = { showLoginDialog = false },
             onLogin = { pn ->
                 viewModel.saveLogin(pn)
@@ -7671,6 +7680,7 @@ fun KelolaanHeaderBanner(
             // User requested: "pada tampilan info PN login hilangkan background warna hijau dan tampilkan nama mantrinya juga bukan 00207803 - Mikro"
             if (loggedInPN.isNotBlank()) {
                 val cleanPn = loggedInPN.filter { it.isDigit() }.trimStart('0').ifEmpty { loggedInPN.trim() }
+                val hasDigits = cleanPn.any { it.isDigit() }
                 val displayInfo = if (loggedInMantriDetails.isNotBlank() && loggedInMantriDetails.contains(" - ") && !loggedInMantriDetails.contains("Mikro", ignoreCase = true)) {
                     val p = loggedInMantriDetails.split(" - ", limit = 2)
                     val pDigits = p[0].filter { it.isDigit() }.trimStart('0').ifEmpty { p[0].trim() }
@@ -7678,9 +7688,9 @@ fun KelolaanHeaderBanner(
                 } else if (cleanPn == "207803") {
                     "207803 - Nurul Mubin"
                 } else if (loggedInMantriDetails.isNotBlank() && !loggedInMantriDetails.contains("Mikro", ignoreCase = true)) {
-                    "$cleanPn - $loggedInMantriDetails"
+                    if (hasDigits && loggedInMantriDetails != cleanPn) "$cleanPn - $loggedInMantriDetails" else loggedInMantriDetails
                 } else {
-                    "$cleanPn - Nurul Mubin"
+                    cleanPn
                 }
                 
                 Row(
@@ -7810,18 +7820,71 @@ fun CustomerTable(
     loggedInPN: String = "",
     showJatuhTempoFilter: Boolean = true,
     onResetBayarFull: () -> Unit = {},
+    onOpenKunjungan: () -> Unit = {},
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
+    savingsMap: Map<String, List<com.example.data.model.SavingsAccount>> = emptyMap(),
     showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN")
 ) {
     val context = LocalContext.current
     val tableScrollState = rememberScrollState()
 
     var filterBayarFullOnly by remember { mutableStateOf(false) }
+    var showEkstrakompTabunganDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedMenu) {
         if (selectedMenu != "KELOLAAN") {
             filterBayarFullOnly = false
         }
+        if (selectedMenu != "EKSTRAKOMP") {
+            showEkstrakompTabunganDialog = false
+        }
+    }
+
+    data class EkstrakompTabunganEntry(
+        val customer: CustomerEntity,
+        val osEkstrakomp: Double,
+        val primarySaving: com.example.data.model.SavingsAccount,
+        val totalSaldo: Double,
+        val accountCount: Int
+    )
+
+    val ekstrakompTabunganEntries = remember(customersList, savingsMap, selectedMenu) {
+        if (selectedMenu != "EKSTRAKOMP" || savingsMap.isEmpty()) {
+            emptyList()
+        } else {
+            customersList.mapNotNull { customer ->
+                var str = customer.cif.trim().uppercase()
+                if (str.startsWith("CIF")) str = str.substring(3).trim()
+                if (str.startsWith("-")) str = str.substring(1).trim()
+                val cifKey = str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
+                if (cifKey.isBlank()) return@mapNotNull null
+
+                val positiveSavings = (savingsMap[cifKey] ?: emptyList())
+                    .filter { it.saldo > 0.0 }
+                    .sortedByDescending { it.saldo }
+                if (positiveSavings.isEmpty()) return@mapNotNull null
+
+                EkstrakompTabunganEntry(
+                    customer = customer,
+                    osEkstrakomp = customer.osPinjaman + customer.pinalty,
+                    primarySaving = positiveSavings.first(),
+                    totalSaldo = positiveSavings.sumOf { it.saldo },
+                    accountCount = positiveSavings.size
+                )
+            }.sortedWith(
+                compareByDescending<EkstrakompTabunganEntry> { it.primarySaving.saldo }
+                    .thenByDescending { it.totalSaldo }
+                    .thenByDescending { it.osEkstrakomp }
+                    .thenBy { it.customer.namaNasabah.lowercase() }
+            )
+        }
+    }
+    val ekstrakompTabunganCount = ekstrakompTabunganEntries.size
+    val ekstrakompTabunganOs = remember(ekstrakompTabunganEntries) {
+        ekstrakompTabunganEntries.sumOf { it.osEkstrakomp }
+    }
+    val ekstrakompTabunganTotalSaldo = remember(ekstrakompTabunganEntries) {
+        ekstrakompTabunganEntries.sumOf { it.totalSaldo }
     }
 
     val bayarFullCustomers = remember(customersList, tindakLanjutMap) {
@@ -7885,7 +7948,7 @@ fun CustomerTable(
         }
     }
 
-    val firstColWidth = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") 130.dp else 110.dp
+    val firstColWidth = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") 142.dp else 110.dp
 
     val (totalData, sumOs, totalSetorPokok, countSetorPokok) = remember(customersList, selectedMenu) {
         val total = customersList.size
@@ -8017,12 +8080,13 @@ fun CustomerTable(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Left portion: Checked info with Deb count and total OS (e.g. 7 | 398.333.000)
+                // Left portion: Ekstrakomp savings summary OR Checked info with Deb count and total OS
                 Box(modifier = Modifier.weight(1f, fill = false)) {
                     val (checkedCount, checkedOs) = remember(customersList, kunjunganKeys, selectedMenu) {
                         val checked = customersList.filter { customer ->
-                            val key = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                            kunjunganKeys.contains(key)
+                            val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+                            val trimmedKey = rencanaCustomerKey(customer)
+                            kunjunganKeys.contains(trimmedKey) || kunjunganKeys.contains(rawKey)
                         }
                         val c = checked.size
                         val os = if (selectedMenu == "EKSTRAKOMP") {
@@ -8032,23 +8096,86 @@ fun CustomerTable(
                         }
                         c to os
                     }
-                    if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" || checkedCount > 0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Selesai dikunjungi",
-                                tint = Color(0xFFD32F2F),
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = "$checkedCount | ${formatDoubleClean(checkedOs, formatter)}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFD32F2F)
-                            )
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (selectedMenu == "EKSTRAKOMP") {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFE0F2F1),
+                                border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFF4DB6AC)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { showEkstrakompTabunganDialog = true }
+                                    .testTag("ekstrakomp_tabungan_footer_btn")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.AccountBalanceWallet,
+                                        contentDescription = "Nasabah Ekstrakomp Memiliki Tabungan",
+                                        tint = Color(0xFF00695C),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Tabungan • $ekstrakompTabunganCount Deb",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.5.sp),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF00695C),
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = "OS ${formatDoubleClean(ekstrakompTabunganOs, formatter)}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.5.sp),
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF004D40),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" || checkedCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = if (checkedCount > 0) Color(0xFFEBF5FF) else Color.Transparent,
+                                border = if (checkedCount > 0) androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFF90CAF9)) else null,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .clickable(enabled = selectedMenu == "KELOLAAN") { onOpenKunjungan() }
+                                    .testTag("kelolaan_checked_kunjungan_badge")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.padding(horizontal = if (checkedCount > 0) 5.dp else 0.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "Buka daftar kunjungan",
+                                        tint = if (checkedCount > 0) Color(0xFF005FAF) else Color(0xFFD32F2F),
+                                        modifier = Modifier.size(11.dp)
+                                    )
+                                    Text(
+                                        text = if (selectedMenu == "KELOLAAN") {
+                                            "Kunjungan: $checkedCount | ${formatDoubleClean(checkedOs, formatter)}"
+                                        } else {
+                                            "$checkedCount | ${formatDoubleClean(checkedOs, formatter)}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (checkedCount > 0) Color(0xFF005FAF) else Color(0xFFD32F2F)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -8373,6 +8500,330 @@ fun CustomerTable(
                 }
             }
         }
+
+        if (showEkstrakompTabunganDialog && selectedMenu == "EKSTRAKOMP") {
+            AnimatedFadeSlideDialog(onDismiss = { showEkstrakompTabunganDialog = false }) { requestDismiss ->
+                var searchEkstraTab by remember { mutableStateOf("") }
+                val filteredEkstraTab = remember(ekstrakompTabunganEntries, searchEkstraTab) {
+                    val q = searchEkstraTab.trim().lowercase()
+                    if (q.isBlank()) {
+                        ekstrakompTabunganEntries
+                    } else {
+                        ekstrakompTabunganEntries.filter { entry ->
+                            entry.customer.namaNasabah.lowercase().contains(q) ||
+                                entry.customer.cif.lowercase().contains(q) ||
+                                entry.customer.noRekening.lowercase().contains(q) ||
+                                entry.primarySaving.noRekening.lowercase().contains(q)
+                        }
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Ekstrakomp Memiliki Tabungan",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF004D40)
+                                )
+                                Text(
+                                    text = "Diurutkan dari saldo tabungan terbesar",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                    color = Color(0xFF64748B)
+                                )
+                            }
+                            IconButton(
+                                onClick = requestDismiss,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Tutup",
+                                    tint = Color(0xFF475569)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFFFEBEE),
+                                border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFFFFCDD2))
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                    Text(
+                                        text = "Total OS • $ekstrakompTabunganCount Deb",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFB71C1C),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Rp ${formatDoubleClean(ekstrakompTabunganOs, formatter)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFC62828),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFE0F2F1),
+                                border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFF80CBC4))
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                    Text(
+                                        text = "Total Saldo Tabungan",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF00695C),
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = "Rp ${formatDoubleClean(ekstrakompTabunganTotalSaldo, formatter)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF004D40),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                BasicTextField(
+                                    value = searchEkstraTab,
+                                    onValueChange = { searchEkstraTab = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF0F172A)
+                                    ),
+                                    decorationBox = { innerTextField ->
+                                        if (searchEkstraTab.isEmpty()) {
+                                            Text(
+                                                text = "Cari nama, CIF, atau no. rekening...",
+                                                fontSize = 11.5.sp,
+                                                color = Color(0xFF94A3B8)
+                                            )
+                                        }
+                                        innerTextField()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (searchEkstraTab.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Hapus pencarian",
+                                        tint = Color(0xFF64748B),
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { searchEkstraTab = "" }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (filteredEkstraTab.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (ekstrakompTabunganEntries.isEmpty()) {
+                                        "Tidak ada debitur Ekstrakomp yang memiliki saldo tabungan."
+                                    } else {
+                                        "Tidak ada debitur yang cocok dengan pencarian."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF64748B),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            val listState = rememberLazyListState()
+                            val pagedItems = rememberLazyPagedItems(
+                                items = filteredEkstraTab,
+                                listState = listState,
+                                pageSize = 30,
+                                prefetchDistance = 6,
+                                resetKey = searchEkstraTab
+                            )
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 400.dp)
+                                    .testTag("ekstrakomp_tabungan_dialog_list"),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = pagedItems.visibleItems,
+                                    key = { idx, item -> "${item.customer.noRekening}_${item.primarySaving.noRekening}_$idx" }
+                                ) { idx, item ->
+                                    val cust = item.customer
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFFF8FAFC),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onCustomerClick(cust) }
+                                            .testTag("ekstrakomp_tabungan_item_$idx")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(24.dp)
+                                                    .background(Color(0xFFE0F2F1), shape = androidx.compose.foundation.shape.CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = "${idx + 1}",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFF00695C)
+                                                )
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = cust.namaNasabah.uppercase(),
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF0F172A),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val meta = listOfNotNull(
+                                                    cust.cif.takeIf { it.isNotBlank() }?.let { "CIF $it" },
+                                                    cust.noRekening.takeIf { it.isNotBlank() },
+                                                    mapEkstrakompSegmen(cust.segmen).takeIf { it.isNotBlank() }
+                                                ).joinToString(" • ")
+                                                if (meta.isNotBlank()) {
+                                                    Text(
+                                                        text = meta,
+                                                        fontSize = 9.5.sp,
+                                                        color = Color(0xFF64748B),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "No. Tab: ${item.primarySaving.noRekening}" + if (item.accountCount > 1) " (+${item.accountCount - 1} rek)" else "",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFF00695C),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Column(
+                                                horizontalAlignment = Alignment.End,
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = Color(0xFFE0F2F1)
+                                                ) {
+                                                    Text(
+                                                        text = "Rp ${formatDoubleClean(item.primarySaving.saldo, formatter)}",
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color(0xFF004D40),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "OS ${formatDoubleClean(item.osEkstrakomp, formatter)}",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFC62828),
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (pagedItems.hasMore) {
+                                    item(key = "ekstrakomp_tab_lazy_footer") {
+                                        LazyLoadingFooterRow(
+                                            visibleCount = pagedItems.visibleItems.size,
+                                            totalCount = pagedItems.totalCount
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = requestDismiss) {
+                                Text("TUTUP", color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -8408,7 +8859,7 @@ fun CustomerTableSkeleton(
 ) {
     val shimmerBrush = rememberTableShimmerBrush()
     val headerBgColor = if (selectedMenu == "EKSTRAKOMP") Color(0xFFD32F2F) else Color(0xFF005FAF)
-    val firstColWidth = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") 130.dp else 110.dp
+    val firstColWidth = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") 142.dp else 110.dp
     val skeletonScrollState = rememberScrollState()
 
     val columns: List<Pair<String, Dp>> = when (selectedMenu) {
@@ -8961,15 +9412,21 @@ fun TableRow(
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
     showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN")
 ) {
-    val uniqueKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-    // Beautiful distinct blue-themed zebra striping for rows
-    val backgroundCol = if (idx % 2 == 0) Color(0xFFEEF4FC) else Color(0xFFD5E3F5)
+    val rawUniqueKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+    val uniqueKey = rencanaCustomerKey(customer)
+    val isRowChecked = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") &&
+        (kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawUniqueKey))
+    // Beautiful distinct blue-themed zebra striping for rows, with subtle highlight when checked
+    val backgroundCol = when {
+        selectedMenu == "KELOLAAN" && isRowChecked -> Color(0xFFDBEAFE)
+        idx % 2 == 0 -> Color(0xFFEEF4FC)
+        else -> Color(0xFFD5E3F5)
+    }
     
     Row(
         modifier = Modifier
             .background(backgroundCol)
-            .clickable { onRowClick() }
-            .padding(vertical = 1.dp, horizontal = 4.dp),
+            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Nama Nasabah is fully LOCKED (does not scroll)
@@ -8978,54 +9435,68 @@ fun TableRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") {
-                val isChecked = kunjunganKeys.contains(uniqueKey)
-                
                 if (selectedMenu == "KUNJUNGAN") {
-                    val hasTindakLanjut = !tindakLanjutMap["kunjungan_$uniqueKey"].isNullOrBlank()
+                    val hasTindakLanjut = !tindakLanjutMap["kunjungan_$uniqueKey"].isNullOrBlank() ||
+                        !tindakLanjutMap["kunjungan_$rawUniqueKey"].isNullOrBlank()
                     Box(
                         modifier = Modifier
-                            .padding(start = 2.dp, end = 6.dp)
-                            .size(15.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (hasTindakLanjut) Color(0xFF4CAF50) else Color(0xFF005FAF))
-                            .clickable { onShowTindakLanjutPopup(customer) },
+                            .defaultMinSize(minWidth = 30.dp, minHeight = 30.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onShowTindakLanjutPopup(customer) }
+                            .padding(start = 2.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Tindak Lanjut",
-                            tint = Color.White,
-                            modifier = Modifier.size(11.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (hasTindakLanjut) Color(0xFF4CAF50) else Color(0xFF005FAF)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Tindak Lanjut",
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
                     }
                 } else {
                     Box(
                         modifier = Modifier
-                            .padding(start = 2.dp, end = 6.dp)
-                            .size(15.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (isChecked) Color(0xFF005FAF) else Color.White)
-                            .border(
-                                width = 1.dp,
-                                color = if (isChecked) Color(0xFF005FAF) else Color.Gray.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(3.dp)
-                            )
-                            .clickable { onToggleKunjungan(customer) },
+                            .defaultMinSize(minWidth = 34.dp, minHeight = 32.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onToggleKunjungan(customer) }
+                            .padding(start = 2.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                            .testTag("kelolaan_kunjungan_checkbox_$idx"),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isChecked) {
-                            Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Terpilih",
-                                tint = Color.White,
-                                modifier = Modifier.size(10.dp)
-                            )
+                        Box(
+                            modifier = Modifier
+                                .size(17.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (isRowChecked) Color(0xFF005FAF) else Color.White)
+                                .border(
+                                    width = 1.3.dp,
+                                    color = if (isRowChecked) Color(0xFF005FAF) else Color(0xFF64748B),
+                                    shape = RoundedCornerShape(4.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isRowChecked) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Masuk daftar kunjungan",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
-            val rowGeneralTLVal = tindakLanjutMap[uniqueKey] ?: "-"
-            val rowKunjunganTLVal = tindakLanjutMap["kunjungan_$uniqueKey"] ?: "-"
+            val rowGeneralTLVal = tindakLanjutMap[uniqueKey] ?: tindakLanjutMap[rawUniqueKey] ?: "-"
+            val rowKunjunganTLVal = tindakLanjutMap["kunjungan_$uniqueKey"] ?: tindakLanjutMap["kunjungan_$rawUniqueKey"] ?: "-"
             val isRowBergeserNpl = rowGeneralTLVal == "Bergeser NPL" || rowKunjunganTLVal == "Bergeser NPL"
 
             val isEkstrakomp = selectedMenu == "EKSTRAKOMP" || customer.menuType == "EKSTRAKOMP"
@@ -9060,25 +9531,33 @@ fun TableRow(
             }
             val nameDecoration = if (isDebiturLunasOrHilang) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
 
-            Text(
-                text = customer.namaNasabah.uppercase(),
-                style = MaterialTheme.typography.bodySmall.copy(
-                    fontSize = 9.sp,
-                    textDecoration = nameDecoration
-                ),
-                fontWeight = if (isDebiturLunasOrHilang) FontWeight.Normal else FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                color = nameColor
-            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 30.dp)
+                    .clickable { onRowClick() }
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text(
+                    text = customer.namaNasabah.uppercase(),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 9.sp,
+                        textDecoration = nameDecoration
+                    ),
+                    fontWeight = if (isDebiturLunasOrHilang) FontWeight.Normal else FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = nameColor
+                )
+            }
         }
 
         // Custom fine orange vertical divider showing the locked split
         Box(
             modifier = Modifier
                 .width(1.dp)
-                .height(18.dp)
+                .height(22.dp)
                 .background(Color(0xFFFFCCB0))
         )
 
@@ -9086,7 +9565,10 @@ fun TableRow(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .horizontalScroll(scrollState),
+                .defaultMinSize(minHeight = 30.dp)
+                .clickable { onRowClick() }
+                .horizontalScroll(scrollState)
+                .padding(vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Plafond
@@ -10235,9 +10717,9 @@ fun getShortKolekLabel(kolek: String): String {
 }
 
 private fun rencanaCustomerKey(customer: CustomerEntity): String =
-    if (customer.noRekening.isNotBlank()) customer.noRekening
-    else if (customer.cif.isNotBlank()) customer.cif
-    else customer.namaNasabah
+    customer.noRekening.trim().ifBlank {
+        customer.cif.trim().ifBlank { customer.namaNasabah.trim() }
+    }
 
 private fun resolveRencanaSearchKolekColors(kolekLabel: String): Pair<Color, Color> {
     val clean = kolekLabel.trim().uppercase()

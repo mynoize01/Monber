@@ -67,6 +67,7 @@ fun SettingsScreenView(
     val lastSyncMetadata by viewModel.lastSyncMetadata.collectAsState()
     val loggedInPN by viewModel.loggedInPN.collectAsState()
     val loggedInMantriDetails by viewModel.loggedInMantriDetails.collectAsState()
+    val availableLoginMantris by viewModel.availableLoginMantris.collectAsState()
 
     // App Update (GitHub Releases: https://github.com/mynoize01/Monber.git)
     val appUpdateState by viewModel.appUpdateState.collectAsState()
@@ -1188,6 +1189,7 @@ fun SettingsScreenView(
     if (showLoginDialog) {
         PnLoginPopupDialog(
             initialPn = loggedInPN,
+            mantriOptions = availableLoginMantris,
             onDismiss = { showLoginDialog = false },
             onLogin = { inputPn ->
                 viewModel.saveLogin(inputPn)

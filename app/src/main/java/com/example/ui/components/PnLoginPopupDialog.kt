@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,11 +18,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.ArrowDropUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,17 +43,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,15 +60,32 @@ import com.example.ui.theme.BentoOnSurface
 import com.example.ui.theme.BentoOutlineVariant
 import com.example.ui.theme.BentoPrimary
 import com.example.ui.theme.BentoSurface
+import com.example.ui.viewmodel.MantriLoginOption
 
 @Composable
 fun PnLoginPopupDialog(
     initialPn: String,
+    mantriOptions: List<MantriLoginOption> = emptyList(),
     onDismiss: () -> Unit,
     onLogin: (String) -> Unit,
     onLogoffClick: (() -> Unit)? = null
 ) {
-    var pnInput by remember(initialPn) { mutableStateOf(initialPn) }
+    val initialDigits = remember(initialPn) {
+        initialPn.trim().filter { it.isDigit() }.trimStart('0')
+    }
+    val initialOption = remember(initialPn, mantriOptions) {
+        if (initialPn.isBlank()) {
+            null
+        } else {
+            mantriOptions.firstOrNull { opt ->
+                (opt.pn.isNotBlank() && initialDigits.isNotBlank() && opt.pn.trimStart('0') == initialDigits) ||
+                    opt.pn.equals(initialPn.trim(), ignoreCase = true) ||
+                    opt.name.equals(initialPn.trim(), ignoreCase = true)
+            }
+        }
+    }
+    var selectedOption by remember(initialOption) { mutableStateOf(initialOption) }
+    var dropdownExpanded by remember { mutableStateOf(false) }
     var promptFontSize by remember { mutableStateOf(10.5.sp) }
 
     Dialog(
@@ -88,7 +106,7 @@ fun PnLoginPopupDialog(
                     .fillMaxWidth()
                     .padding(start = 18.dp, end = 18.dp, top = 22.dp, bottom = 10.dp)
             ) {
-                // Header text + White pill input + Left overlapping orange profile badge
+                // Header text + White pill droplist + Left overlapping orange profile badge
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Column(
                         modifier = Modifier
@@ -96,7 +114,7 @@ fun PnLoginPopupDialog(
                             .padding(top = 2.dp)
                     ) {
                         Text(
-                            text = "Masukan nomor PN Mantri untuk masuk menu kelolaan Anda",
+                            text = "Pilih nama mantri untuk masuk menu kelolaan Anda",
                             color = BentoPrimary,
                             fontSize = promptFontSize,
                             lineHeight = (promptFontSize.value + 2.5f).sp,
@@ -114,180 +132,294 @@ fun PnLoginPopupDialog(
                                 .padding(start = 64.dp, end = 2.dp, bottom = 5.dp)
                         )
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(Color.White)
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(Color.White)
                                     .border(
                                         width = 1.4.dp,
                                         color = BentoPrimary,
                                         shape = RoundedCornerShape(50)
                                     )
-                                    .padding(start = 72.dp, end = 18.dp),
+                                    .clickable { dropdownExpanded = !dropdownExpanded }
+                                    .padding(start = 72.dp, end = 14.dp)
+                                    .testTag("pn_login_dropdown"),
                                 contentAlignment = Alignment.CenterStart
                             ) {
-                                BasicTextField(
-                                    value = pnInput,
-                                    onValueChange = { pnInput = it },
-                                    singleLine = true,
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = { onLogin(pnInput) }
-                                    ),
-                                    textStyle = TextStyle(
-                                        color = BentoOnSurface,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    cursorBrush = SolidColor(BentoPrimary),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("pn_login_input"),
-                                    decorationBox = { innerTextField ->
-                                        Box(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            contentAlignment = Alignment.CenterStart
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    val displayText = selectedOption?.name
+                                        ?: if (mantriOptions.isEmpty() && initialPn.isNotBlank()) initialPn
+                                        else ""
+                                    if (displayText.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            if (pnInput.isEmpty()) {
-                                                Text(
-                                                    text = "Masukan PN",
-                                                    color = Color(0xFF7D8590),
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.Normal
-                                                )
+                                            Text(
+                                                text = displayText,
+                                                color = BentoOnSurface,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            val pnBadge = selectedOption?.pn.orEmpty()
+                                            if (pnBadge.isNotBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color(0xFFEBF5FF)
+                                                ) {
+                                                    Text(
+                                                        text = pnBadge,
+                                                        color = BentoPrimary,
+                                                        fontSize = 10.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
-                                            innerTextField()
                                         }
+                                    } else {
+                                        Text(
+                                            text = if (mantriOptions.isEmpty()) "Data mantri belum tersedia" else "Pilih Nama Mantri",
+                                            color = Color(0xFF7D8590),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Normal,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp)
+                                        )
                                     }
-                                )
-                            }
-                        }
 
-                        // Overlapping orange circle avatar badge on the left end of the pill input
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .offset(y = 3.dp)
-                                .size(58.dp)
-                                .zIndex(2f)
-                                .shadow(
-                                    elevation = 4.dp,
-                                    shape = CircleShape,
-                                    ambientColor = Color.Black.copy(alpha = 0.16f),
-                                    spotColor = Color.Black.copy(alpha = 0.16f)
-                                )
-                                .clip(CircleShape)
-                                .background(BentoOutlineVariant)
-                                .semantics { contentDescription = "Ikon Login PN" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Canvas(modifier = Modifier.size(32.dp)) {
-                                val strokeWidth = 2.1.dp.toPx()
-                                val strokeStyle = Stroke(
-                                    width = strokeWidth,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
-                                )
-                                val w = size.width
-                                val h = size.height
-
-                                // Head circle
-                                drawCircle(
-                                    color = Color.White,
-                                    radius = w * 0.19f,
-                                    center = Offset(w * 0.5f, h * 0.31f),
-                                    style = strokeStyle
-                                )
-
-                                // Shoulder arch with flat baseline
-                                val shoulderRect = Rect(
-                                    left = w * 0.16f,
-                                    top = h * 0.56f,
-                                    right = w * 0.84f,
-                                    bottom = h * 1.14f
-                                )
-                                val shoulderPath = Path().apply {
-                                    arcTo(
-                                        rect = shoulderRect,
-                                        startAngleDegrees = 180f,
-                                        sweepAngleDegrees = 180f,
-                                        forceMoveTo = true
+                                    Icon(
+                                        imageVector = if (dropdownExpanded) Icons.Default.ArrowDropUp else Icons.Default.ArrowDropDown,
+                                        contentDescription = "Pilih Nama Mantri",
+                                        tint = BentoPrimary,
+                                        modifier = Modifier.size(24.dp)
                                     )
-                                    close()
                                 }
-                                drawPath(
-                                    path = shoulderPath,
-                                    color = Color.White,
-                                    style = strokeStyle
-                                )
+                            }
+
+                            DropdownMenu(
+                                expanded = dropdownExpanded,
+                                onDismissRequest = { dropdownExpanded = false },
+                                modifier = Modifier
+                                    .background(Color.White)
+                                    .widthIn(min = 240.dp, max = 360.dp)
+                                    .heightIn(max = 260.dp)
+                                    .testTag("pn_login_dropdown_menu")
+                            ) {
+                                if (mantriOptions.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Data mantri belum tersedia. Sinkronkan data terlebih dahulu.",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF64748B)
+                                            )
+                                        },
+                                        onClick = { dropdownExpanded = false }
+                                    )
+                                } else {
+                                    mantriOptions.forEachIndexed { idx, option ->
+                                        val isSelected = selectedOption == option
+                                        DropdownMenuItem(
+                                            onClick = {
+                                                selectedOption = option
+                                                dropdownExpanded = false
+                                            },
+                                            modifier = Modifier
+                                                .background(if (isSelected) Color(0xFFEBF5FF) else Color.White)
+                                                .testTag("pn_login_option_$idx"),
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .padding(end = 8.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = option.name,
+                                                            fontSize = 13.5.sp,
+                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (isSelected) BentoPrimary else BentoOnSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (option.pn.isNotBlank()) {
+                                                            Text(
+                                                                text = "PN ${option.pn}",
+                                                                fontSize = 10.5.sp,
+                                                                fontWeight = FontWeight.Medium,
+                                                                color = Color(0xFF64748B),
+                                                                maxLines = 1
+                                                            )
+                                                        }
+                                                    }
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Check,
+                                                            contentDescription = "Terpilih",
+                                                            tint = BentoPrimary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Full-width corporate blue LOGIN pill button
-                    Button(
-                        onClick = { onLogin(pnInput) },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = BentoPrimary,
-                            contentColor = Color.White
-                        ),
+                    // Overlapping orange circle avatar badge on the left end of the pill droplist
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("pn_login_submit_button")
+                            .align(Alignment.BottomStart)
+                            .offset(y = 3.dp)
+                            .size(58.dp)
+                            .zIndex(2f)
+                            .shadow(
+                                elevation = 4.dp,
+                                shape = CircleShape,
+                                ambientColor = Color.Black.copy(alpha = 0.16f),
+                                spotColor = Color.Black.copy(alpha = 0.16f)
+                            )
+                            .clip(CircleShape)
+                            .background(BentoOutlineVariant)
+                            .semantics { contentDescription = "Ikon Login PN" },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(modifier = Modifier.size(32.dp)) {
+                            val strokeWidth = 2.1.dp.toPx()
+                            val strokeStyle = Stroke(
+                                width = strokeWidth,
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round
+                            )
+                            val w = size.width
+                            val h = size.height
+
+                            // Head circle
+                            drawCircle(
+                                color = Color.White,
+                                radius = w * 0.19f,
+                                center = Offset(w * 0.5f, h * 0.31f),
+                                style = strokeStyle
+                            )
+
+                            // Shoulder arch with flat baseline
+                            val shoulderRect = Rect(
+                                left = w * 0.16f,
+                                top = h * 0.56f,
+                                right = w * 0.84f,
+                                bottom = h * 1.14f
+                            )
+                            val shoulderPath = Path().apply {
+                                arcTo(
+                                    rect = shoulderRect,
+                                    startAngleDegrees = 180f,
+                                    sweepAngleDegrees = 180f,
+                                    forceMoveTo = true
+                                )
+                                close()
+                            }
+                            drawPath(
+                                path = shoulderPath,
+                                color = Color.White,
+                                style = strokeStyle
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                val loginValue = selectedOption?.let { it.pn.ifBlank { it.name } }.orEmpty()
+
+                // Full-width corporate blue LOGIN pill button
+                Button(
+                    onClick = {
+                        if (loginValue.isNotBlank()) {
+                            onLogin(loginValue)
+                        }
+                    },
+                    enabled = loginValue.isNotBlank(),
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BentoPrimary,
+                        contentColor = Color.White,
+                        disabledContainerColor = BentoPrimary.copy(alpha = 0.45f),
+                        disabledContentColor = Color.White.copy(alpha = 0.8f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("pn_login_submit_button")
+                ) {
+                    Text(
+                        text = "LOGIN",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                // Bottom action row: Batal on the left (and Logoff on the right if already logged in)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("pn_login_cancel_button")
                     ) {
                         Text(
-                            text = "LOGIN",
+                            text = "Batal",
+                            color = BentoPrimary,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
+                            fontWeight = FontWeight.Medium
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    // Bottom action row: Batal on the left (and Logoff on the right if already logged in)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    if (onLogoffClick != null && initialPn.isNotBlank()) {
                         TextButton(
-                            onClick = onDismiss,
+                            onClick = onLogoffClick,
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
-                                .testTag("pn_login_cancel_button")
+                                .testTag("pn_login_logoff_button")
                         ) {
                             Text(
-                                text = "Batal",
-                                color = BentoPrimary,
+                                text = "Logoff",
+                                color = Color(0xFFD32F2F),
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
-
-                        if (onLogoffClick != null && initialPn.isNotBlank()) {
-                            TextButton(
-                                onClick = onLogoffClick,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("pn_login_logoff_button")
-                            ) {
-                                Text(
-                                    text = "Logoff",
-                                    color = Color(0xFFD32F2F),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
                     }
                 }
             }

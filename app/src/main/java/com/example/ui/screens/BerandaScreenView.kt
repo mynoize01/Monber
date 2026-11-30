@@ -189,6 +189,11 @@ private enum class BerandaScope(val label: String) {
     KELOLAAN("Kelolaan")
 }
 
+private enum class BerandaChartTab(val label: String) {
+    REALISASI("Realisasi"),
+    TREND_HEALTH("SML & NPL")
+}
+
 private enum class PantauanCategory(
     val title: String,
     val subtitle: String,
@@ -426,12 +431,12 @@ fun BerandaScreenView(
     var berandaScope by remember(loggedInPN) {
         mutableStateOf(if (loggedInPN.isNotBlank()) BerandaScope.KELOLAAN else BerandaScope.UNIT)
     }
-    var realisasiPeriodMonths by remember { mutableIntStateOf(6) }
+    var activeChartTab by remember { mutableStateOf(BerandaChartTab.REALISASI) }
+    var chartPeriodMonths by remember { mutableIntStateOf(6) }
     var selectedChartMonthIndex by remember { mutableIntStateOf(-1) }
     var showKualitasSheet by remember { mutableStateOf(false) }
     var showSegmenSheet by remember { mutableStateOf(false) }
     var activePantauanCategory by remember { mutableStateOf<PantauanCategory?>(null) }
-    var trendPeriodMonths by remember { mutableIntStateOf(6) }
     var selectedTrendMonthIndex by remember { mutableIntStateOf(-1) }
     var trendFocus by remember { mutableStateOf(KolekTrendFocus.ALL) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
@@ -611,7 +616,7 @@ fun BerandaScreenView(
     // Build 3/6/9/12-month rolling timeline for Realisasi & Netdisburse
     val realisasiPoints = remember(
         effectiveScope,
-        realisasiPeriodMonths,
+        chartPeriodMonths,
         dashboardMonthlyRealisasi,
         summaryDaily,
         summaryAkhirBulan,
@@ -665,7 +670,7 @@ fun BerandaScreenView(
             }?.value ?: emptyList()
         }
 
-        val monthCount = realisasiPeriodMonths.coerceIn(3, 12)
+        val monthCount = chartPeriodMonths.coerceIn(3, 12)
         (-(monthCount - 1)..0).map { offset ->
             val totalMonths = endYear * 12 + (endMonth - 1) + offset
             val yr = totalMonths.floorDiv(12)
@@ -701,7 +706,7 @@ fun BerandaScreenView(
     // Build 3/6/9/12-month historical SML & NPL trend timeline
     val kolekTrendPoints = remember(
         effectiveScope,
-        trendPeriodMonths,
+        chartPeriodMonths,
         dashboardMonthlySummary,
         dashboardMonthlyKolekSummary,
         dashboardMonthlyMantriSummary,
@@ -741,7 +746,7 @@ fun BerandaScreenView(
         val blnLaluYm = if (summaryBulanLalu.debtors > 0) parseYm(periodDateBulanLalu) else null
 
         val (endYear, endMonth) = dailyYm ?: akhirYm ?: blnLaluYm ?: (fallbackY to fallbackM)
-        val monthCount = trendPeriodMonths.coerceIn(3, 12)
+        val monthCount = chartPeriodMonths.coerceIn(3, 12)
 
         (-(monthCount - 1)..0).map { offset ->
             val totalMonths = endYear * 12 + (endMonth - 1) + offset
@@ -1286,12 +1291,13 @@ fun BerandaScreenView(
                 }
 
                 // Notification evaluation (within active scope)
-                val custKey = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
+                val rawCustKey = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
+                val custKey = cust.noRekening.trim().ifBlank { cust.cif.trim().ifBlank { cust.namaNasabah.trim() } }
                 if (seenNotifKeys.add(custKey)) {
                     val npdDay = cust.npd.trim().toIntOrNull()
                         ?: cust.tglLunas.trim().split('/', '-', '.').firstOrNull()?.toIntOrNull()
                     val isDueToday = npdDay == todayDayOfMonth
-                    val isVisitPlanned = kunjunganKeys.contains(custKey)
+                    val isVisitPlanned = kunjunganKeys.contains(custKey) || kunjunganKeys.contains(rawCustKey)
                     if (isDueToday || isVisitPlanned) {
                         notifResult.add(
                             BerandaNotificationCustomerItem(
@@ -1313,9 +1319,10 @@ fun BerandaScreenView(
 
             if (kunjunganKeys.isNotEmpty()) {
                 for (cust in monitoringCustomers) {
-                    val custKey = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
+                    val rawCustKey = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
+                    val custKey = cust.noRekening.trim().ifBlank { cust.cif.trim().ifBlank { cust.namaNasabah.trim() } }
                     if (!seenNotifKeys.add(custKey)) continue
-                    if (!kunjunganKeys.contains(custKey)) continue
+                    if (!kunjunganKeys.contains(custKey) && !kunjunganKeys.contains(rawCustKey)) continue
 
                     val dailyCust = resolveBerandaDailyCustomer(cust, dailyDataMap)
                     val currentTunggakan = dailyCust?.totalTunggakan ?: cust.totalTunggakan
@@ -1364,7 +1371,12 @@ fun BerandaScreenView(
                 segmenKelolaanGroups = sortedSegmen,
                 tusimData = BerandaAlertCategoryData(
                     summary = UnitSummaryData(os = tusimOs, debtors = tusimCount),
-                    customers = tusimList.sortedWith(itemComparator)
+                    customers = tusimList.sortedWith(
+                        compareByDescending<BerandaAlertCustomerItem> { it.saldoTabungan }
+                            .thenByDescending { it.totalTunggakan }
+                            .thenByDescending { it.osPinjaman }
+                            .thenBy { it.namaNasabah.lowercase() }
+                    )
                 ),
                 tucilData = BerandaAlertCategoryData(
                     summary = UnitSummaryData(os = tucilOs, debtors = tucilCount),
@@ -2267,7 +2279,7 @@ fun BerandaScreenView(
                 }
             }
 
-            // Realisasi & Netdisburse Section Header
+            // Unified Portfolio Analytics Section Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2280,14 +2292,26 @@ fun BerandaScreenView(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.BarChart,
+                        imageVector = if (activeChartTab == BerandaChartTab.REALISASI) {
+                            Icons.Default.BarChart
+                        } else {
+                            Icons.AutoMirrored.Filled.ShowChart
+                        },
                         contentDescription = null,
-                        tint = Color(0xFF005FAF),
-                        modifier = Modifier.size(20.dp)
+                        tint = if (activeChartTab == BerandaChartTab.REALISASI) {
+                            Color(0xFF005FAF)
+                        } else {
+                            Color(0xFFE11D48)
+                        },
+                        modifier = Modifier.size(19.dp)
                     )
                     Text(
-                        text = "Realisasi & Netdisburse",
-                        fontSize = 15.sp,
+                        text = if (activeChartTab == BerandaChartTab.REALISASI) {
+                            "Realisasi & Netdisburse"
+                        } else {
+                            "Tren Historis NPL & SML"
+                        },
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF0F172A)
                     )
@@ -2310,6 +2334,7 @@ fun BerandaScreenView(
                                         BerandaScope.KELOLAAN
                                     }
                                     selectedChartMonthIndex = -1
+                                    selectedTrendMonthIndex = -1
                                 }
                                 .testTag("beranda_scope_toggle")
                         ) {
@@ -2347,16 +2372,19 @@ fun BerandaScreenView(
                 }
             }
 
-            // Blue Gradient Rounded Bar Chart Card: Realisasi (belakang) & Netdisburse (depan)
-            RealisasiBarChartCard(
-                points = realisasiPoints,
-                selectedPeriodMonths = realisasiPeriodMonths,
+            // Single Unified Tabbed Chart Card: Realisasi & Netdisburse | SML & NPL
+            UnifiedPortfolioChartCard(
+                activeTab = activeChartTab,
+                onSelectTab = { tab -> activeChartTab = tab },
+                selectedPeriodMonths = chartPeriodMonths,
                 onSelectPeriodMonths = { months ->
-                    realisasiPeriodMonths = months
+                    chartPeriodMonths = months
                     selectedChartMonthIndex = -1
+                    selectedTrendMonthIndex = -1
                 },
-                selectedMonthIndex = selectedChartMonthIndex,
-                onSelectMonthIndex = { idx ->
+                realisasiPoints = realisasiPoints,
+                selectedChartMonthIndex = selectedChartMonthIndex,
+                onSelectChartMonthIndex = { idx ->
                     selectedChartMonthIndex = if (selectedChartMonthIndex == idx) -1 else idx
                 },
                 onOpenMonthCustomers = { pt ->
@@ -2369,60 +2397,9 @@ fun BerandaScreenView(
                         )
                     )
                 },
-                scopeLabel = effectiveScope.label,
-                formatter = formatter
-            )
-
-            // Tren Historis NPL & SML Section Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ShowChart,
-                        contentDescription = null,
-                        tint = Color(0xFFE11D48),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Tren Historis NPL & SML",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFFF1F5F9)
-                ) {
-                    Text(
-                        text = effectiveScope.label,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF334155),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            // Dual Line Chart Card: Portfolio Health (SML & NPL Historical Trend)
-            PortfolioHealthLineChartCard(
-                points = kolekTrendPoints,
-                selectedPeriodMonths = trendPeriodMonths,
-                onSelectPeriodMonths = { months ->
-                    trendPeriodMonths = months
-                    selectedTrendMonthIndex = -1
-                },
-                selectedMonthIndex = selectedTrendMonthIndex,
-                onSelectMonthIndex = { idx ->
+                trendPoints = kolekTrendPoints,
+                selectedTrendMonthIndex = selectedTrendMonthIndex,
+                onSelectTrendMonthIndex = { idx ->
                     selectedTrendMonthIndex = if (selectedTrendMonthIndex == idx) -1 else idx
                 },
                 activeFocus = trendFocus,
@@ -2529,10 +2506,217 @@ fun BerandaScreenView(
 }
 
 @Composable
-private fun RealisasiBarChartCard(
-    points: List<MonthlyRealisasiPoint>,
+private fun UnifiedPortfolioChartCard(
+    activeTab: BerandaChartTab,
+    onSelectTab: (BerandaChartTab) -> Unit,
     selectedPeriodMonths: Int,
     onSelectPeriodMonths: (Int) -> Unit,
+    realisasiPoints: List<MonthlyRealisasiPoint>,
+    selectedChartMonthIndex: Int,
+    onSelectChartMonthIndex: (Int) -> Unit,
+    onOpenMonthCustomers: (MonthlyRealisasiPoint) -> Unit,
+    trendPoints: List<MonthlyKolekTrendPoint>,
+    selectedTrendMonthIndex: Int,
+    onSelectTrendMonthIndex: (Int) -> Unit,
+    activeFocus: KolekTrendFocus,
+    onSelectFocus: (KolekTrendFocus) -> Unit,
+    scopeLabel: String,
+    formatter: NumberFormat
+) {
+    val isRealisasiTab = activeTab == BerandaChartTab.REALISASI
+    val periodOptions = listOf(3, 6, 9, 12)
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(if (isRealisasiTab) "beranda_portfolio_chart_card" else "beranda_health_line_chart_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = if (isRealisasiTab) Color(0xFF0058BE) else Color.White,
+        border = if (isRealisasiTab) null else BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        shadowElevation = if (isRealisasiTab) 4.dp else 3.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isRealisasiTab) {
+                        Modifier.background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color(0xFF0B6DE0),
+                                    Color(0xFF0051B0),
+                                    Color(0xFF003B85)
+                                )
+                            )
+                        )
+                    } else {
+                        Modifier.background(Color.White)
+                    }
+                )
+                .padding(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Shared Top Bar: Tab Switcher (Realisasi | SML & NPL) + Period Selector (3B/6B/9B/12B)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isRealisasiTab) Color.White.copy(alpha = 0.14f) else Color(0xFFF1F5F9)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BerandaChartTab.entries.forEach { tab ->
+                                val selected = activeTab == tab
+                                val pillBg = when {
+                                    selected && isRealisasiTab -> Color.White
+                                    selected && !isRealisasiTab -> Color(0xFF005FAF)
+                                    else -> Color.Transparent
+                                }
+                                val pillContentColor = when {
+                                    selected && isRealisasiTab -> Color(0xFF0051B0)
+                                    selected && !isRealisasiTab -> Color.White
+                                    !selected && isRealisasiTab -> Color.White.copy(alpha = 0.88f)
+                                    else -> Color(0xFF475569)
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = pillBg,
+                                    modifier = Modifier
+                                        .heightIn(min = 28.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onSelectTab(tab) }
+                                        .testTag(
+                                            if (tab == BerandaChartTab.REALISASI) "chart_tab_realisasi"
+                                            else "chart_tab_health"
+                                        )
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (tab == BerandaChartTab.REALISASI) {
+                                                Icons.Default.BarChart
+                                            } else {
+                                                Icons.AutoMirrored.Filled.ShowChart
+                                            },
+                                            contentDescription = null,
+                                            tint = pillContentColor,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 10.sp,
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = pillContentColor,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isRealisasiTab) Color.White.copy(alpha = 0.14f) else Color(0xFFF1F5F9)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            periodOptions.forEach { months ->
+                                val isSelected = selectedPeriodMonths == months
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = when {
+                                        isSelected && isRealisasiTab -> Color.White
+                                        isSelected && !isRealisasiTab -> Color(0xFF005FAF)
+                                        else -> Color.Transparent
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 28.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { onSelectPeriodMonths(months) }
+                                        .testTag("chart_period_${months}m")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${months}B",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                            color = when {
+                                                isSelected && isRealisasiTab -> Color(0xFF0051B0)
+                                                isSelected && !isRealisasiTab -> Color.White
+                                                !isSelected && isRealisasiTab -> Color.White.copy(alpha = 0.90f)
+                                                else -> Color(0xFF475569)
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(200)) togetherWith fadeOut(animationSpec = tween(150))
+                    },
+                    label = "unified_portfolio_chart_tab"
+                ) { tab ->
+                    when (tab) {
+                        BerandaChartTab.REALISASI -> {
+                            RealisasiBarChartContent(
+                                points = realisasiPoints,
+                                selectedPeriodMonths = selectedPeriodMonths,
+                                selectedMonthIndex = selectedChartMonthIndex,
+                                onSelectMonthIndex = onSelectChartMonthIndex,
+                                onOpenMonthCustomers = onOpenMonthCustomers,
+                                scopeLabel = scopeLabel,
+                                formatter = formatter
+                            )
+                        }
+
+                        BerandaChartTab.TREND_HEALTH -> {
+                            PortfolioHealthLineChartContent(
+                                points = trendPoints,
+                                selectedPeriodMonths = selectedPeriodMonths,
+                                selectedMonthIndex = selectedTrendMonthIndex,
+                                onSelectMonthIndex = onSelectTrendMonthIndex,
+                                activeFocus = activeFocus,
+                                onSelectFocus = onSelectFocus,
+                                scopeLabel = scopeLabel,
+                                formatter = formatter
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RealisasiBarChartContent(
+    points: List<MonthlyRealisasiPoint>,
+    selectedPeriodMonths: Int,
     selectedMonthIndex: Int,
     onSelectMonthIndex: (Int) -> Unit,
     onOpenMonthCustomers: (MonthlyRealisasiPoint) -> Unit,
@@ -2559,89 +2743,10 @@ private fun RealisasiBarChartCard(
         label = "realisasi_bar_growth"
     )
 
-    val periodOptions = listOf(3, 6, 9, 12)
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("beranda_portfolio_chart_card"),
-        shape = RoundedCornerShape(20.dp),
-        color = Color(0xFF0058BE),
-        shadowElevation = 5.dp
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(
-                            Color(0xFF0B6DE0),
-                            Color(0xFF0051B0),
-                            Color(0xFF003B85)
-                        )
-                    )
-                )
-                .padding(14.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Top Header inside chart card: Scope Caption + 3/6/9/12 Bulan Selector
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Periode $selectedPeriodMonths Bln • $scopeLabel",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 6.dp)
-                    )
-
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.14f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            periodOptions.forEach { months ->
-                                val isSelected = selectedPeriodMonths == months
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isSelected) Color.White else Color.Transparent,
-                                    modifier = Modifier
-                                        .heightIn(min = 28.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { onSelectPeriodMonths(months) }
-                                        .testTag("chart_period_${months}m")
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    ) {
-                                        Text(
-                                            text = "${months}B",
-                                            fontSize = 10.sp,
-                                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                            color = if (isSelected) Color(0xFF0051B0) else Color.White.copy(alpha = 0.90f),
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
 
                 // Borderless Top Metrics: Realisasi (kiri) & Netdisburse (kanan) sejajar secara horizontal
                 // Info debitur dan % dari Realisasi berada di sebelah kanan info angkanya
@@ -2851,7 +2956,7 @@ private fun RealisasiBarChartCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(136.dp)
+                        .height(108.dp)
                         .testTag("beranda_realisasi_bar_chart")
                         .pointerInput(points) {
                             detectTapGestures { offset ->
@@ -2994,7 +3099,7 @@ private fun RealisasiBarChartCard(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 32.dp)
+                                .heightIn(min = 26.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { onSelectMonthIndex(idx) }
                                 .testTag("beranda_realisasi_month_label_$idx")
@@ -3010,8 +3115,6 @@ private fun RealisasiBarChartCard(
                         }
                     }
                 }
-            }
-        }
     }
 }
 
@@ -4853,10 +4956,9 @@ private fun NotifikasiCustomerCard(
 }
 
 @Composable
-private fun PortfolioHealthLineChartCard(
+private fun PortfolioHealthLineChartContent(
     points: List<MonthlyKolekTrendPoint>,
     selectedPeriodMonths: Int,
-    onSelectPeriodMonths: (Int) -> Unit,
     selectedMonthIndex: Int,
     onSelectMonthIndex: (Int) -> Unit,
     activeFocus: KolekTrendFocus,
@@ -4916,185 +5018,125 @@ private fun PortfolioHealthLineChartCard(
         }
     }
 
-    val periodOptions = listOf(3, 6, 9, 12)
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("beranda_health_line_chart_card"),
-        shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-        shadowElevation = 3.dp
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Text(
+            text = if (currentPoint != null) {
+                "Rasio vs OS • ${currentPoint.fullLabel} • $scopeLabel"
+            } else {
+                "Rasio SML & NPL ($selectedPeriodMonths Bln) • $scopeLabel"
+            },
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF64748B),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+
+        // Interactive SML & NPL Metric Headers (tap to highlight/isolate a line)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Card Header: Caption + 3B/6B/9B/12B selector
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (currentPoint != null) {
-                        "Rasio vs OS • ${currentPoint.fullLabel}"
-                    } else {
-                        "Rasio SML & NPL ($selectedPeriodMonths Bln)"
-                    },
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF475569),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp)
-                )
+            HealthMetricSummaryHeader(
+                label = "SML",
+                pctText = "${String.format(Locale.US, "%.2f", currentPoint?.smlPct ?: 0.0)}%",
+                osText = formatFullIdr(currentPoint?.smlOs ?: 0.0, formatter),
+                debCount = currentPoint?.smlDeb ?: 0,
+                deltaPct = smlDelta,
+                accentColor = smlColor,
+                isFocused = activeFocus == KolekTrendFocus.ALL || activeFocus == KolekTrendFocus.SML,
+                isExplicitlySelected = activeFocus == KolekTrendFocus.SML,
+                formatter = formatter,
+                onClick = { onSelectFocus(KolekTrendFocus.SML) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("health_metric_sml")
+            )
 
+            HealthMetricSummaryHeader(
+                label = "NPL",
+                pctText = "${String.format(Locale.US, "%.2f", currentPoint?.nplPct ?: 0.0)}%",
+                osText = formatFullIdr(currentPoint?.nplOs ?: 0.0, formatter),
+                debCount = currentPoint?.nplDeb ?: 0,
+                deltaPct = nplDelta,
+                accentColor = nplColor,
+                isFocused = activeFocus == KolekTrendFocus.ALL || activeFocus == KolekTrendFocus.NPL,
+                isExplicitlySelected = activeFocus == KolekTrendFocus.NPL,
+                formatter = formatter,
+                onClick = { onSelectFocus(KolekTrendFocus.NPL) },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("health_metric_npl")
+            )
+        }
+
+        // Selected Month Inline Detail Banner (when user taps a specific month)
+        val tappedPoint = points.getOrNull(selectedMonthIndex)
+        AnimatedVisibility(
+            visible = tappedPoint != null,
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            )
+        ) {
+            tappedPoint?.let { pt ->
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFFF1F5F9)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        periodOptions.forEach { months ->
-                            val isSelected = selectedPeriodMonths == months
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = if (isSelected) Color(0xFF005FAF) else Color.Transparent,
-                                modifier = Modifier
-                                    .heightIn(min = 28.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { onSelectPeriodMonths(months) }
-                                    .testTag("health_chart_period_${months}m")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text(
-                                        text = "${months}B",
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                        color = if (isSelected) Color.White else Color(0xFF475569),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Interactive SML & NPL Metric Headers (tap to highlight/isolate a line)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                HealthMetricSummaryHeader(
-                    label = "SML",
-                    pctText = "${String.format(Locale.US, "%.2f", currentPoint?.smlPct ?: 0.0)}%",
-                    osText = formatFullIdr(currentPoint?.smlOs ?: 0.0, formatter),
-                    debCount = currentPoint?.smlDeb ?: 0,
-                    deltaPct = smlDelta,
-                    accentColor = smlColor,
-                    isFocused = activeFocus == KolekTrendFocus.ALL || activeFocus == KolekTrendFocus.SML,
-                    isExplicitlySelected = activeFocus == KolekTrendFocus.SML,
-                    formatter = formatter,
-                    onClick = { onSelectFocus(KolekTrendFocus.SML) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("health_metric_sml")
-                )
-
-                HealthMetricSummaryHeader(
-                    label = "NPL",
-                    pctText = "${String.format(Locale.US, "%.2f", currentPoint?.nplPct ?: 0.0)}%",
-                    osText = formatFullIdr(currentPoint?.nplOs ?: 0.0, formatter),
-                    debCount = currentPoint?.nplDeb ?: 0,
-                    deltaPct = nplDelta,
-                    accentColor = nplColor,
-                    isFocused = activeFocus == KolekTrendFocus.ALL || activeFocus == KolekTrendFocus.NPL,
-                    isExplicitlySelected = activeFocus == KolekTrendFocus.NPL,
-                    formatter = formatter,
-                    onClick = { onSelectFocus(KolekTrendFocus.NPL) },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("health_metric_npl")
-                )
-            }
-
-            // Selected Month Inline Detail Banner (when user taps a specific month)
-            val tappedPoint = points.getOrNull(selectedMonthIndex)
-            AnimatedVisibility(
-                visible = tappedPoint != null,
-                enter = expandVertically(
-                    expandFrom = Alignment.Top,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                ),
-                exit = shrinkVertically(
-                    shrinkTowards = Alignment.Top,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                )
-            ) {
-                tappedPoint?.let { pt ->
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = if (pt.hasData) {
-                                "${pt.fullLabel}: SML ${String.format(Locale.US, "%.2f", pt.smlPct)}% (${formatFullIdr(pt.smlOs, formatter)}) • NPL ${String.format(Locale.US, "%.2f", pt.nplPct)}% (${formatFullIdr(pt.nplOs, formatter)})"
-                            } else {
-                                "${pt.fullLabel}: Belum ada data posisi OS tercatat"
-                            },
-                            fontSize = 9.5.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF334155),
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
-            if (validPoints.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(136.dp)
-                        .background(Color(0xFFF8FAFC), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = "Belum ada data historis SML & NPL untuk periode ini.",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF64748B),
+                        text = if (pt.hasData) {
+                            "${pt.fullLabel}: SML ${String.format(Locale.US, "%.2f", pt.smlPct)}% (${formatFullIdr(pt.smlOs, formatter)}) • NPL ${String.format(Locale.US, "%.2f", pt.nplPct)}% (${formatFullIdr(pt.nplOs, formatter)})"
+                        } else {
+                            "${pt.fullLabel}: Belum ada data posisi OS tercatat"
+                        },
+                        fontSize = 9.5.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF334155),
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
-            } else {
-                // Dual Line Chart Canvas with Y-Axis % Labels
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(142.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            }
+        }
+
+        if (validPoints.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(108.dp)
+                    .background(Color(0xFFF8FAFC), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Belum ada data historis SML & NPL untuk periode ini.",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF64748B),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        } else {
+            // Dual Line Chart Canvas with Y-Axis % Labels
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(112.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                     Column(
                         modifier = Modifier
                             .width(34.dp)
@@ -5301,7 +5343,7 @@ private fun PortfolioHealthLineChartCard(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 32.dp)
+                                .heightIn(min = 26.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { onSelectMonthIndex(idx) }
                                 .testTag("beranda_health_month_label_$idx")
@@ -5317,7 +5359,6 @@ private fun PortfolioHealthLineChartCard(
                         }
                     }
                 }
-            }
         }
     }
 }
@@ -5338,9 +5379,9 @@ private fun HealthMetricSummaryHeader(
 ) {
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (isExplicitlySelected) accentColor.copy(alpha = 0.08f) else Color(0xFFF8FAFC),
         border = BorderStroke(
             width = if (isExplicitlySelected) 1.5.dp else 1.dp,
@@ -5350,8 +5391,8 @@ private fun HealthMetricSummaryHeader(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
