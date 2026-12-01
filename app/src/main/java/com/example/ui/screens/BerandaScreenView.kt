@@ -29,6 +29,8 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -264,7 +266,7 @@ private data class BerandaAlertCategoryData(
 private enum class NotifFilterTab(val label: String) {
     SEMUA("Semua"),
     JATUH_TEMPO("Jatuh Tempo"),
-    KUNJUNGAN("Kunjungan")
+    ACTIVITY_TODAY("Activity Today")
 }
 
 private data class BerandaNotificationCustomerItem(
@@ -277,7 +279,10 @@ private data class BerandaNotificationCustomerItem(
     val namaMantri: String,
     val segmen: String,
     val isJatuhTempo: Boolean,
-    val isKunjungan: Boolean
+    val isActivityToday: Boolean,
+    val activityTodayAmount: Double = 0.0,
+    val activityTodayRaw: String = "",
+    val customer: CustomerEntity
 )
 
 private data class BerandaUnitBaseDerived(
@@ -329,7 +334,7 @@ private class BerandaPortfolioCacheEntry(
     val periodDateAkhirBulan: String,
     val periodDateBulanLalu: String,
     val di319Rows: List<com.example.data.model.Di319Row>,
-    val kunjunganKeys: Set<String>,
+    val collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo>,
     val loggedInPN: String,
     val cleanPnDigits: String,
     val displayName: String,
@@ -389,6 +394,7 @@ fun BerandaScreenView(
     val priorMonthLw321KolekMap by viewModel.priorMonthLw321KolekMap.collectAsState()
     val monthlyKolekHistoryByMonth by viewModel.monthlyKolekHistoryByMonth.collectAsState()
     val di319Rows by viewModel.di319Rows.collectAsState()
+    val collectionReportMap by viewModel.collectionReportMap.collectAsState()
     val kunjunganKeys by viewModel.kunjunganKeys.collectAsState()
     val activeVisitDateStr by viewModel.activeVisitDateStr.collectAsState()
     val dueTodayCount by viewModel.dueTodayCount.collectAsState()
@@ -851,7 +857,7 @@ fun BerandaScreenView(
         periodDateAkhirBulan,
         periodDateBulanLalu,
         di319Rows,
-        kunjunganKeys,
+        collectionReportMap,
         loggedInPN,
         cleanPnDigits,
         displayName,
@@ -871,7 +877,7 @@ fun BerandaScreenView(
             cached.periodDateAkhirBulan == periodDateAkhirBulan &&
             cached.periodDateBulanLalu == periodDateBulanLalu &&
             cached.di319Rows === di319Rows &&
-            cached.kunjunganKeys == kunjunganKeys &&
+            cached.collectionReportMap === collectionReportMap &&
             cached.loggedInPN == loggedInPN &&
             cached.cleanPnDigits == cleanPnDigits &&
             cached.displayName == displayName &&
@@ -897,7 +903,7 @@ fun BerandaScreenView(
         periodDateAkhirBulan,
         periodDateBulanLalu,
         di319Rows,
-        kunjunganKeys,
+        collectionReportMap,
         loggedInPN,
         cleanPnDigits,
         displayName,
@@ -1360,62 +1366,41 @@ fun BerandaScreenView(
                     }
                 }
 
-                // Notification evaluation (within active scope)
-                val rawCustKey = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
-                val custKey = cust.noRekening.trim().ifBlank { cust.cif.trim().ifBlank { cust.namaNasabah.trim() } }
+                // Notification evaluation (Jatuh Tempo & Activity Today only)
+                val custKey = resolvedCust.noRekening.trim()
+                    .ifBlank { resolvedCust.cif.trim().ifBlank { resolvedCust.namaNasabah.trim() } }
                 if (seenNotifKeys.add(custKey)) {
-                    val npdDay = cust.npd.trim().toIntOrNull()
-                        ?: cust.tglLunas.trim().split('/', '-', '.').firstOrNull()?.toIntOrNull()
+                    val npdDay = resolvedCust.npd.trim().toIntOrNull()
+                        ?: resolvedCust.tglLunas.trim().split('/', '-', '.').firstOrNull()?.toIntOrNull()
                     val isDueToday = npdDay == todayDayOfMonth
-                    val isVisitPlanned = kunjunganKeys.contains(custKey) || kunjunganKeys.contains(rawCustKey)
-                    if (isDueToday || isVisitPlanned) {
+
+                    val collInfo = com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                        collectionReportMap,
+                        resolvedCust.noRekening
+                    )
+                    val rawActivityToday = collInfo?.activityToday.orEmpty()
+                    val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
+                    val activityAmount = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday) ?: 0.0
+
+                    if (isDueToday || hasActivityToday) {
                         notifResult.add(
                             BerandaNotificationCustomerItem(
-                                namaNasabah = cust.namaNasabah.trim().ifBlank { "Tanpa Nama" },
-                                noRekening = cust.noRekening.trim(),
+                                namaNasabah = resolvedCust.namaNasabah.trim().ifBlank { "Tanpa Nama" },
+                                noRekening = resolvedCust.noRekening.trim(),
                                 kolek = currentKolek.trim().ifBlank { "-" },
                                 osPinjaman = currentOs,
                                 totalTunggakan = currentTunggakan,
-                                npd = cust.npd.trim().ifBlank { npdDay?.toString() ?: "" },
+                                npd = resolvedCust.npd.trim().ifBlank { npdDay?.toString() ?: "" },
                                 namaMantri = mantriLabel,
-                                segmen = cust.segmen.trim(),
+                                segmen = resolvedCust.segmen.trim(),
                                 isJatuhTempo = isDueToday,
-                                isKunjungan = isVisitPlanned
+                                isActivityToday = hasActivityToday,
+                                activityTodayAmount = activityAmount,
+                                activityTodayRaw = rawActivityToday,
+                                customer = resolvedCust
                             )
                         )
                     }
-                }
-            }
-
-            if (kunjunganKeys.isNotEmpty()) {
-                for (cust in monitoringCustomers) {
-                    val rawCustKey = if (cust.noRekening.isNotBlank()) cust.noRekening else if (cust.cif.isNotBlank()) cust.cif else cust.namaNasabah
-                    val custKey = cust.noRekening.trim().ifBlank { cust.cif.trim().ifBlank { cust.namaNasabah.trim() } }
-                    if (!seenNotifKeys.add(custKey)) continue
-                    if (!kunjunganKeys.contains(custKey) && !kunjunganKeys.contains(rawCustKey)) continue
-
-                    val dailyCust = resolveBerandaDailyCustomer(cust, dailyDataMap)
-                    val currentTunggakan = dailyCust?.totalTunggakan ?: cust.totalTunggakan
-                    val currentKolek = dailyCust?.kolek?.ifBlank { cust.kolek } ?: cust.kolek
-                    val currentOs = dailyCust?.osPinjaman ?: cust.osPinjaman
-                    val mantriLabel = cleanMantriNameOnly(cust.namaMantri).ifBlank { cust.namaMantri.trim() }
-                    val npdDay = cust.npd.trim().toIntOrNull()
-                        ?: cust.tglLunas.trim().split('/', '-', '.').firstOrNull()?.toIntOrNull()
-
-                    notifResult.add(
-                        BerandaNotificationCustomerItem(
-                            namaNasabah = cust.namaNasabah.trim().ifBlank { "Tanpa Nama" },
-                            noRekening = cust.noRekening.trim(),
-                            kolek = currentKolek.trim().ifBlank { "-" },
-                            osPinjaman = currentOs,
-                            totalTunggakan = currentTunggakan,
-                            npd = cust.npd.trim().ifBlank { npdDay?.toString() ?: "" },
-                            namaMantri = mantriLabel,
-                            segmen = cust.segmen.trim(),
-                            isJatuhTempo = false,
-                            isKunjungan = true
-                        )
-                    )
                 }
             }
 
@@ -1428,8 +1413,9 @@ fun BerandaScreenView(
                 .sortedByDescending { it.second }
 
             val sortedNotifications = notifResult.sortedWith(
-                compareByDescending<BerandaNotificationCustomerItem> { it.isKunjungan && it.isJatuhTempo }
-                    .thenByDescending { it.isKunjungan }
+                compareByDescending<BerandaNotificationCustomerItem> { it.isActivityToday && it.isJatuhTempo }
+                    .thenByDescending { it.isActivityToday }
+                    .thenByDescending { it.activityTodayAmount }
                     .thenByDescending { it.totalTunggakan }
                     .thenByDescending { it.osPinjaman }
                     .thenBy { it.namaNasabah.lowercase() }
@@ -1493,7 +1479,7 @@ fun BerandaScreenView(
             periodDateAkhirBulan = periodDateAkhirBulan,
             periodDateBulanLalu = periodDateBulanLalu,
             di319Rows = di319Rows,
-            kunjunganKeys = kunjunganKeys,
+            collectionReportMap = collectionReportMap,
             loggedInPN = loggedInPN,
             cleanPnDigits = cleanPnDigits,
             displayName = displayName,
@@ -2550,7 +2536,6 @@ fun BerandaScreenView(
         NotifikasiNasabahBottomSheet(
             customers = notificationCustomers,
             scopeLabel = effectiveScope.label,
-            activeVisitDateStr = activeVisitDateStr,
             hasUpdateAvailable = hasUpdateAvailable,
             updateVersionTag = updateVersionTag,
             isOfflineMode = isShowingCachedOfflineData,
@@ -2562,6 +2547,10 @@ fun BerandaScreenView(
             onRetrySync = {
                 showNotificationsDialog = false
                 viewModel.refreshSpreadsheetData(force = true)
+            },
+            onSelectCustomer = { customer ->
+                showNotificationsDialog = false
+                onOpenCustomerDetail(customer)
             },
             onDismiss = { showNotificationsDialog = false }
         )
@@ -4406,29 +4395,29 @@ private fun PantauanCustomerCard(
 private fun NotifikasiNasabahBottomSheet(
     customers: List<BerandaNotificationCustomerItem>,
     scopeLabel: String,
-    activeVisitDateStr: String,
     hasUpdateAvailable: Boolean,
     updateVersionTag: String,
     isOfflineMode: Boolean,
     formatter: NumberFormat,
     onOpenUpdateDialog: () -> Unit,
     onRetrySync: () -> Unit,
+    onSelectCustomer: (CustomerEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
     var searchQuery by remember(scopeLabel) { mutableStateOf("") }
     var activeTab by remember(scopeLabel) { mutableStateOf(NotifFilterTab.SEMUA) }
 
     val dueTodayList = remember(customers) { customers.filter { it.isJatuhTempo } }
-    val kunjunganList = remember(customers) { customers.filter { it.isKunjungan } }
+    val activityTodayList = remember(customers) { customers.filter { it.isActivityToday } }
     val dueTodayOs = remember(dueTodayList) { dueTodayList.sumOf { it.osPinjaman } }
-    val kunjunganOs = remember(kunjunganList) { kunjunganList.sumOf { it.osPinjaman } }
+    val activityTodayMasuk = remember(activityTodayList) { activityTodayList.sumOf { it.activityTodayAmount } }
 
     val filteredCustomers by remember(customers, activeTab, searchQuery) {
         derivedStateOf {
             val tabFiltered = when (activeTab) {
                 NotifFilterTab.SEMUA -> customers
                 NotifFilterTab.JATUH_TEMPO -> customers.filter { it.isJatuhTempo }
-                NotifFilterTab.KUNJUNGAN -> customers.filter { it.isKunjungan }
+                NotifFilterTab.ACTIVITY_TODAY -> customers.filter { it.isActivityToday }
             }
             val q = searchQuery.trim()
             if (q.isEmpty()) {
@@ -4663,19 +4652,19 @@ private fun NotifikasiNasabahBottomSheet(
                     }
                 }
 
-                val isKunjSelected = activeTab == NotifFilterTab.KUNJUNGAN
+                val isActivitySelected = activeTab == NotifFilterTab.ACTIVITY_TODAY
                 Surface(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
-                            activeTab = if (isKunjSelected) NotifFilterTab.SEMUA else NotifFilterTab.KUNJUNGAN
+                            activeTab = if (isActivitySelected) NotifFilterTab.SEMUA else NotifFilterTab.ACTIVITY_TODAY
                         },
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFFFF7ED),
+                    color = Color(0xFFE0F2F1),
                     border = BorderStroke(
-                        width = if (isKunjSelected) 1.6.dp else 1.dp,
-                        color = if (isKunjSelected) Color(0xFFEA580C) else Color(0xFFFED7AA)
+                        width = if (isActivitySelected) 1.6.dp else 1.dp,
+                        color = if (isActivitySelected) Color(0xFF00796B) else Color(0xFF99F6E4)
                     )
                 ) {
                     Column(
@@ -4688,10 +4677,10 @@ private fun NotifikasiNasabahBottomSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Kunjungan",
+                                text = "Activity Today",
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFC2410C)
+                                color = Color(0xFF00796B)
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -4699,22 +4688,22 @@ private fun NotifikasiNasabahBottomSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Person,
-                                    contentDescription = "Debitur Kunjungan",
-                                    tint = Color(0xFFC2410C),
+                                    contentDescription = "Debitur Activity Today",
+                                    tint = Color(0xFF00796B),
                                     modifier = Modifier.size(11.dp)
                                 )
                                 Text(
-                                    text = formatter.format(kunjunganList.size),
+                                    text = formatter.format(activityTodayList.size),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFC2410C)
+                                    color = Color(0xFF00796B)
                                 )
                             }
                         }
-                        val kOsText = formatFullIdr(kunjunganOs, formatter)
+                        val actMasukText = formatFullIdr(activityTodayMasuk, formatter)
                         Text(
-                            text = kOsText,
-                            fontSize = adaptiveOsFontSize(kOsText, maxSp = 12.5f),
+                            text = actMasukText,
+                            fontSize = adaptiveOsFontSize(actMasukText, maxSp = 12.5f),
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF0F172A),
                             maxLines = 1,
@@ -4737,7 +4726,7 @@ private fun NotifikasiNasabahBottomSheet(
                         val count = when (tab) {
                             NotifFilterTab.SEMUA -> customers.size
                             NotifFilterTab.JATUH_TEMPO -> dueTodayList.size
-                            NotifFilterTab.KUNJUNGAN -> kunjunganList.size
+                            NotifFilterTab.ACTIVITY_TODAY -> activityTodayList.size
                         }
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -4847,7 +4836,7 @@ private fun NotifikasiNasabahBottomSheet(
                                 color = Color(0xFF0F172A)
                             )
                             Text(
-                                text = "Belum ada nasabah jatuh tempo hari ini atau rencana kunjungan untuk tanggal $activeVisitDateStr.",
+                                text = "Belum ada nasabah jatuh tempo hari ini atau Activity Today.",
                                 fontSize = 12.sp,
                                 color = Color(0xFF64748B),
                                 textAlign = TextAlign.Center
@@ -4903,9 +4892,9 @@ private fun NotifikasiNasabahBottomSheet(
                             NotifikasiCustomerCard(
                                 index = idx + 1,
                                 item = item,
-                                activeVisitDateStr = activeVisitDateStr,
                                 showMantriName = scopeLabel.equals("Unit", ignoreCase = true),
                                 formatter = formatter,
+                                onClick = { requestDismiss { onSelectCustomer(item.customer) } },
                                 modifier = Modifier
                                     .animateItem()
                                     .testTag("beranda_notif_sheet_item_$idx")
@@ -4927,13 +4916,14 @@ private fun NotifikasiNasabahBottomSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NotifikasiCustomerCard(
     index: Int,
     item: BerandaNotificationCustomerItem,
-    activeVisitDateStr: String,
     showMantriName: Boolean,
     formatter: NumberFormat,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val metaParts = buildList {
@@ -4946,7 +4936,10 @@ private fun NotifikasiCustomerCard(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFFF8FAFC),
         border = BorderStroke(1.dp, Color(0xFFE2E8F0))
@@ -4975,29 +4968,74 @@ private fun NotifikasiCustomerCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = item.namaNasabah,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF0F172A),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (metaParts.isNotEmpty()) {
-                    Text(
-                        text = metaParts.joinToString(" • "),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF64748B),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = item.namaNasabah,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F172A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (metaParts.isNotEmpty()) {
+                            Text(
+                                text = metaParts.joinToString(" • "),
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color(0xFF64748B),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        val osText = formatFullIdr(item.osPinjaman, formatter)
+                        Text(
+                            text = osText,
+                            fontSize = adaptiveOsFontSize(osText, maxSp = 12f),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0051B0),
+                            maxLines = 1
+                        )
+                        if (item.totalTunggakan > 0.0) {
+                            val tgkText = formatFullIdr(item.totalTunggakan, formatter)
+                            Text(
+                                text = "Tgk: $tgkText",
+                                fontSize = adaptiveOsFontSize(tgkText, maxSp = 10f),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFBE123C),
+                                maxLines = 1
+                            )
+                        } else {
+                            Text(
+                                text = "Lancar",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF059669),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     if (item.isJatuhTempo) {
                         Surface(
@@ -5010,64 +5048,102 @@ private fun NotifikasiCustomerCard(
                                 fontSize = 9.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF1D4ED8),
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                     }
-                    if (item.isKunjungan) {
+                    if (item.isActivityToday) {
+                        val masukText = if (item.activityTodayAmount > 0.0) {
+                            formatFullIdr(item.activityTodayAmount, formatter)
+                        } else {
+                            item.activityTodayRaw.ifBlank { "-" }
+                        }
+                        val selisih = item.totalTunggakan - item.activityTodayAmount
+                        val (statusLabel, statusBg, statusBorder, statusTextColor) = when {
+                            item.totalTunggakan <= 0.0 -> Quadruple(
+                                "Tanpa Tgk",
+                                Color(0xFFECFDF5),
+                                Color(0xFFA7F3D0),
+                                Color(0xFF047857)
+                            )
+                            selisih > 0.0 -> Quadruple(
+                                "Kurang ${formatFullIdr(selisih, formatter)}",
+                                Color(0xFFFFF1F2),
+                                Color(0xFFFECDD3),
+                                Color(0xFFBE123C)
+                            )
+                            selisih < 0.0 -> Quadruple(
+                                "Tutup Tgk (+${formatFullIdr(-selisih, formatter)})",
+                                Color(0xFFECFDF5),
+                                Color(0xFFA7F3D0),
+                                Color(0xFF047857)
+                            )
+                            else -> Quadruple(
+                                "Tutup Tgk",
+                                Color(0xFFECFDF5),
+                                Color(0xFFA7F3D0),
+                                Color(0xFF047857)
+                            )
+                        }
+
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFFFF7ED),
-                            border = BorderStroke(0.8.dp, Color(0xFFFED7AA))
+                            color = Color(0xFFE0F2F1),
+                            border = BorderStroke(0.8.dp, Color(0xFF99F6E4))
                         ) {
                             Text(
-                                text = "Kunjungan ($activeVisitDateStr)",
-                                fontSize = 9.5.sp,
+                                text = "Activity Today",
+                                fontSize = 9.2.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFC2410C),
+                                color = Color(0xFF00796B),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFDCFCE7),
+                            border = BorderStroke(0.8.dp, Color(0xFF86EFAC))
+                        ) {
+                            Text(
+                                text = masukText,
+                                fontSize = 9.2.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF15803D),
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = statusBg,
+                            border = BorderStroke(0.8.dp, statusBorder)
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                fontSize = 9.2.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = statusTextColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
-                }
-            }
-
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                val osText = formatFullIdr(item.osPinjaman, formatter)
-                Text(
-                    text = osText,
-                    fontSize = adaptiveOsFontSize(osText, maxSp = 12f),
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF0051B0),
-                    maxLines = 1
-                )
-                if (item.totalTunggakan > 0.0) {
-                    val tgkText = formatFullIdr(item.totalTunggakan, formatter)
-                    Text(
-                        text = "Tgk: $tgkText",
-                        fontSize = adaptiveOsFontSize(tgkText, maxSp = 10f),
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFBE123C),
-                        maxLines = 1
-                    )
-                } else {
-                    Text(
-                        text = "Lancar",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF059669),
-                        maxLines = 1
-                    )
                 }
             }
         }
     }
 }
+
+private data class Quadruple<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)
 
 @Composable
 private fun PortfolioHealthLineChartContent(

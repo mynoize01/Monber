@@ -162,6 +162,8 @@ Tgl {tanggal}
 
 {daftar_kolek}"""
 
+const val DEFAULT_COLLECTION_REPORT_URL = "https://docs.google.com/spreadsheets/d/18zR4oepaGYDB3JwHMnADk7Hp6UaZpqUZ/edit?gid=876709050#gid=876709050"
+
 class CustomerViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getDatabase(application)
     private val repository = CustomerRepository(
@@ -3975,6 +3977,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         if (di319Url.value.isBlank()) {
             saveLink("di319_url", "https://docs.google.com/spreadsheets/d/1MjEhFYv6SZc-8lY0q5ODNiSqmwtzZD3b/edit?usp=drive_link&ouid=112982864281396524406&rtpof=true&sd=true")
         }
+        if (collectionReportUrl.value.isBlank()) {
+            saveLink("collection_report_url", DEFAULT_COLLECTION_REPORT_URL)
+        }
 
         loadTindakLanjutMap()
         loadLocalCachedData()
@@ -4028,6 +4033,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             } else if (networkOk && !isOfflineModeEnabled.value) {
                 // Background hydrate 12-month chart & summaries if any Room cache is missing
                 loadAllMonthlyChartData(forceRefresh = false)
+                val targetCollUrl = collectionReportUrl.value.ifBlank { null }
+                if (targetCollUrl != null) {
+                    try {
+                        repository.fetchCollectionReportFlow(targetCollUrl, null).collect { resource ->
+                            if (resource is SheetsSyncResource.Success && resource.data.isNotEmpty()) {
+                                collectionReportRows.value = resource.data
+                            }
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                    }
+                }
             }
         }
         viewModelScope.launch {

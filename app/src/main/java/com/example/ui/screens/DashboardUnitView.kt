@@ -1935,7 +1935,8 @@ fun DashboardUnitView(
             onDismiss = { showCustomerPopup = false },
             onCustomerClick = onCustomerClick,
             formatter = formatter,
-            dailyDataMap = dailyDataMap
+            dailyDataMap = dailyDataMap,
+            collectionReportMap = collectionReportMap
         )
     }
 
@@ -3119,8 +3120,10 @@ fun CustomerTablePopupDialog(
     onDismiss: () -> Unit,
     onCustomerClick: (CustomerEntity) -> Unit = {},
     formatter: NumberFormat,
-    dailyDataMap: Map<String, CustomerEntity> = emptyMap()
+    dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
 ) {
+    val isActivityTodayPopup = title.contains("Activity Today", ignoreCase = true)
     var searchQuery by remember { mutableStateOf("") }
     var sortCol by remember { mutableStateOf(SortColumn.NAMA_NASABAH) }
     var sortDir by remember { mutableStateOf(SortDirection.ASC) }
@@ -3229,6 +3232,16 @@ fun CustomerTablePopupDialog(
 
     val totalOs = remember(filteredCustomers) { filteredCustomers.sumOf { it.osPinjaman } }
     val totalDeb = filteredCustomers.size
+    val totalMasuk = remember(filteredCustomers, collectionReportMap, isActivityTodayPopup) {
+        if (!isActivityTodayPopup || collectionReportMap.isEmpty()) 0.0
+        else filteredCustomers.sumOf { cust ->
+            val info = com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                collectionReportMap,
+                cust.noRekening
+            )
+            com.example.data.network.SpreadsheetService.parseNumericActivityToday(info?.activityToday.orEmpty()) ?: 0.0
+        }
+    }
 
     AnimatedFadeSlideDialog(onDismiss = onDismiss) { requestDismiss ->
         Card(
@@ -3262,7 +3275,11 @@ fun CustomerTablePopupDialog(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Total OS: Rp ${formatDouble(totalOs, formatter)} | $totalDeb Debitur",
+                            text = if (isActivityTodayPopup) {
+                                "Total OS: Rp ${formatDouble(totalOs, formatter)} | Masuk: Rp ${formatDouble(totalMasuk, formatter)} | $totalDeb Debitur"
+                            } else {
+                                "Total OS: Rp ${formatDouble(totalOs, formatter)} | $totalDeb Debitur"
+                            },
                             style = MaterialTheme.typography.bodySmall.copy(
                                 color = Color.White.copy(alpha = 0.85f),
                                 fontSize = 11.sp
@@ -3384,7 +3401,9 @@ fun CustomerTablePopupDialog(
                             formatter = formatter,
                             showJatuhTempoFilter = false,
                             dailyDataMap = dailyDataMap,
-                            showTunggakanColumn = title.contains("Tukcil", ignoreCase = true) || targetMenuType == "KELOLAAN" || targetMenuType == "KUNJUNGAN"
+                            showTunggakanColumn = isActivityTodayPopup || title.contains("Tukcil", ignoreCase = true) || targetMenuType == "KELOLAAN" || targetMenuType == "KUNJUNGAN",
+                            showActivityTodayColumns = isActivityTodayPopup,
+                            collectionReportMap = collectionReportMap
                         )
                     }
                 }

@@ -3998,1170 +3998,1903 @@ fun DashboardScreen(
             }
         }
 
+        var selectedDetailTab by remember(customer) { mutableStateOf(0) }
+        var showPrintMenu by remember(customer) { mutableStateOf(false) }
+        var showContactMethodDialog by remember(customer) { mutableStateOf(false) }
+
+        val contactPhoneNumbers = remember(customer, monitoringMatchedCustomer, resolvedMasterCustomer) {
+            val numbers = mutableListOf<String>()
+            listOfNotNull(
+                customer.extraColumns.takeIf { it.isNotBlank() },
+                monitoringMatchedCustomer?.extraColumns?.takeIf { it.isNotBlank() },
+                resolvedMasterCustomer?.extraColumns?.takeIf { it.isNotBlank() }
+            ).forEach { extraCols ->
+                val listPairs = extraCols.split("||").mapNotNull {
+                    val p = it.split("::")
+                    if (p.size >= 2) p[0].trim() to p[1].trim() else null
+                }
+                val phonePairs = listPairs.filter { pair ->
+                    val label = pair.first.lowercase()
+                    label.contains("hp") || label.contains("telp") || label.contains("telepon") || label.contains("wa") || label.contains("phone") || label.contains("kontak")
+                }
+                phonePairs.forEach { p ->
+                    val cleanVal = p.second.replace(Regex("[^0-9]"), "")
+                    if (cleanVal.length >= 6 && !numbers.contains(p.second)) {
+                        numbers.add(p.second)
+                    }
+                }
+            }
+            numbers.toList()
+        }
+
+        val overrideTunggakanForContact = remember(customer, dailyInfo) {
+            if (dailyInfo != null) {
+                if (dailyInfo.totalTunggakan > 0.0) {
+                    dailyInfo.totalTunggakan
+                } else {
+                    dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
+                }
+            } else {
+                customer.totalTunggakan
+            }
+        }
+
+        val isBergeserNpl = generalTindakLanjutVal == "Bergeser NPL" || kunjunganTindakLanjutVal == "Bergeser NPL"
+        val isDetailLunasOrHilang = if (isEkstrakomp) {
+            resolvedEkstrakompUpdatePokok <= 0.0
+        } else {
+            customer.osPinjaman <= 0.0 || (dailyDataMap.isNotEmpty() && (dailyInfo == null || dailyInfo.osPinjaman <= 0.0))
+        }
+
         androidx.compose.ui.window.Dialog(
             onDismissRequest = { showDetailDialogForCustomer = null },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
         ) {
             Surface(
                 modifier = Modifier
-                    .fillMaxWidth(0.96f)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(10.dp)),
-                color = Color.White,
-                tonalElevation = 6.dp
+                    .fillMaxSize()
+                    .testTag("detail_debitur_fullscreen"),
+                color = Color(0xFFF3F6FA)
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    // Header (Nama Nasabah dan Alamat) berwarna Biru - padded tightly
-                    Row(
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Scrollable Hero + Floating White Rounded Sheet
+                    Column(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .background(Color(0xFF005FAF))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AccountCircle,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            val isBergeserNpl = generalTindakLanjutVal == "Bergeser NPL" || kunjunganTindakLanjutVal == "Bergeser NPL"
-                            val isDetailLunasOrHilang = if (isEkstrakomp) {
-                                resolvedEkstrakompUpdatePokok <= 0.0
-                            } else {
-                                customer.osPinjaman <= 0.0 || (dailyDataMap.isNotEmpty() && (dailyInfo == null || dailyInfo.osPinjaman <= 0.0))
-                            }
-                            Text(
-                                text = customer.namaNasabah.uppercase(),
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 14.sp,
-                                    textDecoration = if (isDetailLunasOrHilang) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
-                                ),
-                                fontWeight = FontWeight.Bold,
-                                color = if (isBergeserNpl) Color(0xFFFF5252) else if (isDetailLunasOrHilang) Color.White.copy(alpha = 0.7f) else Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(1.dp))
-                            val displayAlamat = resolvedAddress
-                            Text(
-                                text = displayAlamat,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                color = Color.White.copy(alpha = 0.90f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    // Content Section with white background
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 440.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .verticalScroll(rememberScrollState())
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            // Section 1: INFORMASI REKENING
-                            Text(
-                                text = "INFORMASI REKENING",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 8.sp, letterSpacing = 0.5.sp),
-                                color = Color(0xFFD32F2F)
-                            )
-
-                            val elapsedMonths = remember(customer.tglReal) { calculateElapsedMonthsSinceReal(customer.tglReal) }
-                            val realAnnotated = remember(customer.tglReal, elapsedMonths) {
-                                buildAnnotatedString {
-                                    append(if (customer.tglReal.isNotBlank()) customer.tglReal else "-")
-                                    if (elapsedMonths != null) {
-                                        append(" ")
-                                        withStyle(SpanStyle(color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)) {
-                                            append("($elapsedMonths)")
-                                        }
-                                    }
-                                }
-                            }
-
-                            val remainingMonths = remember(customer.tglLunas) { calculateRemainingMonthsUntilLunas(customer.tglLunas) }
-                            val lunasAnnotated = remember(customer.tglLunas, remainingMonths) {
-                                buildAnnotatedString {
-                                    append(if (customer.tglLunas.isNotBlank()) customer.tglLunas else "-")
-                                    if (remainingMonths != null) {
-                                        append(" ")
-                                        withStyle(SpanStyle(color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)) {
-                                            append("($remainingMonths)")
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (customer.menuType == "EKSTRAKOMP") {
-                                val tglPh = remember(customer.extraColumns) {
-                                    customer.extraColumns.split("||")
-                                        .firstOrNull { it.startsWith("Tgl PH::") }
-                                        ?.substringAfter("Tgl PH::") ?: "-"
-                                }
-                                // Baris 1: CIF, Segmen - Rate (%), Tenor
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "CIF", value = resolvedCifForSavings.ifBlank { customer.cif.ifBlank { "-" } })
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Segmen", value = if (customer.menuType == "EKSTRAKOMP") mapEkstrakompSegmen(customer.segmen) else customer.segmen)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan")
-                                    }
-                                }
-                                
-                                // Baris 2: Tanggal Realisasi, Tanggal Lunas, Tgl PH
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tanggal Realisasi", annotatedValue = realAnnotated)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tanggal Lunas", annotatedValue = lunasAnnotated)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tgl PH", value = tglPh.ifBlank { "-" })
-                                    }
-                                }
-                            } else {
-                                // Baris 1: CIF, Segmen - Rate (%), Jumlah Angsuran
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "CIF", value = resolvedCifForSavings.ifBlank { customer.cif.ifBlank { "-" } })
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Segmen - Rate (%)", value = "${customer.segmen} - $resolvedRate%")
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Jumlah Angsuran", value = formatDoubleClean(jumlahAngsuran, formatter), showWarningIcon = true)
-                                    }
-                                }
-                                
-                                // Baris 2: Tanggal Realisasi, Tanggal Lunas, Tenor
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tanggal Realisasi", annotatedValue = realAnnotated)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tanggal Lunas", annotatedValue = lunasAnnotated)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan")
-                                    }
-                                }
-                            }
-
-                            // Baris 3: No Rekening, Plafond, OS Pinjaman
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        // Top Blue Wave Hero + Overlapping Floating White Card
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            // Blue BRI Wave Background behind top bar & avatar
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(265.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val displayedNoRekeningNum = if (customer.noRekening.length > 15) customer.noRekening.substring(customer.noRekening.length - 15) else customer.noRekening
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 0.5.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = "NO REKENING",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp),
-                                                color = Color(0xFF005FAF),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(displayedNoRekeningNum))
-                                                    android.widget.Toast.makeText(context, "No Rekening disalin!", android.widget.Toast.LENGTH_SHORT).show()
-                                                },
-                                                modifier = Modifier.size(14.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.ContentCopy,
-                                                    contentDescription = "Copy No Rekening",
-                                                    modifier = Modifier.size(10.dp),
-                                                    tint = Color(0xFF005FAF)
-                                                )
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.height(1.dp))
-                                        Text(
-                                            text = displayedNoRekeningNum,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                            color = Color(0xFF1D1B20),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(label = "Plafond", value = formatDoubleClean(customer.plafond, formatter))
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.osPinjaman > 0.0
-                                    DetailItemColWithChange(
-                                        label = "OS Pinjaman",
-                                        oldValue = formatDoubleClean(customer.osPinjaman, formatter),
-                                        newValue = if (!isEkstrakomp && dailyInfo != null) {
-                                            formatDoubleClean(dailyInfo.osPinjaman, formatter)
-                                        } else if (isGoneFromDaily) {
-                                            "0"
-                                        } else {
-                                            null
-                                        },
-                                        showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily),
-                                        onCopyClick = {
-                                            val copyValue = if (!isEkstrakomp && dailyInfo != null) dailyInfo.osPinjaman else if (isGoneFromDaily) 0.0 else customer.osPinjaman
-                                            val copyText = formatDoubleClean(copyValue, formatter)
-                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(copyText))
-                                            android.widget.Toast.makeText(context, "OS Pinjaman disalin!", android.widget.Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-                            }
-
-                            if (isEkstrakomp) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(
-                                            label = "Alih Tagih",
-                                            value = formatDoubleClean(customer.pinalty, formatter)
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemColWithChange(
-                                            label = "Update Pokok",
-                                            oldValue = formatDoubleClean(customer.updatePokok, formatter),
-                                            newValue = if (lw325DailyCustomers.isNotEmpty()) formatDoubleClean(resolvedEkstrakompUpdatePokok, formatter) else null,
-                                            showChange = lw325DailyCustomers.isNotEmpty(),
-                                            onCopyClick = {
-                                                val copyText = formatDoubleClean(resolvedEkstrakompUpdatePokok, formatter)
-                                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(copyText))
-                                                android.widget.Toast.makeText(context, "Update Pokok disalin!", android.widget.Toast.LENGTH_SHORT).show()
-                                            }
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(
-                                            label = "Setor Pokok",
-                                            value = formatDoubleClean(resolvedEkstrakompSetorPokok, formatter),
-                                            valueColor = if (resolvedEkstrakompSetorPokok > 0.0) Color(0xFF1B5E20) else Color(0xFF1D1B20)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(label = "No Simpanan 1", value = saving1?.noRekening ?: "-")
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(label = "Saldo 1", value = if (saving1 != null) formatDoubleClean(saving1.saldo, formatter) else "-")
-                                }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "TINDAK LANJUT",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp),
-                                            color = Color(0xFF005FAF),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        val dropdownOptions = listOf(
-                                            "Bayar Full",
-                                            "Bayar Sebagian",
-                                            "Tetap SML",
-                                            "Bergeser NPL",
-                                            "Restruk",
-                                            "Janji Bayar"
-                                        )
-                                        val dropdownColors = mapOf(
-                                            "Bayar Lunas" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
-                                            "Bayar 1x angsuran" to Pair(Color(0xFFE0F2F1), Color(0xFF00695C)),
-                                            "Bayar Sebagian" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0)),
-                                            "Janji Bayar" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
-                                            "Tidak Ditempat" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A)),
-                                            "Pindah Alamat" to Pair(Color(0xFFE8EAF6), Color(0xFF283593)),
-                                            "Meninggal Dunia" to Pair(Color(0xFFECEFF1), Color(0xFF37474F)),
-                                            "Bayar Full" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
-                                            "Tetap SML" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
-                                            "Bergeser NPL" to Pair(Color(0xFFFFEBEE), Color(0xFFC62828)),
-                                            "Restruk" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A))
-                                        )
-                                        var dropdownExpanded by remember { mutableStateOf(false) }
-                                        Box {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(Color(0xFFF1F5F9), shape = RoundedCornerShape(4.dp))
-                                                    .border(0.5.dp, Color.LightGray.copy(alpha = 0.5f), shape = RoundedCornerShape(4.dp))
-                                                    .clickable { dropdownExpanded = true }
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                val (bgOpt, txtOpt) = dropdownColors[generalTindakLanjutVal] ?: Pair(Color.Transparent, Color(0xFF1D1B20))
-                                                Text(
-                                                    text = if (generalTindakLanjutVal.isBlank() || generalTindakLanjutVal == "-") "Pilih..." else generalTindakLanjutVal,
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                                    color = txtOpt,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Icon(
-                                                    imageVector = if (dropdownExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                                    contentDescription = "Dropdown",
-                                                    tint = Color(0xFF005FAF),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
-
-                                            androidx.compose.material3.DropdownMenu(
-                                                expanded = dropdownExpanded,
-                                                onDismissRequest = { dropdownExpanded = false },
-                                                modifier = Modifier
-                                                    .width(140.dp)
-                                                    .background(Color.White)
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                ) {
-                                                    dropdownOptions.forEach { opt ->
-                                                        val (_, txt) = dropdownColors[opt] ?: Pair(Color.White, Color.Black)
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(25.dp)
-                                                                .clip(RoundedCornerShape(4.dp))
-                                                                .clickable {
-                                                                    viewModel.saveTindakLanjut(customer, opt, isKunjungan = false)
-                                                                    dropdownExpanded = false
-                                                                }
-                                                                .padding(horizontal = 6.dp),
-                                                            contentAlignment = Alignment.CenterStart
-                                                        ) {
-                                                            Text(
-                                                                text = opt,
-                                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 10.sp
-                                                                ),
-                                                                color = txt,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                    }
-                                                    if (generalTindakLanjutVal.isNotBlank() && generalTindakLanjutVal != "-") {
-                                                        HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(25.dp)
-                                                                .clip(RoundedCornerShape(4.dp))
-                                                                .clickable {
-                                                                    viewModel.deleteTindakLanjut(customer, isKunjungan = false)
-                                                                    dropdownExpanded = false
-                                                                }
-                                                                .padding(horizontal = 6.dp),
-                                                            contentAlignment = Alignment.CenterStart
-                                                        ) {
-                                                            Text(
-                                                                text = "Bersihkan",
-                                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 10.sp
-                                                                ),
-                                                                color = Color(0xFFC62828),
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(label = "No Simpanan 2", value = saving2?.noRekening ?: "-")
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(label = "Saldo 2", value = if (saving2 != null) formatDoubleClean(saving2.saldo, formatter) else "-")
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    // Empty spacer to maintain vertical column alignment
-                                }
-                            }
-
-                            HorizontalDivider(color = Color(0xFFE5E7EB), thickness = 1.dp, modifier = Modifier.padding(vertical = 2.dp))
-
-                            // Section 2: STATUS KOLEKTIBILITAS
-                            Text(
-                                text = "STATUS KOLEKTIBILITAS",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 8.sp, letterSpacing = 0.5.sp),
-                                color = Color(0xFFD32F2F)
-                            )
-                            if (customer.menuType != "EKSTRAKOMP") {
-                                // Baris 1: Kolek Saat ini, Kolek Bulan Lalu, Flag
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.osPinjaman > 0.0
-                                        DetailItemColWithChange(
-                                            label = "Kolek Saat Ini",
-                                            oldValue = customer.kolek,
-                                            newValue = if (!isEkstrakomp && dailyInfo != null) dailyInfo.kolek else if (isGoneFromDaily) "Lunas" else null,
-                                            showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily)
-                                        )
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Kolek Bulan Lalu", value = resolvedKolekBlnLalu)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Flag", value = resolvedFlag.ifBlank { "-" })
-                                    }
-                                }
-                            }
-
-                            // Baris 2: Mantri Pengelola, Mantri Prakarsa
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val cleanPn = customer.pnMantri.trim().filter { it.isDigit() }.trimStart('0').ifEmpty { customer.pnMantri.trim() }
-                                    val rawName = if (customer.namaMantri.equals("Mikro", ignoreCase = true) || customer.namaMantri == "TIDAK TERIDENTIFIKASI" || customer.namaMantri.isBlank()) {
-                                        if (cleanPn == "207803") "Nurul Mubin" else customer.namaMantri
-                                    } else {
-                                        customer.namaMantri
-                                    }
-                                    // User requested: "pada info detail debitur nama mantri pengelola tampilkan nama mantri saja hilangkan bagian no PN nya"
-                                    val nameWithoutPn = if (rawName.contains("-")) {
-                                        rawName.substringAfter("-").trim()
-                                    } else {
-                                        rawName.replace(Regex("^[0-9\\s-_]+"), "").trim()
-                                    }
-                                    val mantriDisplay = if (nameWithoutPn.isNotBlank() && nameWithoutPn != "TIDAK TERIDENTIFIKASI") {
-                                        nameWithoutPn
-                                    } else if (cleanPn == "207803") {
-                                        "Nurul Mubin"
-                                    } else if (rawName.isNotBlank() && !rawName.all { it.isDigit() }) {
-                                        rawName
-                                    } else {
-                                        "-"
-                                    }
-                                    DetailItemCol(label = "Mantri Pengelola", value = mantriDisplay)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(label = "Mantri Prakarsa", value = customer.namaMantriPrakarsa)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    if (minAngsuran != null) {
-                                        DetailItemCol(label = "Min Angsuran", value = formatDoubleClean(minAngsuran, formatter), valueColor = Color(0xFFD32F2F), showWarningIcon = true)
-                                    } else {
-                                        Spacer(modifier = Modifier.fillMaxWidth())
-                                    }
-                                }
-                            }
-
-                            // 12 Kotak Kolek LW321 Bulanan (Januari - Desember)
-                            var selectedHistoryMonth by remember(customer) { mutableStateOf<Int?>(null) }
-                            var selectedHistoryIdx by remember(customer) { mutableStateOf(0) }
-                            val resolvedTglRealForHistory = remember(customer, resolvedMasterCustomer, monitoringMatchedCustomer, dailyInfo) {
-                                val candidates = listOfNotNull(
-                                    customer.tglReal.takeIf { it.isNotBlank() && it != "-" },
-                                    resolvedMasterCustomer?.tglReal?.takeIf { it.isNotBlank() && it != "-" },
-                                    monitoringMatchedCustomer?.tglReal?.takeIf { it.isNotBlank() && it != "-" },
-                                    dailyInfo?.tglReal?.takeIf { it.isNotBlank() && it != "-" }
+                                BriWaveHeaderBackground(
+                                    modifier = Modifier.fillMaxSize(),
+                                    seamlessTopBlend = true,
+                                    bottomCurveColor = Color(0xFF38BDF8).copy(alpha = 0.28f)
                                 )
-                                candidates.firstOrNull() ?: listOfNotNull(
-                                    customer.extraColumns,
-                                    resolvedMasterCustomer?.extraColumns,
-                                    monitoringMatchedCustomer?.extraColumns
-                                ).firstNotNullOfOrNull { rawCols ->
-                                    rawCols.split("||").firstOrNull { part ->
-                                        part.startsWith("Tgl Real::", ignoreCase = true) ||
-                                            part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
-                                            part.startsWith("Tgl Realisasi Pinjaman::", ignoreCase = true)
-                                    }?.substringAfter("::")?.trim()?.takeIf { it.isNotBlank() && it != "-" }
-                                }.orEmpty()
-                            }
-                            val realDateTriple = remember(resolvedTglRealForHistory) {
-                                DateTenorUtils.parseYearMonthDay(resolvedTglRealForHistory)
-                            }
-                            val latestClosedYm = remember(periodDateAkhirBulan, periodDateBulanLalu) {
-                                DateTenorUtils.parseYearMonthDay(periodDateAkhirBulan.ifBlank { periodDateBulanLalu })
-                                    ?.let { it.first to it.second }
-                            }
-                            val nowDate = remember { java.time.LocalDate.now() }
-                            val currentYear = nowDate.year
-                            val currentMonth = nowDate.monthValue
-                            val monthsOrder = remember(currentMonth) { (0 until 12).map { i -> ((currentMonth - 1 + i) % 12) + 1 } }
-                            val normalizeShortKolek: (String) -> String = remember {
-                                { rawKol ->
-                                    val rawClean = rawKol.trim().uppercase().replace(" ", "").replace("-", "")
-                                    when {
-                                        rawKol.isBlank() || rawKol == "-" -> "-"
-                                        rawClean == "SML1" || rawClean == "DPK1" || rawClean == "2.1" || rawClean == "21" -> "2.1"
-                                        rawClean == "SML2" || rawClean == "DPK2" || rawClean == "2.2" || rawClean == "22" -> "2.2"
-                                        rawClean == "SML3" || rawClean == "DPK3" || rawClean == "2.3" || rawClean == "23" -> "2.3"
-                                        rawClean == "1" || rawClean.contains("LANCAR") || rawClean == "L" -> "1"
-                                        rawClean == "2" || rawClean.contains("SML") || rawClean.contains("DPK") -> "2"
-                                        rawClean == "3" || rawClean.contains("KURANG") || rawClean == "KL" -> "3"
-                                        rawClean == "4" || rawClean.contains("DIRAGUKAN") || rawClean == "D" -> "4"
-                                        rawClean == "5" || rawClean.contains("MACET") || rawClean == "M" -> "5"
-                                        else -> rawKol.take(3)
-                                    }
-                                }
-                            }
-                            val isRealizationHistoryMonth: (Int) -> Boolean = remember(realDateTriple, currentYear, currentMonth, latestClosedYm) {
-                                { monthNum ->
-                                    val triple = realDateTriple
-                                    if (triple == null) {
-                                        false
-                                    } else {
-                                        val realYear = triple.first
-                                        val realMonth = triple.second
-                                        if (realMonth != monthNum) {
-                                            false
-                                        } else {
-                                            when {
-                                                monthNum < currentMonth -> realYear == currentYear
-                                                monthNum > currentMonth -> realYear == currentYear - 1
-                                                else -> {
-                                                    val hasCurrentMonthSnapshot = latestClosedYm != null &&
-                                                        (latestClosedYm.first > currentYear ||
-                                                            (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
-                                                    val expectedSlotYear = if (realYear == currentYear || hasCurrentMonthSnapshot) {
-                                                        currentYear
-                                                    } else {
-                                                        currentYear - 1
-                                                    }
-                                                    realYear == expectedSlotYear
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            val resolveDisplayShortKolek: (Int, String) -> String = remember(normalizeShortKolek, isRealizationHistoryMonth) {
-                                { monthNum, rawKol ->
-                                    val normalized = normalizeShortKolek(rawKol)
-                                    if (normalized == "1" && isRealizationHistoryMonth(monthNum)) "-" else normalized
-                                }
                             }
 
                             Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.fillMaxWidth()
                             ) {
+                                // Top App Bar: Back + Title + Print SP
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .statusBarsPadding()
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    IconButton(
+                                        onClick = { showDetailDialogForCustomer = null },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("detail_back_button")
                                     ) {
-                                        Text(
-                                            text = "HISTORI KOLEK LW321 (12 BULAN)",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 8.sp, letterSpacing = 0.5.sp),
-                                            color = Color(0xFF005FAF)
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Kembali",
+                                            tint = Color.White
                                         )
+                                    }
+                                    Text(
+                                        text = "Detail Nasabah",
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = Color.White,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 4.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Box {
                                         IconButton(
-                                            onClick = {
-                                                viewModel.loadMonthlyKolekForCustomer(customer.noRekening, customer.cif, forceRefresh = true)
-                                            },
-                                            modifier = Modifier.size(20.dp)
+                                            onClick = { showPrintMenu = true },
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("detail_print_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = "Refresh Riwayat Kolek",
-                                                tint = Color(0xFF005FAF),
-                                                modifier = Modifier.size(14.dp)
+                                                imageVector = Icons.Default.Print,
+                                                contentDescription = "Cetak Surat",
+                                                tint = Color.White
                                             )
                                         }
-                                    }
-
-                                    if (isMonthlyKolekLoading) {
-                                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.5.dp, color = Color(0xFF005FAF))
-                                    }
-                                }
-
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    val selMonth = selectedHistoryMonth
-                                    if (selMonth != null) {
-                                        val monthNamesShort = remember {
-                                            listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
-                                        }
-                                        val monthLabel = monthNamesShort.getOrElse(selMonth - 1) { "Bln $selMonth" }
-                                        val selTgk = monthlyTunggakanHistory[selMonth]
-                                        val selKol = resolveDisplayShortKolek(selMonth, monthlyKolekHistory[selMonth] ?: "-")
-
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .layout { measurable, constraints ->
-                                                    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
-                                                    val slotCenterX = ((selectedHistoryIdx + 0.5f) / 12f * constraints.maxWidth).toInt()
-                                                    val maxX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
-                                                    val x = (slotCenterX - placeable.width / 2).coerceIn(0, maxX)
-                                                    layout(constraints.maxWidth, placeable.height) {
-                                                        placeable.placeRelative(x, 0)
-                                                    }
-                                                }
+                                        androidx.compose.material3.DropdownMenu(
+                                            expanded = showPrintMenu,
+                                            onDismissRequest = { showPrintMenu = false },
+                                            modifier = Modifier.background(Color.White)
                                         ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color.White,
-                                                shadowElevation = 4.dp,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF005FAF)),
-                                                modifier = Modifier
-                                                    .clickable { selectedHistoryMonth = null }
-                                                    .testTag("kolek_history_tunggakan_popup")
-                                            ) {
-                                                Column(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
+                                            listOf("SP1", "SP2", "SP3", "Panggilan").forEach { spLabel ->
+                                                androidx.compose.material3.DropdownMenuItem(
+                                                    text = {
                                                         Text(
-                                                            text = "$monthLabel (Bln $selMonth)",
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontSize = 9.sp,
-                                                                fontWeight = FontWeight.Bold
-                                                            ),
-                                                            color = Color(0xFF005FAF)
+                                                            text = if (spLabel == "Panggilan") "Surat Panggilan" else "Cetak $spLabel",
+                                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = Color(0xFF0F172A)
                                                         )
-                                                        if (selKol != "-") {
-                                                            Text(
-                                                                text = "• Kol $selKol",
-                                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontSize = 9.sp,
-                                                                    fontWeight = FontWeight.SemiBold
-                                                                ),
-                                                                color = Color(0xFF475569)
-                                                            )
-                                                        }
+                                                    },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Print,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF005FAF),
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        showPrintMenu = false
+                                                        selectedSpType = com.example.ui.util.SpType.fromLabel(spLabel)
+                                                        selectedSpCustomer = customer.copy(alamat = resolvedAddress)
+                                                        showSpLetterDialog = true
                                                     }
-                                                    val valueText = when {
-                                                        isMonthlyKolekLoading && selTgk == null && !monthlyTunggakanHistory.containsKey(selMonth) -> "Memuat..."
-                                                        selTgk != null -> formatDoubleClean(selTgk, formatter)
-                                                        else -> "-"
-                                                    }
-                                                    Text(
-                                                        text = "Tunggakan: $valueText",
-                                                        style = MaterialTheme.typography.bodySmall.copy(
-                                                            fontSize = 11.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = if (selTgk != null && selTgk > 0.0) Color(0xFFD32F2F) else Color(0xFF0F172A)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        monthsOrder.forEachIndexed { index, monthNum ->
-                                            val rawKol = monthlyKolekHistory[monthNum] ?: "-"
-                                            val shortKol = resolveDisplayShortKolek(monthNum, rawKol)
-                                            val (bgColor, textColor, borderColor) = when {
-                                                shortKol == "1" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Color(0xFFA5D6A7))
-                                                shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), Color(0xFFFFEE58))
-                                                shortKol == "3" -> Triple(Color(0xFFFFE0B2), Color(0xFFE65100), Color(0xFFFFB74D))
-                                                shortKol == "4" -> Triple(Color(0xFFFFCCBC), Color(0xFFD84315), Color(0xFFFF8A65))
-                                                shortKol == "5" -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), Color(0xFFEF9A9A))
-                                                else -> Triple(Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0))
-                                            }
-                                            val isSelected = selectedHistoryMonth == monthNum
-
-                                            Column(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(4.dp))
-                                                    .clickable {
-                                                        if (isSelected) {
-                                                            selectedHistoryMonth = null
-                                                        } else {
-                                                            selectedHistoryMonth = monthNum
-                                                            selectedHistoryIdx = index
-                                                        }
-                                                    }
-                                                    .padding(vertical = 1.dp)
-                                                    .testTag("kolek_history_month_$monthNum"),
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                                            ) {
-                                                Text(
-                                                    text = "$monthNum",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold),
-                                                    color = if (isSelected) Color(0xFF005FAF) else Color(0xFF475569)
                                                 )
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .height(20.dp)
-                                                        .clip(RoundedCornerShape(3.dp))
-                                                        .background(bgColor)
-                                                        .border(
-                                                            width = if (isSelected) 1.5.dp else 0.5.dp,
-                                                            color = if (isSelected) Color(0xFF005FAF) else borderColor,
-                                                            shape = RoundedCornerShape(3.dp)
-                                                        ),
-                                                    contentAlignment = Alignment.Center
-                                                ) {
-                                                    Text(
-                                                        text = shortKol,
-                                                        style = MaterialTheme.typography.bodySmall.copy(
-                                                            fontSize = if (shortKol.length > 2) 7.5.sp else 9.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = textColor
-                                                    )
-                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
 
-                            HorizontalDivider(color = Color(0xFFE5E7EB), thickness = 1.dp, modifier = Modifier.padding(vertical = 2.dp))
-
-                            // Section 3: INFORMASI TUNGGAKAN
-                            Text(
-                                text = "INFORMASI TUNGGAKAN",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 8.sp, letterSpacing = 0.5.sp),
-                                color = Color(0xFFD32F2F)
-                            )
-                            // Baris 1: Tunggakan Pokok, Tunggakan Bunga, Penalty (Denda) (3 kolom)
-                            val hpPairs = remember(customer.extraColumns, monitoringMatchedCustomer?.extraColumns, resolvedMasterCustomer?.extraColumns) {
-                                val combined = mutableMapOf<String, String>()
-                                listOf(
-                                    monitoringMatchedCustomer?.extraColumns,
-                                    resolvedMasterCustomer?.extraColumns,
-                                    customer.extraColumns
-                                ).forEach { rawCols ->
-                                    rawCols?.split("||")?.forEach { entry ->
-                                        val parts = entry.split("::")
-                                        if (parts.size >= 2) {
-                                            val k = parts[0].trim()
-                                            val v = parts[1].trim()
-                                            if (k.isNotBlank() && v.isNotBlank()) {
-                                                combined[k] = v
-                                            }
-                                        }
+                                // Centered Avatar, Debtor Name, and Address
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp)
+                                        .padding(top = 2.dp, bottom = 18.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(Color.White)
+                                            .border(2.dp, Color.White.copy(alpha = 0.65f), androidx.compose.foundation.shape.CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Person,
+                                            contentDescription = null,
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(38.dp)
+                                        )
                                     }
-                                }
-                                combined.toMap()
-                            }
-                            val noHp1 = hpPairs["No HP 1"] ?: ""
-                            val noHp2 = hpPairs["No HP 2"] ?: ""
-
-                            val custKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                            val tindakLanjutVal = tindakLanjutMap[custKey] ?: "-"
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.tunggakanPokok > 0.0
-                                    DetailItemColWithChange(
-                                        label = "Tunggakan Pokok",
-                                        oldValue = formatDoubleClean(customer.tunggakanPokok, formatter),
-                                        newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.tunggakanPokok, formatter) else if (isGoneFromDaily) "0" else null,
-                                        showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = customer.namaNasabah.uppercase(),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 0.4.sp,
+                                            textDecoration = if (isDetailLunasOrHilang) androidx.compose.ui.text.style.TextDecoration.LineThrough else androidx.compose.ui.text.style.TextDecoration.None
+                                        ),
+                                        color = if (isBergeserNpl) Color(0xFFFF8A80) else if (isDetailLunasOrHilang) Color.White.copy(alpha = 0.72f) else Color.White,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.tunggakanBunga > 0.0
-                                    DetailItemColWithChange(
-                                        label = "Tunggakan Bunga",
-                                        oldValue = formatDoubleClean(customer.tunggakanBunga, formatter),
-                                        newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.tunggakanBunga, formatter) else if (isGoneFromDaily) "0" else null,
-                                        showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily)
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.pinalty > 0.0
-                                    DetailItemColWithChange(
-                                        label = "Penalty (Denda)",
-                                        oldValue = formatDoubleClean(customer.pinalty, formatter),
-                                        newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.pinalty, formatter) else if (isGoneFromDaily) "0" else null,
-                                        showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily)
-                                    )
-                                }
-                            }
-
-                            // Baris 2: Activity Today (di bawah Tunggakan Pokok) & Last Transaction (di sebelahnya), di atas Total Tunggakan
-                            val collectionInfo = remember(customer, collectionReportMap) {
-                                com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
-                                    collectionReportMap,
-                                    customer.noRekening
-                                )
-                            }
-                            val rawActivityToday = collectionInfo?.activityToday.orEmpty()
-                            val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
-                            val numericActivityToday = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday)
-                            val activityTodayDisplay = when {
-                                !hasActivityToday -> "-"
-                                numericActivityToday != null -> formatDoubleClean(numericActivityToday, formatter)
-                                else -> formatStringValueClean(rawActivityToday)
-                            }
-                            val rawLastTx = collectionInfo?.lastTransaction.orEmpty()
-                            val lastTransactionDisplay = if (rawLastTx.isBlank()) "-" else formatStringValueClean(rawLastTx)
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("detail_activity_today")
-                                ) {
-                                    DetailItemCol(
-                                        label = "Activity Today",
-                                        value = activityTodayDisplay,
-                                        valueColor = if (hasActivityToday) Color(0xFF2E7D32) else Color(0xFF1D1B20)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier
-                                        .weight(2f)
-                                        .testTag("detail_last_transaction")
-                                ) {
-                                    DetailItemCol(
-                                        label = "Last Transaction",
-                                        value = lastTransactionDisplay
-                                    )
-                                }
-                            }
-
-
-
-                            
-
-                            val listPairs = remember(customer.extraColumns) {
-                                customer.extraColumns.split("||").mapNotNull {
-                                    val parts = it.split("::")
-                                    if (parts.size >= 2) parts[0].trim() to parts[1].trim() else null
-                                }.filter { 
-                                    it.first != "isKelolaan" &&
-                                    it.first != "No HP 1" &&
-                                    it.first != "No HP 2" &&
-                                    it.first != "UpdatePokok" &&
-                                    it.first != "SetorPokok"
-                                }
-                            }
-
-                            if (listPairs.isNotEmpty() && customer.menuType != "EKSTRAKOMP" && customer.menuType != "INTRAKOMP") {
-                                HorizontalDivider(color = Color(0xFFE5E7EB), thickness = 1.dp, modifier = Modifier.padding(vertical = 2.dp))
-
-                                Text(
-                                    text = "INFORMASI TAMBAHAN",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 8.sp, letterSpacing = 0.5.sp),
-                                    color = Color(0xFF005FAF)
-                                )
-
-                                listPairs.chunked(2).forEach { rowPairs ->
+                                    Spacer(modifier = Modifier.height(4.dp))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 8.dp)
                                     ) {
-                                        rowPairs.forEach { pair ->
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                DetailItemCol(label = pair.first.uppercase(), value = formatStringValueClean(pair.second))
-                                            }
-                                        }
-                                        if (rowPairs.size == 1) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
-                                    }
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(2.dp))
-
-                            val hasTunggakanChange = dailyInfo != null && (
-                                dailyInfo.tunggakanPokok != customer.tunggakanPokok ||
-                                dailyInfo.tunggakanBunga != customer.tunggakanBunga ||
-                                dailyInfo.pinalty != customer.pinalty
-                            )
-
-                            val newTotalTunggakan = if (!isEkstrakomp && dailyInfo != null) {
-                                if (dailyInfo.totalTunggakan > 0.0) {
-                                    dailyInfo.totalTunggakan
-                                } else {
-                                    dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
-                                }
-                            } else {
-                                null
-                            }
-
-                            val isTotalGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.totalTunggakan > 0.0
-                            val updatedTotalTunggakan = when {
-                                isTotalGoneFromDaily -> 0.0
-                                newTotalTunggakan != null && newTotalTunggakan != customer.totalTunggakan -> newTotalTunggakan
-                                else -> null
-                            }
-                            val totalTunggakanAnnotated = androidx.compose.ui.text.buildAnnotatedString {
-                                if (updatedTotalTunggakan != null) {
-                                    withStyle(
-                                        style = androidx.compose.ui.text.SpanStyle(
-                                            color = Color(0xFF8E8E93),
-                                            textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
-                                            fontWeight = FontWeight.Medium
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.92f),
+                                            modifier = Modifier
+                                                .padding(top = 1.dp)
+                                                .size(14.dp)
                                         )
-                                    ) {
-                                        append(formatDoubleClean(customer.totalTunggakan, formatter))
-                                    }
-                                    withStyle(
-                                        style = androidx.compose.ui.text.SpanStyle(
-                                            color = Color(0xFF6B7280),
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    ) {
-                                        append(" -> ")
-                                    }
-                                    withStyle(
-                                        style = androidx.compose.ui.text.SpanStyle(
-                                            color = Color(0xFFC2185B),
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                    ) {
-                                        append(formatDoubleClean(updatedTotalTunggakan, formatter))
-                                    }
-                                } else {
-                                    append(formatDoubleClean(customer.totalTunggakan, formatter))
-                                }
-                            }
-
-                            // Total Tunggakan row (Pink background as requested "warna merah muda")
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xFFFCE4EC), shape = RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    "Total Tunggakan",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 11.sp),
-                                    color = Color(0xFFC2185B)
-                                )
-                                Text(
-                                    text = totalTunggakanAnnotated,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 11.sp),
-                                    color = Color(0xFFC2185B)
-                                )
-                            }
-
-                            // Display No HP 1, No HP 2, and Tindak Lanjut horizontally below Total Tunggakan (3 columns)
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(
-                                        label = "No HP 1",
-                                        value = if (noHp1.isNotBlank()) formatStringValueClean(noHp1) else "-"
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    DetailItemCol(
-                                        label = "No HP 2",
-                                        value = if (noHp2.isNotBlank()) formatStringValueClean(noHp2) else "-"
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1.2f)) {
-                                    if (selectedMenu == "KUNJUNGAN") {
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
-                                            text = "TL KUNJUNGAN",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp),
-                                            color = Color(0xFF005FAF),
-                                            maxLines = 1,
+                                            text = resolvedAddress,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 11.5.sp,
+                                                lineHeight = 15.sp
+                                            ),
+                                            color = Color.White.copy(alpha = 0.92f),
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        val dropdownOptions = listOf(
-                                            "Bayar Lunas",
-                                            "Bayar 1x angsuran",
-                                            "Bayar Sebagian",
-                                            "Janji Bayar",
-                                            "Tidak Ditempat",
-                                            "Pindah Alamat",
-                                            "Meninggal Dunia"
-                                        )
-                                        val dropdownColors = mapOf(
-                                            "Bayar Lunas" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
-                                            "Bayar 1x angsuran" to Pair(Color(0xFFE0F2F1), Color(0xFF00695C)),
-                                            "Bayar Sebagian" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0)),
-                                            "Janji Bayar" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
-                                            "Tidak Ditempat" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A)),
-                                            "Pindah Alamat" to Pair(Color(0xFFE8EAF6), Color(0xFF283593)),
-                                            "Meninggal Dunia" to Pair(Color(0xFFECEFF1), Color(0xFF37474F))
-                                        )
-                                        var dropdownExpanded by remember { mutableStateOf(false) }
-                                        Box {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .background(Color(0xFFF1F5F9), shape = RoundedCornerShape(4.dp))
-                                                    .border(0.5.dp, Color.LightGray.copy(alpha = 0.5f), shape = RoundedCornerShape(4.dp))
-                                                    .clickable { dropdownExpanded = true }
-                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
-                                            ) {
-                                                val (bgOpt, txtOpt) = dropdownColors[kunjunganTindakLanjutVal] ?: Pair(Color.Transparent, Color(0xFF1D1B20))
-                                                Text(
-                                                    text = if (kunjunganTindakLanjutVal.isBlank() || kunjunganTindakLanjutVal == "-") "Pilih..." else kunjunganTindakLanjutVal,
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Bold),
-                                                    color = txtOpt,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f, fill = false)
-                                                )
-                                                Icon(
-                                                    imageVector = if (dropdownExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                                    contentDescription = "Dropdown",
-                                                    tint = Color(0xFF005FAF),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                            }
+                                    }
+                                }
 
-                                            androidx.compose.material3.DropdownMenu(
-                                                expanded = dropdownExpanded,
-                                                onDismissRequest = { dropdownExpanded = false },
-                                                modifier = Modifier
-                                                    .width(140.dp)
-                                                    .background(Color.White)
-                                            ) {
-                                                Column(
+                                // Overlapping White Rounded Sheet (Summary Card + Tabs + Body)
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                                    color = Color(0xFFF3F6FA),
+                                    shadowElevation = 6.dp
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        // White Summary Strip + Tab Row Header Card
+                                        Surface(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                                            color = Color.White
+                                        ) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                // 3-Column Summary Strip (CIF | Segmen & Rate | Jumlah Angsuran / Alih Tagih)
+                                                Row(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 4.dp, vertical = 2.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                        .height(IntrinsicSize.Min)
+                                                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
                                                 ) {
-                                                    dropdownOptions.forEach { opt ->
-                                                        val (_, txt) = dropdownColors[opt] ?: Pair(Color.White, Color.Black)
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(25.dp)
-                                                                .clip(RoundedCornerShape(4.dp))
-                                                                .clickable {
-                                                                    viewModel.saveTindakLanjut(customer, opt, isKunjungan = true)
-                                                                    dropdownExpanded = false
-                                                                }
-                                                                .padding(horizontal = 6.dp),
-                                                            contentAlignment = Alignment.CenterStart
+                                                    // Col 1: CIF
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                         ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.Badge,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF005FAF),
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
                                                             Text(
-                                                                text = opt,
-                                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 10.sp
-                                                                ),
-                                                                color = txt,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
+                                                                text = "CIF",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                                                color = Color(0xFF64748B)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = resolvedCifForSavings.ifBlank { customer.cif.ifBlank { "-" } },
+                                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                                                            color = Color(0xFF0F172A),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                    }
+
+                                                    VerticalDivider(
+                                                        modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
+                                                        thickness = 1.dp,
+                                                        color = Color(0xFFE2E8F0)
+                                                    )
+
+                                                    // Col 2: Segmen & Rate
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.Category,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF005FAF),
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Segmen",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                                                color = Color(0xFF64748B)
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = if (isEkstrakomp) mapEkstrakompSegmen(customer.segmen) else customer.segmen.ifBlank { "-" },
+                                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
+                                                            color = Color(0xFF0F172A),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                        if (!isEkstrakomp) {
+                                                            Text(
+                                                                text = "- $resolvedRate%",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                                                color = Color(0xFF334155),
+                                                                maxLines = 1
                                                             )
                                                         }
                                                     }
-                                                    if (kunjunganTindakLanjutVal.isNotBlank() && kunjunganTindakLanjutVal != "-") {
-                                                        HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .height(25.dp)
-                                                                .clip(RoundedCornerShape(4.dp))
-                                                                .clickable {
-                                                                    viewModel.deleteTindakLanjut(customer, isKunjungan = true)
-                                                                    dropdownExpanded = false
-                                                                }
-                                                                .padding(horizontal = 6.dp),
-                                                            contentAlignment = Alignment.CenterStart
+
+                                                    VerticalDivider(
+                                                        modifier = Modifier.fillMaxHeight().padding(vertical = 4.dp),
+                                                        thickness = 1.dp,
+                                                        color = Color(0xFFE2E8F0)
+                                                    )
+
+                                                    // Col 3: Jumlah Angsuran (or Alih Tagih for Ekstrakomp)
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                         ) {
+                                                            Icon(
+                                                                imageVector = if (isEkstrakomp) Icons.Outlined.ReceiptLong else Icons.Outlined.Payments,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF005FAF),
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
                                                             Text(
-                                                                text = "Bersihkan",
-                                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    fontSize = 10.sp
-                                                                ),
-                                                                color = Color(0xFFC62828),
+                                                                text = if (isEkstrakomp) "Alih Tagih" else "Jumlah Angsuran",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium),
+                                                                color = Color(0xFF64748B),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                textAlign = TextAlign.Center
+                                                            )
+                                                        }
+                                                        if (isEkstrakomp) {
+                                                            Text(
+                                                                text = formatDoubleClean(customer.pinalty, formatter),
+                                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                                                                color = Color(0xFF0F172A),
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
+                                                        } else {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.Warning,
+                                                                    contentDescription = "Peringatan",
+                                                                    tint = Color(0xFFD32F2F),
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                                Text(
+                                                                    text = formatDoubleClean(jumlahAngsuran, formatter),
+                                                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Bold),
+                                                                    color = Color(0xFFD32F2F),
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+
+                                                // Tab Strip: Informasi Utama | Riwayat
+                                                Row(modifier = Modifier.fillMaxWidth()) {
+                                                    listOf(
+                                                        "Informasi Utama" to Icons.Outlined.Description,
+                                                        "Riwayat" to Icons.Outlined.History
+                                                    ).forEachIndexed { tabIndex, (tabTitle, tabIcon) ->
+                                                        val isSelected = selectedDetailTab == tabIndex
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clickable { selectedDetailTab = tabIndex }
+                                                                .testTag(if (tabIndex == 0) "detail_tab_info" else "detail_tab_riwayat"),
+                                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                                modifier = Modifier.padding(vertical = 12.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = tabIcon,
+                                                                    contentDescription = null,
+                                                                    tint = if (isSelected) Color(0xFF005FAF) else Color(0xFF64748B),
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                                Text(
+                                                                    text = tabTitle,
+                                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                                        fontSize = 13.sp,
+                                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                                    ),
+                                                                    color = if (isSelected) Color(0xFF005FAF) else Color(0xFF64748B)
+                                                                )
+                                                            }
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(2.5.dp)
+                                                                    .background(if (isSelected) Color(0xFF005FAF) else Color.Transparent)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Shared Calculations for both tabs
+                                        val elapsedMonths = remember(customer.tglReal) { calculateElapsedMonthsSinceReal(customer.tglReal) }
+                                        val realAnnotated = remember(customer.tglReal, elapsedMonths) {
+                                            buildAnnotatedString {
+                                                append(if (customer.tglReal.isNotBlank()) customer.tglReal else "-")
+                                                if (elapsedMonths != null) {
+                                                    append(" ")
+                                                    withStyle(SpanStyle(color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)) {
+                                                        append("($elapsedMonths)")
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        val remainingMonths = remember(customer.tglLunas) { calculateRemainingMonthsUntilLunas(customer.tglLunas) }
+                                        val lunasAnnotated = remember(customer.tglLunas, remainingMonths) {
+                                            buildAnnotatedString {
+                                                append(if (customer.tglLunas.isNotBlank()) customer.tglLunas else "-")
+                                                if (remainingMonths != null) {
+                                                    append(" ")
+                                                    withStyle(SpanStyle(color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)) {
+                                                        append("($remainingMonths)")
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // History state & helpers
+                                        var selectedHistoryMonth by remember(customer) { mutableStateOf<Int?>(null) }
+                                        var selectedHistoryIdx by remember(customer) { mutableStateOf(0) }
+                                        val resolvedTglRealForHistory = remember(customer, resolvedMasterCustomer, monitoringMatchedCustomer, dailyInfo) {
+                                            val candidates = listOfNotNull(
+                                                customer.tglReal.takeIf { it.isNotBlank() && it != "-" },
+                                                resolvedMasterCustomer?.tglReal?.takeIf { it.isNotBlank() && it != "-" },
+                                                monitoringMatchedCustomer?.tglReal?.takeIf { it.isNotBlank() && it != "-" },
+                                                dailyInfo?.tglReal?.takeIf { it.isNotBlank() && it != "-" }
+                                            )
+                                            candidates.firstOrNull() ?: listOfNotNull(
+                                                customer.extraColumns,
+                                                resolvedMasterCustomer?.extraColumns,
+                                                monitoringMatchedCustomer?.extraColumns
+                                            ).firstNotNullOfOrNull { rawCols ->
+                                                rawCols.split("||").firstOrNull { part ->
+                                                    part.startsWith("Tgl Real::", ignoreCase = true) ||
+                                                        part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
+                                                        part.startsWith("Tgl Realisasi Pinjaman::", ignoreCase = true)
+                                                }?.substringAfter("::")?.trim()?.takeIf { it.isNotBlank() && it != "-" }
+                                            }.orEmpty()
+                                        }
+                                        val realDateTriple = remember(resolvedTglRealForHistory) {
+                                            DateTenorUtils.parseYearMonthDay(resolvedTglRealForHistory)
+                                        }
+                                        val latestClosedYm = remember(periodDateAkhirBulan, periodDateBulanLalu) {
+                                            DateTenorUtils.parseYearMonthDay(periodDateAkhirBulan.ifBlank { periodDateBulanLalu })
+                                                ?.let { it.first to it.second }
+                                        }
+                                        val nowDate = remember { java.time.LocalDate.now() }
+                                        val currentYear = nowDate.year
+                                        val currentMonth = nowDate.monthValue
+                                        val monthsOrder = remember(currentMonth) { (0 until 12).map { i -> ((currentMonth - 1 + i) % 12) + 1 } }
+                                        val normalizeShortKolek: (String) -> String = remember {
+                                            { rawKol ->
+                                                val rawClean = rawKol.trim().uppercase().replace(" ", "").replace("-", "")
+                                                when {
+                                                    rawKol.isBlank() || rawKol == "-" -> "-"
+                                                    rawClean == "SML1" || rawClean == "DPK1" || rawClean == "2.1" || rawClean == "21" -> "2.1"
+                                                    rawClean == "SML2" || rawClean == "DPK2" || rawClean == "2.2" || rawClean == "22" -> "2.2"
+                                                    rawClean == "SML3" || rawClean == "DPK3" || rawClean == "2.3" || rawClean == "23" -> "2.3"
+                                                    rawClean == "1" || rawClean.contains("LANCAR") || rawClean == "L" -> "1"
+                                                    rawClean == "2" || rawClean.contains("SML") || rawClean.contains("DPK") -> "2"
+                                                    rawClean == "3" || rawClean.contains("KURANG") || rawClean == "KL" -> "3"
+                                                    rawClean == "4" || rawClean.contains("DIRAGUKAN") || rawClean == "D" -> "4"
+                                                    rawClean == "5" || rawClean.contains("MACET") || rawClean == "M" -> "5"
+                                                    else -> rawKol.take(3)
+                                                }
+                                            }
+                                        }
+                                        val isRealizationHistoryMonth: (Int) -> Boolean = remember(realDateTriple, currentYear, currentMonth, latestClosedYm) {
+                                            { monthNum ->
+                                                val triple = realDateTriple
+                                                if (triple == null) {
+                                                    false
+                                                } else {
+                                                    val realYear = triple.first
+                                                    val realMonth = triple.second
+                                                    if (realMonth != monthNum) {
+                                                        false
+                                                    } else {
+                                                        when {
+                                                            monthNum < currentMonth -> realYear == currentYear
+                                                            monthNum > currentMonth -> realYear == currentYear - 1
+                                                            else -> {
+                                                                val hasCurrentMonthSnapshot = latestClosedYm != null &&
+                                                                    (latestClosedYm.first > currentYear ||
+                                                                        (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
+                                                                val expectedSlotYear = if (realYear == currentYear || hasCurrentMonthSnapshot) {
+                                                                    currentYear
+                                                                } else {
+                                                                    currentYear - 1
+                                                                }
+                                                                realYear == expectedSlotYear
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        val resolveDisplayShortKolek: (Int, String) -> String = remember(normalizeShortKolek, isRealizationHistoryMonth) {
+                                            { monthNum, rawKol ->
+                                                val normalized = normalizeShortKolek(rawKol)
+                                                if (normalized == "1" && isRealizationHistoryMonth(monthNum)) "-" else normalized
+                                            }
+                                        }
+
+                                        if (selectedDetailTab == 0) {
+                                            // TAB 0: INFORMASI UTAMA (3 horizontal columns per row)
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                // CARD 1: Data Nasabah & Rekening
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = Color.White,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(14.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Person,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFF005FAF),
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Text(
+                                                                    text = "Data Nasabah",
+                                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        fontSize = 13.sp
+                                                                    ),
+                                                                    color = Color(0xFF0F172A)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = "INFORMASI REKENING",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontSize = 9.sp,
+                                                                    letterSpacing = 0.5.sp
+                                                                ),
+                                                                color = Color(0xFF005FAF)
+                                                            )
+                                                        }
+
+                                                        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+
+                                                        // Baris 1 (3 kolom): Tanggal Realisasi | Tanggal Lunas | Tenor / Tgl PH
+                                                        if (isEkstrakomp) {
+                                                            val tglPh = remember(customer.extraColumns) {
+                                                                customer.extraColumns.split("||")
+                                                                    .firstOrNull { it.startsWith("Tgl PH::") }
+                                                                    ?.substringAfter("Tgl PH::") ?: "-"
+                                                            }
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tanggal Realisasi", annotatedValue = realAnnotated, icon = Icons.Outlined.EventAvailable)
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tanggal Lunas", annotatedValue = lunasAnnotated, icon = Icons.Outlined.Event)
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tgl PH", value = tglPh.ifBlank { "-" }, icon = Icons.Outlined.EventBusy)
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tanggal Realisasi", annotatedValue = realAnnotated, icon = Icons.Outlined.EventAvailable)
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tanggal Lunas", annotatedValue = lunasAnnotated, icon = Icons.Outlined.Event)
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan", icon = Icons.Outlined.Schedule)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Baris 2 (3 kolom): No Rekening | Plafond | OS Pinjaman
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                val displayedNoRekeningNum = if (customer.noRekening.length > 15) customer.noRekening.substring(customer.noRekening.length - 15) else customer.noRekening
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .padding(vertical = 1.dp)
+                                                                ) {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Outlined.CreditCard,
+                                                                            contentDescription = null,
+                                                                            modifier = Modifier.size(12.dp),
+                                                                            tint = Color(0xFF005FAF)
+                                                                        )
+                                                                        Text(
+                                                                            text = "No Rekening",
+                                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                                                                            color = Color(0xFF64748B),
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                            modifier = Modifier.weight(1f, fill = false)
+                                                                        )
+                                                                        IconButton(
+                                                                            onClick = {
+                                                                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(displayedNoRekeningNum))
+                                                                                android.widget.Toast.makeText(context, "No Rekening disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                                                                            },
+                                                                            modifier = Modifier.size(16.dp)
+                                                                        ) {
+                                                                            Icon(
+                                                                                imageVector = Icons.Default.ContentCopy,
+                                                                                contentDescription = "Copy No Rekening",
+                                                                                modifier = Modifier.size(11.dp),
+                                                                                tint = Color(0xFF005FAF)
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                                    Text(
+                                                                        text = displayedNoRekeningNum.ifBlank { "-" },
+                                                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                                                        color = Color(0xFF0F172A),
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(label = "Plafond", value = formatDoubleClean(customer.plafond, formatter), icon = Icons.Outlined.MonetizationOn)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.osPinjaman > 0.0
+                                                                DetailItemColWithChange(
+                                                                    label = "OS Pinjaman",
+                                                                    oldValue = formatDoubleClean(customer.osPinjaman, formatter),
+                                                                    newValue = if (!isEkstrakomp && dailyInfo != null) {
+                                                                        formatDoubleClean(dailyInfo.osPinjaman, formatter)
+                                                                    } else if (isGoneFromDaily) {
+                                                                        "0"
+                                                                    } else {
+                                                                        null
+                                                                    },
+                                                                    showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily),
+                                                                    icon = Icons.Outlined.AccountBalanceWallet,
+                                                                    onCopyClick = {
+                                                                        val copyValue = if (!isEkstrakomp && dailyInfo != null) dailyInfo.osPinjaman else if (isGoneFromDaily) 0.0 else customer.osPinjaman
+                                                                        val copyText = formatDoubleClean(copyValue, formatter)
+                                                                        clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(copyText))
+                                                                        android.widget.Toast.makeText(context, "OS Pinjaman disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+
+                                                        // Baris Ekstrakomp (3 kolom): Tenor | Update Pokok | Setor Pokok
+                                                        if (isEkstrakomp) {
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan", icon = Icons.Outlined.Schedule)
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemColWithChange(
+                                                                        label = "Update Pokok",
+                                                                        oldValue = formatDoubleClean(customer.updatePokok, formatter),
+                                                                        newValue = if (lw325DailyCustomers.isNotEmpty()) formatDoubleClean(resolvedEkstrakompUpdatePokok, formatter) else null,
+                                                                        showChange = lw325DailyCustomers.isNotEmpty(),
+                                                                        icon = Icons.Outlined.Update,
+                                                                        onCopyClick = {
+                                                                            val copyText = formatDoubleClean(resolvedEkstrakompUpdatePokok, formatter)
+                                                                            clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(copyText))
+                                                                            android.widget.Toast.makeText(context, "Update Pokok disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                                                                        }
+                                                                    )
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(
+                                                                        label = "Setor Pokok",
+                                                                        value = formatDoubleClean(resolvedEkstrakompSetorPokok, formatter),
+                                                                        valueColor = if (resolvedEkstrakompSetorPokok > 0.0) Color(0xFF1B5E20) else Color(0xFF0F172A),
+                                                                        icon = Icons.Outlined.Paid,
+                                                                        iconTint = if (resolvedEkstrakompSetorPokok > 0.0) Color(0xFF1B5E20) else Color(0xFF005FAF)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Baris 3 (3 kolom): No Simpanan 1 | Saldo 1 | Tindak Lanjut
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(label = "No Simpanan 1", value = saving1?.noRekening ?: "-", icon = Icons.Outlined.Savings)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(label = "Saldo 1", value = if (saving1 != null) formatDoubleClean(saving1.saldo, formatter) else "-", icon = Icons.Outlined.AccountBalance)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Outlined.TaskAlt,
+                                                                        contentDescription = null,
+                                                                        tint = Color(0xFF005FAF),
+                                                                        modifier = Modifier.size(12.dp)
+                                                                    )
+                                                                    Text(
+                                                                        text = "Tindak Lanjut",
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                                                                        color = Color(0xFF64748B),
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                                Spacer(modifier = Modifier.height(3.dp))
+                                                                val dropdownOptions = listOf(
+                                                                    "Bayar Full",
+                                                                    "Bayar Sebagian",
+                                                                    "Tetap SML",
+                                                                    "Bergeser NPL",
+                                                                    "Restruk",
+                                                                    "Janji Bayar"
+                                                                )
+                                                                val dropdownColors = mapOf(
+                                                                    "Bayar Lunas" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
+                                                                    "Bayar 1x angsuran" to Pair(Color(0xFFE0F2F1), Color(0xFF00695C)),
+                                                                    "Bayar Sebagian" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0)),
+                                                                    "Janji Bayar" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
+                                                                    "Tidak Ditempat" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A)),
+                                                                    "Pindah Alamat" to Pair(Color(0xFFE8EAF6), Color(0xFF283593)),
+                                                                    "Meninggal Dunia" to Pair(Color(0xFFECEFF1), Color(0xFF37474F)),
+                                                                    "Bayar Full" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
+                                                                    "Tetap SML" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
+                                                                    "Bergeser NPL" to Pair(Color(0xFFFFEBEE), Color(0xFFC62828)),
+                                                                    "Restruk" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A))
+                                                                )
+                                                                var dropdownExpanded by remember { mutableStateOf(false) }
+                                                                Box {
+                                                                    val (bgOpt, txtOpt) = dropdownColors[generalTindakLanjutVal] ?: Pair(Color(0xFFF1F5F9), Color(0xFF0F172A))
+                                                                    Row(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .background(bgOpt, shape = RoundedCornerShape(6.dp))
+                                                                            .border(0.7.dp, Color(0xFFCBD5E1), shape = RoundedCornerShape(6.dp))
+                                                                            .clickable { dropdownExpanded = true }
+                                                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                                    ) {
+                                                                        Text(
+                                                                            text = if (generalTindakLanjutVal.isBlank() || generalTindakLanjutVal == "-") "Pilih..." else generalTindakLanjutVal,
+                                                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                            color = txtOpt,
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis,
+                                                                            modifier = Modifier.weight(1f, fill = false)
+                                                                        )
+                                                                        Icon(
+                                                                            imageVector = if (dropdownExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                                            contentDescription = "Dropdown",
+                                                                            tint = Color(0xFF005FAF),
+                                                                            modifier = Modifier.size(14.dp)
+                                                                        )
+                                                                    }
+
+                                                                    androidx.compose.material3.DropdownMenu(
+                                                                        expanded = dropdownExpanded,
+                                                                        onDismissRequest = { dropdownExpanded = false },
+                                                                        modifier = Modifier
+                                                                            .width(150.dp)
+                                                                            .background(Color.White)
+                                                                    ) {
+                                                                        Column(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                                        ) {
+                                                                            dropdownOptions.forEach { opt ->
+                                                                                val (_, txt) = dropdownColors[opt] ?: Pair(Color.White, Color.Black)
+                                                                                Box(
+                                                                                    modifier = Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .height(28.dp)
+                                                                                        .clip(RoundedCornerShape(4.dp))
+                                                                                        .clickable {
+                                                                                            viewModel.saveTindakLanjut(customer, opt, isKunjungan = false)
+                                                                                            dropdownExpanded = false
+                                                                                        }
+                                                                                        .padding(horizontal = 8.dp),
+                                                                                    contentAlignment = Alignment.CenterStart
+                                                                                ) {
+                                                                                    Text(
+                                                                                        text = opt,
+                                                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                                                            fontWeight = FontWeight.Bold,
+                                                                                            fontSize = 10.5.sp
+                                                                                        ),
+                                                                                        color = txt,
+                                                                                        maxLines = 1,
+                                                                                        overflow = TextOverflow.Ellipsis
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                            if (generalTindakLanjutVal.isNotBlank() && generalTindakLanjutVal != "-") {
+                                                                                HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
+                                                                                Box(
+                                                                                    modifier = Modifier
+                                                                                        .fillMaxWidth()
+                                                                                        .height(28.dp)
+                                                                                        .clip(RoundedCornerShape(4.dp))
+                                                                                        .clickable {
+                                                                                            viewModel.deleteTindakLanjut(customer, isKunjungan = false)
+                                                                                            dropdownExpanded = false
+                                                                                        }
+                                                                                        .padding(horizontal = 8.dp),
+                                                                                    contentAlignment = Alignment.CenterStart
+                                                                                ) {
+                                                                                    Text(
+                                                                                        text = "Bersihkan",
+                                                                                        style = MaterialTheme.typography.bodySmall.copy(
+                                                                                            fontWeight = FontWeight.Bold,
+                                                                                            fontSize = 10.5.sp
+                                                                                        ),
+                                                                                        color = Color(0xFFC62828),
+                                                                                        maxLines = 1,
+                                                                                        overflow = TextOverflow.Ellipsis
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Baris 4 (3 kolom): No Simpanan 2 | Saldo 2 | Spacer
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(label = "No Simpanan 2", value = saving2?.noRekening ?: "-", icon = Icons.Outlined.Savings)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(label = "Saldo 2", value = if (saving2 != null) formatDoubleClean(saving2.saldo, formatter) else "-", icon = Icons.Outlined.AccountBalance)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                Spacer(modifier = Modifier.fillMaxWidth())
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // CARD 2: Status Kolektibilitas
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = Color.White,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(14.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.VerifiedUser,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF005FAF),
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Status Kolektibilitas",
+                                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontSize = 13.sp
+                                                                ),
+                                                                color = Color(0xFF0F172A)
+                                                            )
+                                                        }
+
+                                                        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+
+                                                        if (customer.menuType != "EKSTRAKOMP") {
+                                                            // Baris 1 (3 kolom): Kolek Saat Ini (Pill) | Kolek Bulan Lalu | Flag
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                                verticalAlignment = Alignment.Top
+                                                            ) {
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.osPinjaman > 0.0
+                                                                    val newKolekVal = if (!isEkstrakomp && dailyInfo != null) dailyInfo.kolek else if (isGoneFromDaily) "Lunas" else null
+                                                                    val hasKolekChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily) && !newKolekVal.isNullOrBlank() && newKolekVal != customer.kolek
+                                                                    val activeKolek = (if (hasKolekChange) newKolekVal else customer.kolek).orEmpty().ifBlank { "-" }
+                                                                    val kolUpper = activeKolek.trim().uppercase()
+                                                                    val (pillBg, pillTxt) = when {
+                                                                        kolUpper.contains("LANCAR") || kolUpper == "1" || kolUpper == "LUNAS" -> Pair(Color(0xFFDCFCE7), Color(0xFF15803D))
+                                                                        kolUpper.contains("SML1") || kolUpper.contains("SML-1") || kolUpper.contains("SML2") || kolUpper.contains("SML-2") -> Pair(Color(0xFFFEF3C7), Color(0xFFB45309))
+                                                                        kolUpper.contains("SML") || kolUpper.contains("DPK") -> Pair(Color(0xFFFEE2E2), Color(0xFFDC2626))
+                                                                        kolUpper.contains("KL") || kolUpper.contains("D") || kolUpper.contains("M") || kolUpper == "3" || kolUpper == "4" || kolUpper == "5" -> Pair(Color(0xFFFEE2E2), Color(0xFFB91C1C))
+                                                                        else -> Pair(Color(0xFFF1F5F9), Color(0xFF334155))
+                                                                    }
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Outlined.FactCheck,
+                                                                            contentDescription = null,
+                                                                            tint = Color(0xFF005FAF),
+                                                                            modifier = Modifier.size(12.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "Kolek Saat Ini",
+                                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                                                                            color = Color(0xFF64748B),
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis
+                                                                        )
+                                                                    }
+                                                                    Spacer(modifier = Modifier.height(3.dp))
+                                                                    if (hasKolekChange) {
+                                                                        Row(
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                                        ) {
+                                                                            Text(
+                                                                                text = customer.kolek.ifBlank { "-" },
+                                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                                    fontSize = 10.sp,
+                                                                                    textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough
+                                                                                ),
+                                                                                color = Color(0xFF94A3B8),
+                                                                                maxLines = 1
+                                                                            )
+                                                                            Surface(
+                                                                                color = pillBg,
+                                                                                shape = RoundedCornerShape(50)
+                                                                            ) {
+                                                                                Text(
+                                                                                    text = activeKolek,
+                                                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                                                        fontSize = 10.sp,
+                                                                                        fontWeight = FontWeight.Bold
+                                                                                    ),
+                                                                                    color = pillTxt,
+                                                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                                                                    maxLines = 1
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                    } else {
+                                                                        Surface(
+                                                                            color = pillBg,
+                                                                            shape = RoundedCornerShape(50)
+                                                                        ) {
+                                                                            Text(
+                                                                                text = activeKolek,
+                                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                                    fontSize = 10.5.sp,
+                                                                                    fontWeight = FontWeight.Bold
+                                                                                ),
+                                                                                color = pillTxt,
+                                                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+                                                                                maxLines = 1
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Kolek Bulan Lalu", value = resolvedKolekBlnLalu, icon = Icons.Outlined.History)
+                                                                }
+                                                                Column(modifier = Modifier.weight(1f)) {
+                                                                    DetailItemCol(label = "Flag", value = resolvedFlag.ifBlank { "-" }, icon = Icons.Outlined.Flag)
+                                                                }
+                                                            }
+                                                        }
+
+                                                        // Baris 2 (3 kolom): Mantri Pengelola | Mantri Prakarsa | Min Angsuran
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                val cleanPn = customer.pnMantri.trim().filter { it.isDigit() }.trimStart('0').ifEmpty { customer.pnMantri.trim() }
+                                                                val rawName = if (customer.namaMantri.equals("Mikro", ignoreCase = true) || customer.namaMantri == "TIDAK TERIDENTIFIKASI" || customer.namaMantri.isBlank()) {
+                                                                    if (cleanPn == "207803") "Nurul Mubin" else customer.namaMantri
+                                                                } else {
+                                                                    customer.namaMantri
+                                                                }
+                                                                val nameWithoutPn = if (rawName.contains("-")) {
+                                                                    rawName.substringAfter("-").trim()
+                                                                } else {
+                                                                    rawName.replace(Regex("^[0-9\\s-_]+"), "").trim()
+                                                                }
+                                                                val mantriDisplay = if (nameWithoutPn.isNotBlank() && nameWithoutPn != "TIDAK TERIDENTIFIKASI") {
+                                                                    nameWithoutPn
+                                                                } else if (cleanPn == "207803") {
+                                                                    "Nurul Mubin"
+                                                                } else if (rawName.isNotBlank() && !rawName.all { it.isDigit() }) {
+                                                                    rawName
+                                                                } else {
+                                                                    "-"
+                                                                }
+                                                                DetailItemCol(label = "Mantri Pengelola", value = mantriDisplay, icon = Icons.Outlined.ManageAccounts)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(label = "Mantri Prakarsa", value = customer.namaMantriPrakarsa.ifBlank { "-" }, icon = Icons.Outlined.PersonOutline)
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                if (minAngsuran != null) {
+                                                                    DetailItemCol(
+                                                                        label = "Min Angsuran",
+                                                                        value = formatDoubleClean(minAngsuran, formatter),
+                                                                        valueColor = Color(0xFFD32F2F),
+                                                                        showWarningIcon = true,
+                                                                        icon = Icons.Outlined.RequestQuote,
+                                                                        iconTint = Color(0xFFD32F2F)
+                                                                    )
+                                                                } else {
+                                                                    Spacer(modifier = Modifier.fillMaxWidth())
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // CARD 3: Informasi Tunggakan & Kontak
+                                                val hpPairs = remember(customer.extraColumns, monitoringMatchedCustomer?.extraColumns, resolvedMasterCustomer?.extraColumns) {
+                                                    val combined = mutableMapOf<String, String>()
+                                                    listOf(
+                                                        monitoringMatchedCustomer?.extraColumns,
+                                                        resolvedMasterCustomer?.extraColumns,
+                                                        customer.extraColumns
+                                                    ).forEach { rawCols ->
+                                                        rawCols?.split("||")?.forEach { entry ->
+                                                            val parts = entry.split("::")
+                                                            if (parts.size >= 2) {
+                                                                val k = parts[0].trim()
+                                                                val v = parts[1].trim()
+                                                                if (k.isNotBlank() && v.isNotBlank()) {
+                                                                    combined[k] = v
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    combined.toMap()
+                                                }
+                                                val noHp1 = hpPairs["No HP 1"] ?: ""
+                                                val noHp2 = hpPairs["No HP 2"] ?: ""
+
+                                                val collectionInfo = remember(customer, collectionReportMap) {
+                                                    com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                                                        collectionReportMap,
+                                                        customer.noRekening
+                                                    )
+                                                }
+                                                val rawActivityToday = collectionInfo?.activityToday.orEmpty()
+                                                val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
+                                                val numericActivityToday = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday)
+                                                val activityTodayDisplay = when {
+                                                    !hasActivityToday -> "-"
+                                                    numericActivityToday != null -> formatDoubleClean(numericActivityToday, formatter)
+                                                    else -> formatStringValueClean(rawActivityToday)
+                                                }
+                                                val rawLastTx = collectionInfo?.lastTransaction.orEmpty()
+                                                val lastTransactionDisplay = if (rawLastTx.isBlank()) "-" else formatStringValueClean(rawLastTx)
+
+                                                val newTotalTunggakan = if (!isEkstrakomp && dailyInfo != null) {
+                                                    if (dailyInfo.totalTunggakan > 0.0) {
+                                                        dailyInfo.totalTunggakan
+                                                    } else {
+                                                        dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
+                                                    }
+                                                } else {
+                                                    null
+                                                }
+
+                                                val isTotalGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.totalTunggakan > 0.0
+                                                val updatedTotalTunggakan = when {
+                                                    isTotalGoneFromDaily -> 0.0
+                                                    newTotalTunggakan != null && newTotalTunggakan != customer.totalTunggakan -> newTotalTunggakan
+                                                    else -> null
+                                                }
+                                                val totalTunggakanAnnotated = androidx.compose.ui.text.buildAnnotatedString {
+                                                    if (updatedTotalTunggakan != null) {
+                                                        withStyle(
+                                                            style = androidx.compose.ui.text.SpanStyle(
+                                                                color = Color(0xFF8E8E93),
+                                                                textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                        ) {
+                                                            append(formatDoubleClean(customer.totalTunggakan, formatter))
+                                                        }
+                                                        withStyle(
+                                                            style = androidx.compose.ui.text.SpanStyle(
+                                                                color = Color(0xFF6B7280),
+                                                                fontWeight = FontWeight.Medium
+                                                            )
+                                                        ) {
+                                                            append(" -> ")
+                                                        }
+                                                        withStyle(
+                                                            style = androidx.compose.ui.text.SpanStyle(
+                                                                color = Color(0xFFC2185B),
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            )
+                                                        ) {
+                                                            append(formatDoubleClean(updatedTotalTunggakan, formatter))
+                                                        }
+                                                    } else {
+                                                        append(formatDoubleClean(customer.totalTunggakan, formatter))
+                                                    }
+                                                }
+
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = Color.White,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(14.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.AccountBalanceWallet,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFFD32F2F),
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Informasi Tunggakan",
+                                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontSize = 13.sp
+                                                                ),
+                                                                color = Color(0xFF0F172A)
+                                                            )
+                                                        }
+
+                                                        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+
+                                                        // Baris 1 (3 kolom): Tunggakan Pokok | Tunggakan Bunga | Penalty (Denda)
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.tunggakanPokok > 0.0
+                                                                DetailItemColWithChange(
+                                                                    label = "Tunggakan Pokok",
+                                                                    oldValue = formatDoubleClean(customer.tunggakanPokok, formatter),
+                                                                    newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.tunggakanPokok, formatter) else if (isGoneFromDaily) "0" else null,
+                                                                    showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily),
+                                                                    icon = Icons.Outlined.Receipt,
+                                                                    iconTint = Color(0xFFD32F2F)
+                                                                )
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.tunggakanBunga > 0.0
+                                                                DetailItemColWithChange(
+                                                                    label = "Tunggakan Bunga",
+                                                                    oldValue = formatDoubleClean(customer.tunggakanBunga, formatter),
+                                                                    newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.tunggakanBunga, formatter) else if (isGoneFromDaily) "0" else null,
+                                                                    showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily),
+                                                                    icon = Icons.Outlined.Percent,
+                                                                    iconTint = Color(0xFFD32F2F)
+                                                                )
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                val isGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.pinalty > 0.0
+                                                                DetailItemColWithChange(
+                                                                    label = "Penalty (Denda)",
+                                                                    oldValue = formatDoubleClean(customer.pinalty, formatter),
+                                                                    newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.pinalty, formatter) else if (isGoneFromDaily) "0" else null,
+                                                                    showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily),
+                                                                    icon = Icons.Outlined.Gavel,
+                                                                    iconTint = Color(0xFFD32F2F)
+                                                                )
+                                                            }
+                                                        }
+
+                                                        // Baris 2: Activity Today (di bawah Tunggakan Pokok) & Last Transaction (di sebelahnya)
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .testTag("detail_activity_today")
+                                                            ) {
+                                                                DetailItemCol(
+                                                                    label = "Activity Today",
+                                                                    value = activityTodayDisplay,
+                                                                    valueColor = if (hasActivityToday) Color(0xFF2E7D32) else Color(0xFF0F172A),
+                                                                    icon = Icons.Outlined.Today,
+                                                                    iconTint = if (hasActivityToday) Color(0xFF2E7D32) else Color(0xFF005FAF)
+                                                                )
+                                                            }
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .weight(2f)
+                                                                    .testTag("detail_last_transaction")
+                                                            ) {
+                                                                DetailItemCol(
+                                                                    label = "Last Transaction",
+                                                                    value = lastTransactionDisplay,
+                                                                    icon = Icons.Outlined.HistoryToggleOff
+                                                                )
+                                                            }
+                                                        }
+
+                                                        // Total Tunggakan Highlight Bar (Pink)
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .background(Color(0xFFFCE4EC), shape = RoundedCornerShape(10.dp))
+                                                                .border(0.8.dp, Color(0xFFF8BBD0), shape = RoundedCornerShape(10.dp))
+                                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Payments,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFFC2185B),
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                                Text(
+                                                                    "Total Tunggakan",
+                                                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold, fontSize = 12.sp),
+                                                                    color = Color(0xFFC2185B)
+                                                                )
+                                                            }
+                                                            Text(
+                                                                text = totalTunggakanAnnotated,
+                                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.ExtraBold, fontSize = 12.5.sp),
+                                                                color = Color(0xFFC2185B)
+                                                            )
+                                                        }
+
+                                                        // Baris 3 (3 kolom): No HP 1 | No HP 2 | TL Kunjungan
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(
+                                                                    label = "No HP 1",
+                                                                    value = if (noHp1.isNotBlank()) formatStringValueClean(noHp1) else "-",
+                                                                    icon = Icons.Outlined.PhoneAndroid
+                                                                )
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                DetailItemCol(
+                                                                    label = "No HP 2",
+                                                                    value = if (noHp2.isNotBlank()) formatStringValueClean(noHp2) else "-",
+                                                                    icon = Icons.Outlined.Phone
+                                                                )
+                                                            }
+                                                            Column(modifier = Modifier.weight(1f)) {
+                                                                if (selectedMenu == "KUNJUNGAN") {
+                                                                    Row(
+                                                                        verticalAlignment = Alignment.CenterVertically,
+                                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Outlined.TaskAlt,
+                                                                            contentDescription = null,
+                                                                            tint = Color(0xFF005FAF),
+                                                                            modifier = Modifier.size(12.dp)
+                                                                        )
+                                                                        Text(
+                                                                            text = "TL Kunjungan",
+                                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                                                                            color = Color(0xFF64748B),
+                                                                            maxLines = 1,
+                                                                            overflow = TextOverflow.Ellipsis
+                                                                        )
+                                                                    }
+                                                                    Spacer(modifier = Modifier.height(3.dp))
+                                                                    val dropdownOptions = listOf(
+                                                                        "Bayar Lunas",
+                                                                        "Bayar 1x angsuran",
+                                                                        "Bayar Sebagian",
+                                                                        "Janji Bayar",
+                                                                        "Tidak Ditempat",
+                                                                        "Pindah Alamat",
+                                                                        "Meninggal Dunia"
+                                                                    )
+                                                                    val dropdownColors = mapOf(
+                                                                        "Bayar Lunas" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
+                                                                        "Bayar 1x angsuran" to Pair(Color(0xFFE0F2F1), Color(0xFF00695C)),
+                                                                        "Bayar Sebagian" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0)),
+                                                                        "Janji Bayar" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
+                                                                        "Tidak Ditempat" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A)),
+                                                                        "Pindah Alamat" to Pair(Color(0xFFE8EAF6), Color(0xFF283593)),
+                                                                        "Meninggal Dunia" to Pair(Color(0xFFECEFF1), Color(0xFF37474F))
+                                                                    )
+                                                                    var dropdownExpanded by remember { mutableStateOf(false) }
+                                                                    Box {
+                                                                        val (bgOpt, txtOpt) = dropdownColors[kunjunganTindakLanjutVal] ?: Pair(Color(0xFFF1F5F9), Color(0xFF0F172A))
+                                                                        Row(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .background(bgOpt, shape = RoundedCornerShape(6.dp))
+                                                                                .border(0.7.dp, Color(0xFFCBD5E1), shape = RoundedCornerShape(6.dp))
+                                                                                .clickable { dropdownExpanded = true }
+                                                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                                        ) {
+                                                                            Text(
+                                                                                text = if (kunjunganTindakLanjutVal.isBlank() || kunjunganTindakLanjutVal == "-") "Pilih..." else kunjunganTindakLanjutVal,
+                                                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                                color = txtOpt,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis,
+                                                                                modifier = Modifier.weight(1f, fill = false)
+                                                                            )
+                                                                            Icon(
+                                                                                imageVector = if (dropdownExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                                                contentDescription = "Dropdown",
+                                                                                tint = Color(0xFF005FAF),
+                                                                                modifier = Modifier.size(14.dp)
+                                                                            )
+                                                                        }
+
+                                                                        androidx.compose.material3.DropdownMenu(
+                                                                            expanded = dropdownExpanded,
+                                                                            onDismissRequest = { dropdownExpanded = false },
+                                                                            modifier = Modifier
+                                                                                .width(150.dp)
+                                                                                .background(Color.White)
+                                                                        ) {
+                                                                            Column(
+                                                                                modifier = Modifier
+                                                                                    .fillMaxWidth()
+                                                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                                            ) {
+                                                                                dropdownOptions.forEach { opt ->
+                                                                                    val (_, txt) = dropdownColors[opt] ?: Pair(Color.White, Color.Black)
+                                                                                    Box(
+                                                                                        modifier = Modifier
+                                                                                            .fillMaxWidth()
+                                                                                            .height(28.dp)
+                                                                                            .clip(RoundedCornerShape(4.dp))
+                                                                                            .clickable {
+                                                                                                viewModel.saveTindakLanjut(customer, opt, isKunjungan = true)
+                                                                                                dropdownExpanded = false
+                                                                                            }
+                                                                                            .padding(horizontal = 8.dp),
+                                                                                        contentAlignment = Alignment.CenterStart
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            text = opt,
+                                                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                                                fontWeight = FontWeight.Bold,
+                                                                                                fontSize = 10.5.sp
+                                                                                            ),
+                                                                                            color = txt,
+                                                                                            maxLines = 1,
+                                                                                            overflow = TextOverflow.Ellipsis
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                                if (kunjunganTindakLanjutVal.isNotBlank() && kunjunganTindakLanjutVal != "-") {
+                                                                                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
+                                                                                    Box(
+                                                                                        modifier = Modifier
+                                                                                            .fillMaxWidth()
+                                                                                            .height(28.dp)
+                                                                                            .clip(RoundedCornerShape(4.dp))
+                                                                                            .clickable {
+                                                                                                viewModel.deleteTindakLanjut(customer, isKunjungan = true)
+                                                                                                dropdownExpanded = false
+                                                                                            }
+                                                                                            .padding(horizontal = 8.dp),
+                                                                                        contentAlignment = Alignment.CenterStart
+                                                                                    ) {
+                                                                                        Text(
+                                                                                            text = "Bersihkan",
+                                                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                                                fontWeight = FontWeight.Bold,
+                                                                                                fontSize = 10.5.sp
+                                                                                            ),
+                                                                                            color = Color(0xFFC62828),
+                                                                                            maxLines = 1,
+                                                                                            overflow = TextOverflow.Ellipsis
+                                                                                        )
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                } else {
+                                                                    Spacer(modifier = Modifier.fillMaxWidth())
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // CARD 4 (Optional): Informasi Tambahan (3 columns per row)
+                                                val listPairs = remember(customer.extraColumns) {
+                                                    customer.extraColumns.split("||").mapNotNull {
+                                                        val parts = it.split("::")
+                                                        if (parts.size >= 2) parts[0].trim() to parts[1].trim() else null
+                                                    }.filter {
+                                                        it.first != "isKelolaan" &&
+                                                        it.first != "No HP 1" &&
+                                                        it.first != "No HP 2" &&
+                                                        it.first != "UpdatePokok" &&
+                                                        it.first != "SetorPokok"
+                                                    }
+                                                }
+                                                if (listPairs.isNotEmpty() && customer.menuType != "EKSTRAKOMP" && customer.menuType != "INTRAKOMP") {
+                                                    Surface(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = Color.White,
+                                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(14.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Info,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFF005FAF),
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Text(
+                                                                    text = "Informasi Tambahan",
+                                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                                    color = Color(0xFF0F172A)
+                                                                )
+                                                            }
+                                                            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+                                                            listPairs.chunked(3).forEach { rowPairs ->
+                                                                Row(
+                                                                    modifier = Modifier.fillMaxWidth(),
+                                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                                ) {
+                                                                    rowPairs.forEach { pair ->
+                                                                        Column(modifier = Modifier.weight(1f)) {
+                                                                            DetailItemCol(label = pair.first, value = formatStringValueClean(pair.second), icon = Icons.Outlined.Info)
+                                                                        }
+                                                                    }
+                                                                    repeat(3 - rowPairs.size) {
+                                                                        Spacer(modifier = Modifier.weight(1f))
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            // TAB 1: RIWAYAT (12-Month Histori Kolek LW321 + Monthly Breakdown)
+                                            val monthNamesFull = remember {
+                                                listOf(
+                                                    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+                                                    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+                                                )
+                                            }
+                                            val monthNamesShort = remember {
+                                                listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
+                                            }
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = Color.White,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(14.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Outlined.Timeline,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFF005FAF),
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                                Text(
+                                                                    text = "Histori Kolek LW321 (12 Bulan)",
+                                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                                    color = Color(0xFF0F172A)
+                                                                )
+                                                                IconButton(
+                                                                    onClick = {
+                                                                        viewModel.loadMonthlyKolekForCustomer(customer.noRekening, customer.cif, forceRefresh = true)
+                                                                    },
+                                                                    modifier = Modifier.size(28.dp)
+                                                                ) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Default.Refresh,
+                                                                        contentDescription = "Refresh Riwayat Kolek",
+                                                                        tint = Color(0xFF005FAF),
+                                                                        modifier = Modifier.size(18.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (isMonthlyKolekLoading) {
+                                                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF005FAF))
+                                                            }
+                                                        }
+
+                                                        val selMonth = selectedHistoryMonth
+                                                        if (selMonth != null) {
+                                                            val monthLabel = monthNamesShort.getOrElse(selMonth - 1) { "Bln $selMonth" }
+                                                            val selTgk = monthlyTunggakanHistory[selMonth]
+                                                            val selKol = resolveDisplayShortKolek(selMonth, monthlyKolekHistory[selMonth] ?: "-")
+
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .layout { measurable, constraints ->
+                                                                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                                                        val slotCenterX = ((selectedHistoryIdx + 0.5f) / 12f * constraints.maxWidth).toInt()
+                                                                        val maxX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
+                                                                        val x = (slotCenterX - placeable.width / 2).coerceIn(0, maxX)
+                                                                        layout(constraints.maxWidth, placeable.height) {
+                                                                            placeable.placeRelative(x, 0)
+                                                                        }
+                                                                    }
+                                                            ) {
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(8.dp),
+                                                                    color = Color.White,
+                                                                    shadowElevation = 4.dp,
+                                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF005FAF)),
+                                                                    modifier = Modifier
+                                                                        .clickable { selectedHistoryMonth = null }
+                                                                        .testTag("kolek_history_tunggakan_popup")
+                                                                ) {
+                                                                    Column(
+                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                                    ) {
+                                                                        Row(
+                                                                            verticalAlignment = Alignment.CenterVertically,
+                                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                                        ) {
+                                                                            Text(
+                                                                                text = "$monthLabel (Bln $selMonth)",
+                                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                                    fontSize = 9.5.sp,
+                                                                                    fontWeight = FontWeight.Bold
+                                                                                ),
+                                                                                color = Color(0xFF005FAF)
+                                                                            )
+                                                                            if (selKol != "-") {
+                                                                                Text(
+                                                                                    text = "• Kol $selKol",
+                                                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                                                        fontSize = 9.5.sp,
+                                                                                        fontWeight = FontWeight.SemiBold
+                                                                                    ),
+                                                                                    color = Color(0xFF475569)
+                                                                                )
+                                                                            }
+                                                                        }
+                                                                        val valueText = when {
+                                                                            isMonthlyKolekLoading && selTgk == null && !monthlyTunggakanHistory.containsKey(selMonth) -> "Memuat..."
+                                                                            selTgk != null -> formatDoubleClean(selTgk, formatter)
+                                                                            else -> "-"
+                                                                        }
+                                                                        Text(
+                                                                            text = "Tunggakan: $valueText",
+                                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                                fontSize = 11.sp,
+                                                                                fontWeight = FontWeight.Bold
+                                                                            ),
+                                                                            color = if (selTgk != null && selTgk > 0.0) Color(0xFFD32F2F) else Color(0xFF0F172A)
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                            verticalAlignment = Alignment.CenterVertically
+                                                        ) {
+                                                            monthsOrder.forEachIndexed { index, monthNum ->
+                                                                val rawKol = monthlyKolekHistory[monthNum] ?: "-"
+                                                                val shortKol = resolveDisplayShortKolek(monthNum, rawKol)
+                                                                val (bgColor, textColor, borderColor) = when {
+                                                                    shortKol == "1" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Color(0xFFA5D6A7))
+                                                                    shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), Color(0xFFFFEE58))
+                                                                    shortKol == "3" -> Triple(Color(0xFFFFE0B2), Color(0xFFE65100), Color(0xFFFFB74D))
+                                                                    shortKol == "4" -> Triple(Color(0xFFFFCCBC), Color(0xFFD84315), Color(0xFFFF8A65))
+                                                                    shortKol == "5" -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), Color(0xFFEF9A9A))
+                                                                    else -> Triple(Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0))
+                                                                }
+                                                                val isSelected = selectedHistoryMonth == monthNum
+
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .clip(RoundedCornerShape(5.dp))
+                                                                        .clickable {
+                                                                            if (isSelected) {
+                                                                                selectedHistoryMonth = null
+                                                                            } else {
+                                                                                selectedHistoryMonth = monthNum
+                                                                                selectedHistoryIdx = index
+                                                                            }
+                                                                        }
+                                                                        .padding(vertical = 2.dp)
+                                                                        .testTag("kolek_history_month_$monthNum"),
+                                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = "$monthNum",
+                                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                                        color = if (isSelected) Color(0xFF005FAF) else Color(0xFF475569)
+                                                                    )
+                                                                    Box(
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(24.dp)
+                                                                            .clip(RoundedCornerShape(4.dp))
+                                                                            .background(bgColor)
+                                                                            .border(
+                                                                                width = if (isSelected) 1.5.dp else 0.7.dp,
+                                                                                color = if (isSelected) Color(0xFF005FAF) else borderColor,
+                                                                                shape = RoundedCornerShape(4.dp)
+                                                                            ),
+                                                                        contentAlignment = Alignment.Center
+                                                                    ) {
+                                                                        Text(
+                                                                            text = shortKol,
+                                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                                fontSize = if (shortKol.length > 2) 8.sp else 9.5.sp,
+                                                                                fontWeight = FontWeight.Bold
+                                                                            ),
+                                                                            color = textColor
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+
+                                                // Rincian Riwayat Bulanan (3-column horizontal rows: Bulan | Kolek | Tunggakan)
+                                                Surface(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = Color.White,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(14.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Outlined.CalendarMonth,
+                                                                contentDescription = null,
+                                                                tint = Color(0xFF005FAF),
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                            Text(
+                                                                text = "Rincian Bulanan",
+                                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 13.sp),
+                                                                color = Color(0xFF0F172A)
+                                                            )
+                                                        }
+                                                        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+
+                                                        // 3-column table header
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "Bulan",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                color = Color(0xFF64748B),
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            Text(
+                                                                text = "Kolek",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                color = Color(0xFF64748B),
+                                                                textAlign = TextAlign.Center,
+                                                                modifier = Modifier.weight(0.8f)
+                                                            )
+                                                            Text(
+                                                                text = "Tunggakan",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                color = Color(0xFF64748B),
+                                                                textAlign = TextAlign.End,
+                                                                modifier = Modifier.weight(1.2f)
+                                                            )
+                                                        }
+
+                                                        monthsOrder.reversed().forEachIndexed { idx, monthNum ->
+                                                            val rawKol = monthlyKolekHistory[monthNum] ?: "-"
+                                                            val shortKol = resolveDisplayShortKolek(monthNum, rawKol)
+                                                            val tgk = monthlyTunggakanHistory[monthNum]
+                                                            val (bgColor, textColor) = when {
+                                                                shortKol == "1" -> Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32))
+                                                                shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Pair(Color(0xFFFFF9C4), Color(0xFFF57F17))
+                                                                shortKol == "3" -> Pair(Color(0xFFFFE0B2), Color(0xFFE65100))
+                                                                shortKol == "4" -> Pair(Color(0xFFFFCCBC), Color(0xFFD84315))
+                                                                shortKol == "5" -> Pair(Color(0xFFFFEBEE), Color(0xFFC62828))
+                                                                else -> Pair(Color(0xFFF1F5F9), Color(0xFF64748B))
+                                                            }
+                                                            if (idx > 0) {
+                                                                HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 0.7.dp)
+                                                            }
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .padding(vertical = 3.dp),
+                                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = "${monthNamesFull.getOrElse(monthNum - 1) { "Bulan $monthNum" }} ($monthNum)",
+                                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                                                                    color = Color(0xFF0F172A),
+                                                                    modifier = Modifier.weight(1f)
+                                                                )
+                                                                Box(
+                                                                    modifier = Modifier.weight(0.8f),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Surface(
+                                                                        color = bgColor,
+                                                                        shape = RoundedCornerShape(50)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = if (shortKol == "-") "-" else "Kol $shortKol",
+                                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                            color = textColor,
+                                                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    text = when {
+                                                                        isMonthlyKolekLoading && tgk == null && !monthlyTunggakanHistory.containsKey(monthNum) -> "Memuat..."
+                                                                        tgk != null -> formatDoubleClean(tgk, formatter)
+                                                                        else -> "-"
+                                                                    },
+                                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+                                                                    color = if (tgk != null && tgk > 0.0) Color(0xFFD32F2F) else Color(0xFF0F172A),
+                                                                    textAlign = TextAlign.End,
+                                                                    modifier = Modifier.weight(1.2f)
+                                                                )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -5170,146 +5903,200 @@ fun DashboardScreen(
                                     }
                                 }
                             }
-
-
                         }
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    // Sticky Bottom Action Bar
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color.White,
+                        shadowElevation = 8.dp
                     ) {
-                        // Left: WhatsApp Button & Ekstrakomp Buttons (SP1, SP2, SP3, Surat Panggilan)
-                        val context = androidx.compose.ui.platform.LocalContext.current
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    val numbers = mutableListOf<String>()
-                                    listOfNotNull(
-                                        customer.extraColumns.takeIf { it.isNotBlank() },
-                                        monitoringMatchedCustomer?.extraColumns?.takeIf { it.isNotBlank() },
-                                        resolvedMasterCustomer?.extraColumns?.takeIf { it.isNotBlank() }
-                                    ).forEach { extraCols ->
-                                        val listPairs = extraCols.split("||").mapNotNull {
-                                            val p = it.split("::")
-                                            if (p.size >= 2) p[0].trim() to p[1].trim() else null
-                                        }
-                                        val phonePairs = listPairs.filter { pair ->
-                                            val label = pair.first.lowercase()
-                                            label.contains("hp") || label.contains("telp") || label.contains("telepon") || label.contains("wa") || label.contains("phone") || label.contains("kontak")
-                                        }
-                                        phonePairs.forEach { p ->
-                                            val cleanVal = p.second.replace(Regex("[^0-9]"), "")
-                                            if (cleanVal.length >= 6 && !numbers.contains(p.second)) {
-                                                numbers.add(p.second)
-                                            }
-                                        }
-                                    }
-                                    
-                                    val overrideTunggakan = if (dailyInfo != null) {
-                                        if (dailyInfo.totalTunggakan > 0.0) {
-                                            dailyInfo.totalTunggakan
-                                        } else {
-                                            dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
-                                        }
-                                    } else {
-                                        customer.totalTunggakan
-                                    }
-
-                                    if (numbers.size > 1) {
-                                        waPhoneSelectorNumbers = numbers
-                                        waPhoneSelectorCustomer = customer.copy(alamat = resolvedAddress)
-                                    } else if (numbers.size == 1) {
-                                        sendWhatsAppMessage(context, numbers[0], customer.copy(alamat = resolvedAddress), formatter, loggedInDetails, overrideTunggakan, templateWaDetailDebitur)
-                                    } else {
-                                        android.widget.Toast.makeText(context, "No HP tidak ditemukan", android.widget.Toast.LENGTH_LONG).show()
-                                    }
-                                },
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_whatsapp),
-                                    contentDescription = "Kirim Pesan WhatsApp",
-                                    tint = Color.Unspecified,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            }
-
-                            if (selectedMenu == "EKSTRAKOMP" || customer.menuType == "EKSTRAKOMP") {
-                                val spButtons = listOf("SP1", "SP2", "SP3", "Panggilan")
-                                spButtons.forEach { btnLabel ->
+                                val canToggleKunjungan = selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" ||
+                                    (loggedInPN.isNotBlank() && customer.menuType == "INTRAKOMP" &&
+                                        (customer.pnMantri.trim() == loggedInPN.trim() || customer.namaMantri.contains(loggedInPN, ignoreCase = true)))
+                                if (canToggleKunjungan) {
+                                    val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+                                    val uniqueKey = rencanaCustomerKey(customer)
+                                    val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
                                     androidx.compose.material3.OutlinedButton(
-                                        onClick = {
-                                            selectedSpType = com.example.ui.util.SpType.fromLabel(btnLabel)
-                                            selectedSpCustomer = customer.copy(alamat = resolvedAddress)
-                                            showSpLetterDialog = true
-                                        },
-                                        shape = RoundedCornerShape(4.dp),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 1.dp, vertical = 0.dp),
-                                        modifier = Modifier.width(if (btnLabel == "Panggilan") 46.dp else 28.dp).height(26.dp),
+                                        onClick = { viewModel.toggleKunjungan(customer) },
+                                        shape = RoundedCornerShape(50),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("detail_kunjungan_button"),
                                         colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = Color(0xFF005FAF)
+                                            contentColor = if (isChecked) Color(0xFFD32F2F) else Color(0xFF005FAF)
                                         ),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF005FAF).copy(alpha = 0.5f))
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (isChecked) Color(0xFFD32F2F).copy(alpha = 0.6f) else Color(0xFF005FAF).copy(alpha = 0.6f)
+                                        )
                                     ) {
+                                        Icon(
+                                            imageVector = if (isChecked) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = btnLabel,
-                                            fontSize = 7.5.sp,
+                                            text = if (isChecked) "Hapus" else "Kunjungan",
                                             fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            textAlign = TextAlign.Center
+                                            fontSize = 12.sp,
+                                            maxLines = 1
                                         )
                                     }
                                 }
-                            }
-                        }
 
-                        // Right: Other Actions
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" || (loggedInPN.isNotBlank() && customer.menuType == "INTRAKOMP" && (customer.pnMantri.trim() == loggedInPN.trim() || customer.namaMantri.contains(loggedInPN, ignoreCase = true)))) {
-                                val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                                val uniqueKey = rencanaCustomerKey(customer)
-                                val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
-                                TextButton(
+                                androidx.compose.material3.Button(
                                     onClick = {
-                                        viewModel.toggleKunjungan(customer)
+                                        if (contactPhoneNumbers.isEmpty()) {
+                                            android.widget.Toast.makeText(context, "No HP tidak ditemukan", android.widget.Toast.LENGTH_LONG).show()
+                                        } else {
+                                            showContactMethodDialog = true
+                                        }
                                     },
-                                    modifier = Modifier.height(34.dp)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color(0xFF005FAF),
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(50),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("detail_contact_button")
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Call,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = if (isChecked) "Hapus Kunjungan" else "Tambah Kunjungan",
+                                        text = "Hubungi Nasabah",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = if (isChecked) Color(0xFFD32F2F) else Color(0xFF005FAF)
+                                        fontSize = 14.sp,
+                                        maxLines = 1
                                     )
                                 }
-                            }
-                            
-                            Spacer(modifier = Modifier.width(8.dp))
-                            androidx.compose.material3.Button(
-                                onClick = { showDetailDialogForCustomer = null },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFF005FAF),
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(6.dp),
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier.height(34.dp)
-                            ) {
-                                Text("Tutup", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
                 }
             }
+        }
+
+        if (showContactMethodDialog) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { showContactMethodDialog = false },
+                title = {
+                    Text(
+                        text = "Hubungi Nasabah",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF005FAF)
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Pilih nomor & metode untuk menghubungi ${customer.namaNasabah}:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF475569)
+                        )
+                        contactPhoneNumbers.forEachIndexed { idx, phone ->
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFF8FAFC),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "No HP ${idx + 1}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF64748B)
+                                        )
+                                        Text(
+                                            text = phone,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = Color(0xFF0F172A)
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                showContactMethodDialog = false
+                                                sendWhatsAppMessage(
+                                                    context = context,
+                                                    targetHp = phone,
+                                                    customer = customer.copy(alamat = resolvedAddress),
+                                                    formatter = formatter,
+                                                    loggedInDetails = loggedInDetails,
+                                                    overrideTotalTunggakan = overrideTunggakanForContact,
+                                                    customTemplate = templateWaDetailDebitur
+                                                )
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_whatsapp),
+                                                contentDescription = "WhatsApp $phone",
+                                                tint = Color.Unspecified,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                showContactMethodDialog = false
+                                                val cleanDial = phone.replace(Regex("[^0-9+]"), "")
+                                                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanDial"))
+                                                try {
+                                                    context.startActivity(dialIntent)
+                                                } catch (_: Exception) {
+                                                    android.widget.Toast.makeText(context, "Tidak dapat membuka aplikasi telepon", android.widget.Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Call,
+                                                contentDescription = "Telepon $phone",
+                                                tint = Color(0xFF005FAF),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { showContactMethodDialog = false }) {
+                        Text("Tutup", color = Color(0xFF005FAF), fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
         }
     }
 
@@ -8096,7 +8883,9 @@ fun CustomerTable(
     onOpenKunjungan: () -> Unit = {},
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
     savingsMap: Map<String, List<com.example.data.model.SavingsAccount>> = emptyMap(),
-    showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN")
+    showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN"),
+    showActivityTodayColumns: Boolean = false,
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
 ) {
     val context = LocalContext.current
     val tableScrollState = rememberScrollState()
@@ -8375,7 +9164,8 @@ fun CustomerTable(
                 extraHeaders = extraHeaders,
                 onHeaderClick = onHeaderClick,
                 loggedInPN = loggedInPN,
-                showTunggakanColumn = showTunggakanColumn
+                showTunggakanColumn = showTunggakanColumn,
+                showActivityTodayColumns = showActivityTodayColumns
             )
 
             HorizontalDivider(color = Color(0xFFFFCCB0))
@@ -8425,7 +9215,9 @@ fun CustomerTable(
                             tindakLanjutMap = tindakLanjutMap,
                             loggedInPN = loggedInPN,
                             dailyDataMap = dailyDataMap,
-                            showTunggakanColumn = showTunggakanColumn
+                            showTunggakanColumn = showTunggakanColumn,
+                            showActivityTodayColumns = showActivityTodayColumns,
+                            collectionReportMap = collectionReportMap
                         )
                         HorizontalDivider(color = Color(0xFFFFCCB0))
                     }
@@ -9741,7 +10533,8 @@ fun TableHeader(
     extraHeaders: List<String> = emptyList(),
     onHeaderClick: (SortColumn) -> Unit,
     loggedInPN: String = "",
-    showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN")
+    showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN"),
+    showActivityTodayColumns: Boolean = false
 ) {
     val headerBgColor = if (selectedMenu == "EKSTRAKOMP") Color(0xFFD32F2F) else Color(0xFF005FAF)
     Row(
@@ -9869,6 +10662,24 @@ fun TableHeader(
                         sorted = sortCol == SortColumn.TOTAL_DH,
                         sortDir = sortDir,
                         onClick = { onHeaderClick(SortColumn.TOTAL_DH) }
+                    )
+                }
+                if (showActivityTodayColumns) {
+                    HeaderCell(
+                        title = "Masuk",
+                        width = 74.dp,
+                        align = Alignment.CenterEnd,
+                        sorted = false,
+                        sortDir = sortDir,
+                        onClick = {}
+                    )
+                    HeaderCell(
+                        title = "Kurang Tgk",
+                        width = 88.dp,
+                        align = Alignment.CenterEnd,
+                        sorted = false,
+                        sortDir = sortDir,
+                        onClick = {}
                     )
                 }
                 HeaderCell(
@@ -10008,7 +10819,9 @@ fun TableRow(
     tindakLanjutMap: Map<String, String> = emptyMap(),
     loggedInPN: String = "",
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
-    showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN")
+    showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN"),
+    showActivityTodayColumns: Boolean = false,
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
 ) {
     val rawUniqueKey = remember(customer.noRekening, customer.cif, customer.namaNasabah) {
         if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
@@ -10272,26 +11085,68 @@ fun TableRow(
                     modifier = Modifier.width(62.dp).padding(horizontal = 2.dp),
                     color = Color(0xFF001C3B)
                 )
-                if (showTunggakanColumn) {
-                    val displayTunggakan = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") {
-                        customer.totalTunggakan
-                    } else {
-                        when {
-                            rowDailyInfo != null && rowDailyInfo.totalTunggakan > 0.0 -> rowDailyInfo.totalTunggakan
-                            customer.totalTunggakan > 0.0 -> customer.totalTunggakan
-                            rowDailyInfo != null && (rowDailyInfo.tunggakanPokok + rowDailyInfo.tunggakanBunga) > 0.0 -> rowDailyInfo.tunggakanPokok + rowDailyInfo.tunggakanBunga
-                            (customer.tunggakanPokok + customer.tunggakanBunga) > 0.0 -> customer.tunggakanPokok + customer.tunggakanBunga
-                            else -> 0.0
-                        }
+                val effectiveRowTunggakan = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") {
+                    customer.totalTunggakan
+                } else {
+                    when {
+                        rowDailyInfo != null && rowDailyInfo.totalTunggakan > 0.0 -> rowDailyInfo.totalTunggakan
+                        customer.totalTunggakan > 0.0 -> customer.totalTunggakan
+                        rowDailyInfo != null && (rowDailyInfo.tunggakanPokok + rowDailyInfo.tunggakanBunga) > 0.0 -> rowDailyInfo.tunggakanPokok + rowDailyInfo.tunggakanBunga
+                        (customer.tunggakanPokok + customer.tunggakanBunga) > 0.0 -> customer.tunggakanPokok + customer.tunggakanBunga
+                        else -> 0.0
                     }
+                }
+                if (showTunggakanColumn) {
                     // Tunggakan
                     Text(
-                        text = formatDoubleClean(displayTunggakan, formatter),
+                        text = formatDoubleClean(effectiveRowTunggakan, formatter),
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
                         textAlign = TextAlign.End,
                         maxLines = 1,
                         modifier = Modifier.width(62.dp).padding(horizontal = 2.dp),
                         color = Color(0xFF001C3B)
+                    )
+                }
+                if (showActivityTodayColumns) {
+                    val collInfo = remember(customer.noRekening, collectionReportMap) {
+                        com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                            collectionReportMap,
+                            customer.noRekening
+                        )
+                    }
+                    val rawAct = collInfo?.activityToday.orEmpty()
+                    val masukVal = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawAct)
+                    val masukText = when {
+                        masukVal != null -> formatDoubleClean(masukVal, formatter)
+                        rawAct.isNotBlank() -> rawAct
+                        else -> "-"
+                    }
+                    Text(
+                        text = masukText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(74.dp).padding(horizontal = 3.dp),
+                        color = Color(0xFF1B5E20)
+                    )
+                    val (kurangText, kurangColor) = when {
+                        masukVal == null -> "-" to Color(0xFF64748B)
+                        effectiveRowTunggakan <= 0.0 -> "Tanpa Tgk" to Color(0xFF1B5E20)
+                        masukVal >= effectiveRowTunggakan -> "Tutup Tgk" to Color(0xFF1B5E20)
+                        else -> {
+                            val kurang = effectiveRowTunggakan - masukVal
+                            "Kurang ${formatDoubleClean(kurang, formatter)}" to Color(0xFFC62828)
+                        }
+                    }
+                    Text(
+                        text = kurangText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.8.sp, fontWeight = FontWeight.Bold),
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.width(88.dp).padding(horizontal = 3.dp),
+                        color = kurangColor
                     )
                 }
                 // Segmen
@@ -11444,38 +12299,53 @@ fun DetailItemCol(
     label: String,
     value: String = "",
     annotatedValue: AnnotatedString? = null,
-    valueColor: Color = Color(0xFF1D1B20),
-    showWarningIcon: Boolean = false
+    valueColor: Color = Color(0xFF0F172A),
+    showWarningIcon: Boolean = false,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconTint: Color = Color(0xFF005FAF)
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 0.5.dp)
+            .padding(vertical = 1.dp)
     ) {
-        Text(
-            text = label.uppercase(),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp),
-            color = Color(0xFF005FAF),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.height(1.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                color = Color(0xFF64748B),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             if (showWarningIcon) {
                 Icon(
                     imageVector = Icons.Default.Warning,
                     contentDescription = "Warning",
                     tint = Color(0xFFD32F2F),
-                    modifier = Modifier.size(11.dp)
+                    modifier = Modifier.size(12.dp)
                 )
             }
             if (annotatedValue != null) {
                 Text(
                     text = annotatedValue,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                     color = valueColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -11484,7 +12354,7 @@ fun DetailItemCol(
             } else {
                 Text(
                     text = value,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
                     color = valueColor,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -11501,6 +12371,8 @@ fun DetailItemColWithChange(
     oldValue: String,
     newValue: String?,
     showChange: Boolean = true,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconTint: Color = Color(0xFF005FAF),
     onCopyClick: (() -> Unit)? = null
 ) {
     val hasChange = showChange && newValue != null && newValue != oldValue
@@ -11530,16 +12402,24 @@ fun DetailItemColWithChange(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 0.5.dp)
+            .padding(vertical = 1.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
             Text(
-                text = label.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.3.sp),
-                color = Color(0xFF005FAF),
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                color = Color(0xFF64748B),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false)
@@ -11547,22 +12427,22 @@ fun DetailItemColWithChange(
             if (onCopyClick != null) {
                 IconButton(
                     onClick = onCopyClick,
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(16.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ContentCopy,
                         contentDescription = "Copy $label",
-                        modifier = Modifier.size(10.dp),
+                        modifier = Modifier.size(11.dp),
                         tint = Color(0xFF005FAF)
                     )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(1.dp))
+        Spacer(modifier = Modifier.height(2.dp))
         Text(
             text = annotatedValue,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-            color = Color(0xFF1D1B20),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
+            color = Color(0xFF0F172A),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )

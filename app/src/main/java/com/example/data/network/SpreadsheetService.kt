@@ -1244,11 +1244,26 @@ object SpreadsheetService {
         return true
     }
 
+    private fun cleanCollectionRekening(raw: String): String {
+        var s = raw.trim().trim('"').trim()
+        if (s.startsWith("=")) {
+            val quoteMatch = Regex("\"([^\"]+)\"").find(s)
+            s = if (quoteMatch != null) quoteMatch.groupValues[1].trim() else s.substring(1).trim()
+        }
+        if (s.startsWith("'")) {
+            s = s.dropWhile { it == '\'' }.trim()
+        }
+        if (Regex("^\\d+\\.0+$").matches(s)) {
+            s = s.substringBefore('.')
+        }
+        return s
+    }
+
     /**
      * Fetch Collection Report CSV:
-     * - Column C (index 2): No Rekening
-     * - Column L (index 11): Activity Today
-     * - Column O (index 14): Last Transaction
+     * - Column B (index 1) or Column C (index 2): No Rekening / ACCOUNT NO (merged B:D in billing report)
+     * - Column L (index 11): Activity Today / ACT TODAY
+     * - Column O (index 14): Last Transaction / LAST TRANSACTION DATE
      */
     suspend fun fetchCollectionReport(
         url: String?,
@@ -1271,27 +1286,87 @@ object SpreadsheetService {
                 val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
                 if (lines.isEmpty()) return@withContext emptyList()
 
-                val sample = lines.take(20)
+                val sample = lines.take(25)
                 val commas = sample.sumOf { l -> l.count { it == ',' } }
                 val semis = sample.sumOf { l -> l.count { it == ';' } }
                 val delimiter = if (semis > commas) ";" else ","
 
-                val rekCol = 2             // Column C
-                val activityTodayCol = 11  // Column L
-                val lastTransactionCol = 14 // Column O
+                var detectedRekCol = -1
+                var activityTodayCol = 11   // Column L
+                var lastTransactionCol = 14 // Column O
+                var headerRowIdx = -1
+
+                for (i in 0 until minOf(25, lines.size)) {
+                    val hCols = splitCsvLine(lines[i], delimiter)
+                    var foundRek = -1
+                    var foundAct = -1
+                    var foundLastTx = -1
+                    hCols.forEachIndexed { idx, cell ->
+                        val upper = cell.trim().trim('"').trim().uppercase()
+                        if (upper.isBlank()) return@forEachIndexed
+                        when {
+                            upper == "ACCOUNT NO" ||
+                                upper == "ACCOUNT_NO" ||
+                                upper == "NO REKENING" ||
+                                upper == "NO. REKENING" ||
+                                upper == "NO REK" ||
+                                upper == "NO. REK" ||
+                                upper == "NOREK" ||
+                                upper == "NO_REK" ||
+                                upper == "NOMOR REKENING" -> if (foundRek == -1) foundRek = idx
+                            upper == "ACT TODAY" ||
+                                upper == "ACTIVITY TODAY" ||
+                                upper.contains("ACT TODAY") ||
+                                upper.contains("ACTIVITY TODAY") -> if (foundAct == -1) foundAct = idx
+                            upper == "LAST TRANSACTION" ||
+                                upper == "LAST TRANSACTION DATE" ||
+                                upper.contains("LAST TRANSACTION") -> if (foundLastTx == -1) foundLastTx = idx
+                        }
+                    }
+                    if (foundRek != -1 && (foundAct != -1 || foundLastTx != -1)) {
+                        detectedRekCol = foundRek
+                        if (foundAct != -1) activityTodayCol = foundAct
+                        if (foundLastTx != -1) lastTransactionCol = foundLastTx
+                        headerRowIdx = i
+                        break
+                    }
+                }
 
                 val mergedByKey = LinkedHashMap<String, CollectionReportInfo>(lines.size)
+                val startRow = if (headerRowIdx != -1) headerRowIdx + 1 else 0
 
-                for (i in lines.indices) {
+                for (i in startRow until lines.size) {
                     val cols = splitCsvLine(lines[i], delimiter)
-                    if (cols.size <= rekCol) continue
+                    if (cols.size <= 1) continue
 
-                    val rawRek = cols[rekCol].trim().trim('"').trim()
-                    if (rawRek.isBlank()) continue
+                    val candidateRek = when {
+                        detectedRekCol != -1 -> {
+                            val primary = cleanCollectionRekening(cols.getOrNull(detectedRekCol).orEmpty())
+                            if (primary.any { it.isDigit() }) primary
+                            else {
+                                val altIdx = if (detectedRekCol == 1) 2 else 1
+                                cleanCollectionRekening(cols.getOrNull(altIdx).orEmpty())
+                            }
+                        }
+                        else -> {
+                            // Prefer Column B (index 1, standard merged ACCOUNT NO cell), then Column C (index 2)
+                            val colB = cleanCollectionRekening(cols.getOrNull(1).orEmpty())
+                            val colC = cleanCollectionRekening(cols.getOrNull(2).orEmpty())
+                            when {
+                                colB.count { it.isDigit() } >= 6 -> colB
+                                colC.count { it.isDigit() } >= 6 -> colC
+                                colB.any { it.isDigit() } -> colB
+                                else -> colC
+                            }
+                        }
+                    }
+                    if (candidateRek.isBlank()) continue
 
-                    val upperRek = rawRek.uppercase()
-                    val cleanDigits = rawRek.filter { it.isDigit() }
+                    val upperRek = candidateRek.uppercase()
+                    val cleanDigits = candidateRek.filter { it.isDigit() }
                     if (cleanDigits.isBlank() ||
+                        upperRek == "ACCOUNT NO" ||
+                        upperRek.contains("ACCOUNT") ||
                         upperRek == "NO REK" ||
                         upperRek == "NO. REK" ||
                         upperRek == "NOREK" ||
@@ -1309,7 +1384,9 @@ object SpreadsheetService {
 
                     // Skip rows that look like header labels in column L or O
                     if (activityVal.equals("Activity Today", ignoreCase = true) ||
-                        lastTxVal.equals("Last Transaction", ignoreCase = true)
+                        activityVal.equals("ACT TODAY", ignoreCase = true) ||
+                        lastTxVal.equals("Last Transaction", ignoreCase = true) ||
+                        lastTxVal.equals("LAST TRANSACTION DATE", ignoreCase = true)
                     ) {
                         continue
                     }
@@ -1318,7 +1395,7 @@ object SpreadsheetService {
                     val existing = mergedByKey[normKey]
                     mergedByKey[normKey] = if (existing == null) {
                         CollectionReportInfo(
-                            noRekening = rawRek,
+                            noRekening = candidateRek,
                             activityToday = activityVal,
                             lastTransaction = lastTxVal
                         )
@@ -1347,11 +1424,11 @@ object SpreadsheetService {
 
     fun buildCollectionReportLookupMap(rows: List<CollectionReportInfo>): Map<String, CollectionReportInfo> {
         if (rows.isEmpty()) return emptyMap()
-        val map = HashMap<String, CollectionReportInfo>(rows.size * 5)
+        val map = HashMap<String, CollectionReportInfo>(rows.size * 6)
         for (row in rows) {
-            val rawRek = row.noRekening.trim()
+            val rawRek = cleanCollectionRekening(row.noRekening)
             if (rawRek.isBlank()) continue
-            val keys = ArrayList<String>(5)
+            val keys = ArrayList<String>(7)
             keys.add(rawRek)
             val upperRaw = rawRek.uppercase()
             if (upperRaw != rawRek) keys.add(upperRaw)
@@ -1362,7 +1439,12 @@ object SpreadsheetService {
                 keys.add(cleanRek)
                 val noZero = cleanRek.trimStart('0')
                 if (noZero.isNotBlank()) keys.add(noZero)
-                if (cleanRek.length >= 15) keys.add(cleanRek.takeLast(15))
+                if (cleanRek.length >= 15) {
+                    val last15 = cleanRek.takeLast(15)
+                    keys.add(last15)
+                    val last15NoZero = last15.trimStart('0')
+                    if (last15NoZero.isNotBlank()) keys.add(last15NoZero)
+                }
             }
             for (k in keys) {
                 val existing = map[k]
@@ -1386,16 +1468,19 @@ object SpreadsheetService {
         noRekening: String
     ): CollectionReportInfo? {
         if (map.isEmpty() || noRekening.isBlank()) return null
-        val rawRek = noRekening.trim()
+        val rawRek = cleanCollectionRekening(noRekening)
         val cleanRek = rawRek.filter { it.isDigit() }
         val noZero = cleanRek.trimStart('0')
         val fmt15 = formatRekening15(rawRek)
+        val last15 = if (cleanRek.length >= 15) cleanRek.takeLast(15) else ""
+        val last15NoZero = last15.trimStart('0')
         return map[rawRek]
             ?: map[rawRek.uppercase()]
             ?: (if (fmt15.isNotBlank()) map[fmt15] else null)
             ?: (if (cleanRek.isNotBlank()) map[cleanRek] else null)
             ?: (if (noZero.isNotBlank()) map[noZero] else null)
-            ?: (if (cleanRek.length >= 15) map[cleanRek.takeLast(15)] else null)
+            ?: (if (last15.isNotBlank()) map[last15] else null)
+            ?: (if (last15NoZero.isNotBlank()) map[last15NoZero] else null)
     }
 
     private fun parseCustomFormulaDouble(raw: String): Double {

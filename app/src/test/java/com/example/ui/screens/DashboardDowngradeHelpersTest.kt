@@ -110,4 +110,78 @@ class DashboardDowngradeHelpersTest {
         assertEquals(12000000.0, dhNew.first().osPinjaman, 0.01)
         assertEquals("15/11/2026", extractTglPhFromExtraColumns(dhNew.first().extraColumns))
     }
+
+    @Test
+    fun fetchCollectionReport_matchesAccountNumberColBAndColCAndExtractsActivityAndLastTransaction() = runBlocking {
+        // 1. Merged-cell Billing Report layout: title row + Col B (index 1) ACCOUNT NO, Col L (11) ACT TODAY, Col O (14) LAST TRANSACTION DATE
+        val titleRow = MutableList(21) { "" }.apply { this[1] = "Realtime Collection Billing Report" }
+        val mergedHeader = MutableList(21) { "" }.apply {
+            this[1] = "ACCOUNT NO"
+            this[4] = "NAME"
+            this[11] = "ACT TODAY"
+            this[14] = "LAST TRANSACTION DATE"
+        }
+        val mergedRow1 = MutableList(21) { "" }.apply {
+            this[1] = "328901023778106"
+            this[4] = "NASABAH A"
+            this[11] = "983500"
+            this[14] = "01/12/2026 04:33:42"
+        }
+        val mergedRow2 = MutableList(21) { "" }.apply {
+            this[1] = "77401023336104"
+            this[4] = "NASABAH B"
+            this[11] = "0"
+            this[14] = ""
+        }
+        val mergedCsv = listOf(titleRow, mergedHeader, mergedRow1, mergedRow2).joinToString("\n") { it.joinToString(",") }
+
+        val mergedRows = SpreadsheetService.fetchCollectionReport(url = null, offlineContent = mergedCsv)
+        assertEquals(2, mergedRows.size)
+        val mergedMap = SpreadsheetService.buildCollectionReportLookupMap(mergedRows)
+        val foundB1 = SpreadsheetService.findCollectionReportForCustomer(mergedMap, "328901023778106")
+        assertEquals("983500", foundB1?.activityToday)
+        assertEquals("01/12/2026 04:33:42", foundB1?.lastTransaction)
+        assertTrue(SpreadsheetService.isMeaningfulActivityToday(foundB1?.activityToday.orEmpty()))
+
+        val foundB2 = SpreadsheetService.findCollectionReportForCustomer(mergedMap, "077401023336104")
+        assertEquals("0", foundB2?.activityToday)
+        assertFalse(SpreadsheetService.isMeaningfulActivityToday(foundB2?.activityToday.orEmpty()))
+
+        // 2. Column C layout
+        val header = MutableList(16) { "COL_$it" }.apply {
+            this[2] = "NO REKENING"
+            this[11] = "ACTIVITY TODAY"
+            this[14] = "LAST TRANSACTION"
+        }
+        val row1 = MutableList(16) { "" }.apply {
+            this[2] = "'0328901017617100"
+            this[11] = "1,250,000"
+            this[14] = "01/12/2026 09:15"
+        }
+        val row2 = MutableList(16) { "" }.apply {
+            this[2] = "=\"76801011527102\""
+            this[11] = "0"
+            this[14] = "28/11/2026"
+        }
+
+        val csv = listOf(header, row1, row2).joinToString("\n") { row ->
+            row.joinToString(",") { cell ->
+                if (cell.contains(",") || cell.contains("\"")) "\"${cell.replace("\"", "\"\"")}\"" else cell
+            }
+        }
+
+        val rows = SpreadsheetService.fetchCollectionReport(url = null, offlineContent = csv)
+        assertEquals(2, rows.size)
+
+        val map = SpreadsheetService.buildCollectionReportLookupMap(rows)
+        val matched1 = SpreadsheetService.findCollectionReportForCustomer(map, "328901017617100")
+        assertEquals("1,250,000", matched1?.activityToday)
+        assertEquals("01/12/2026 09:15", matched1?.lastTransaction)
+        assertTrue(SpreadsheetService.isMeaningfulActivityToday(matched1?.activityToday.orEmpty()))
+
+        val matched2 = SpreadsheetService.findCollectionReportForCustomer(map, "0076801011527102")
+        assertEquals("0", matched2?.activityToday)
+        assertEquals("28/11/2026", matched2?.lastTransaction)
+        assertFalse(SpreadsheetService.isMeaningfulActivityToday(matched2?.activityToday.orEmpty()))
+    }
 }
