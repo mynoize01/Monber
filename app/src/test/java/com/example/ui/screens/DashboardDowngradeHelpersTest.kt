@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.data.network.SpreadsheetService
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,7 +53,7 @@ class DashboardDowngradeHelpersTest {
     }
 
     @Test
-    fun fetchLw325DailyCustomers_extractsTglPhAndFiltersByCurrentMonth() {
+    fun fetchLw325DailyCustomers_extractsTglPhAndFiltersByCurrentMonth() = runBlocking {
         val headers = MutableList(39) { "COL_$it" }
         headers[2] = "CIF"
         headers[3] = "NO REKENING"
