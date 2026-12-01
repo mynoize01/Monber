@@ -2220,6 +2220,8 @@ fun DashboardScreen(
                         kunjunganKeys = kunjunganKeys,
                         onToggleKunjungan = { viewModel.toggleKunjungan(it) },
                         onShowTindakLanjutPopup = { showTindakLanjutPopupForCustomer = it },
+                        onSaveTindakLanjut = { cust, tl -> viewModel.saveTindakLanjut(cust, tl, isKunjungan = false) },
+                        onDeleteTindakLanjut = { cust -> viewModel.deleteTindakLanjut(cust, isKunjungan = false) },
                         tindakLanjutMap = tindakLanjutMap,
                         dueTodayCount = dueTodayCount,
                         dueHCounts = dueHCounts,
@@ -9539,6 +9541,8 @@ fun CustomerTable(
     kunjunganKeys: Set<String> = emptySet(),
     onToggleKunjungan: (CustomerEntity) -> Unit = {},
     onShowTindakLanjutPopup: (CustomerEntity) -> Unit = {},
+    onSaveTindakLanjut: (CustomerEntity, String) -> Unit = { _, _ -> },
+    onDeleteTindakLanjut: (CustomerEntity) -> Unit = {},
     tindakLanjutMap: Map<String, String> = emptyMap(),
     dueTodayCount: Int = 0,
     dueHCounts: Map<Int, Int> = emptyMap(),
@@ -9558,13 +9562,22 @@ fun CustomerTable(
 ) {
     val context = LocalContext.current
     val tableScrollState = rememberScrollState()
+    val density = LocalDensity.current
+    val tlGapPx = with(density) { 6.dp.roundToPx() }
+    val tlMarginPx = with(density) { 8.dp.roundToPx() }
 
     var filterBayarFullOnly by remember { mutableStateOf(false) }
     var showEkstrakompTabunganDialog by remember { mutableStateOf(false) }
+    var tableContainerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var activeKelolaanTlCustomer by remember { mutableStateOf<CustomerEntity?>(null) }
+    var activeKelolaanTlIdx by remember { mutableStateOf(0) }
+    var activeKelolaanTlAnchorRect by remember { mutableStateOf<Rect?>(null) }
 
     LaunchedEffect(selectedMenu) {
         if (selectedMenu != "KELOLAAN") {
             filterBayarFullOnly = false
+            activeKelolaanTlCustomer = null
+            activeKelolaanTlAnchorRect = null
         }
         if (selectedMenu != "EKSTRAKOMP") {
             showEkstrakompTabunganDialog = false
@@ -9808,11 +9821,16 @@ fun CustomerTable(
         resetKey = "${selectedMenu}_${filterBayarFullOnly}_${sortCol.name}_${sortDir.name}"
     )
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(start = 16.dp, end = 16.dp, bottom = if (selectedMenu == "KELOLAAN") 6.dp else 16.dp)
+            .onGloballyPositioned { tableContainerCoords = it }
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 16.dp, end = 16.dp, bottom = if (selectedMenu == "KELOLAAN") 6.dp else 16.dp)
+        ) {
         Card(
             modifier = Modifier
                 .weight(1f)
@@ -9881,6 +9899,17 @@ fun CustomerTable(
                             kunjunganKeys = kunjunganKeys,
                             onToggleKunjungan = onToggleKunjungan,
                             onShowTindakLanjutPopup = onShowTindakLanjutPopup,
+                            onOpenKelolaanTlMenu = { iconCoords ->
+                                val cc = tableContainerCoords
+                                val rect = if (cc != null && cc.isAttached && iconCoords != null && iconCoords.isAttached) {
+                                    cc.localBoundingBoxOf(iconCoords, clipBounds = false)
+                                } else {
+                                    null
+                                }
+                                activeKelolaanTlCustomer = customer
+                                activeKelolaanTlIdx = idx
+                                activeKelolaanTlAnchorRect = rect
+                            },
                             tindakLanjutMap = tindakLanjutMap,
                             loggedInPN = loggedInPN,
                             dailyDataMap = dailyDataMap,
@@ -10883,6 +10912,173 @@ fun CustomerTable(
                 }
             }
         }
+        }
+
+        // Anchored Tindak Lanjut popup next to + icon in KELOLAAN table (matching KUNJUNGAN TL popup design)
+        val currentKelolaanTlCust = activeKelolaanTlCustomer
+        if (currentKelolaanTlCust != null && selectedMenu == "KELOLAAN") {
+            BackHandler {
+                activeKelolaanTlCustomer = null
+                activeKelolaanTlAnchorRect = null
+            }
+
+            val kelolaanTlOptions = remember {
+                listOf(
+                    "Bergeser NPL" to Pair(Color(0xFFFFEBEE), Color(0xFFC62828)),
+                    "Tetap SML" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
+                    "Bayar" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
+                    "Janji Bayar" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0))
+                )
+            }
+            val anchor = activeKelolaanTlAnchorRect
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(20f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        activeKelolaanTlCustomer = null
+                        activeKelolaanTlAnchorRect = null
+                    }
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                        val maxX = (constraints.maxWidth - placeable.width - tlMarginPx).coerceAtLeast(tlMarginPx)
+                        val maxY = (constraints.maxHeight - placeable.height - tlMarginPx).coerceAtLeast(tlMarginPx)
+                        val targetX = if (anchor != null) {
+                            val rightSpace = constraints.maxWidth - tlMarginPx - (anchor.right.roundToInt() + tlGapPx)
+                            if (rightSpace >= placeable.width) {
+                                anchor.right.roundToInt() + tlGapPx
+                            } else {
+                                anchor.left.roundToInt() - placeable.width - tlGapPx
+                            }
+                        } else {
+                            maxX
+                        }
+                        val targetY = if (anchor != null) anchor.top.roundToInt() else tlMarginPx
+                        val x = targetX.coerceIn(tlMarginPx, maxX)
+                        val y = targetY.coerceIn(tlMarginPx, maxY)
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.placeRelative(x, y)
+                        }
+                    }
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White,
+                    shadowElevation = 8.dp,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                    modifier = Modifier
+                        .width(155.dp)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
+                        .testTag("kelolaan_tl_popup_$activeKelolaanTlIdx")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF005FAF))
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = currentKelolaanTlCust.namaNasabah.trim().uppercase().ifBlank { "-" },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                ),
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.padding(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Tindak Lanjut",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = Color(0xFF005FAF),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+
+                            kelolaanTlOptions.forEach { (opt, colorsPair) ->
+                                val (bgCol, txtCol) = colorsPair
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(25.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(bgCol)
+                                        .clickable {
+                                            activeKelolaanTlCustomer = null
+                                            activeKelolaanTlAnchorRect = null
+                                            onSaveTindakLanjut(currentKelolaanTlCust, opt)
+                                        }
+                                        .padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Text(
+                                        text = opt,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = txtCol,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
+
+                            // Bersihkan option
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(25.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(Color(0xFFFFEBEE))
+                                    .clickable {
+                                        activeKelolaanTlCustomer = null
+                                        activeKelolaanTlAnchorRect = null
+                                        onDeleteTindakLanjut(currentKelolaanTlCust)
+                                    }
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = Color(0xFFC62828),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Text(
+                                    text = "Bersihkan",
+                                    style = MaterialTheme.typography.bodySmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color(0xFFC62828),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -11485,6 +11681,7 @@ fun TableRow(
     kunjunganKeys: Set<String> = emptySet(),
     onToggleKunjungan: (CustomerEntity) -> Unit = {},
     onShowTindakLanjutPopup: (CustomerEntity) -> Unit = {},
+    onOpenKelolaanTlMenu: (LayoutCoordinates?) -> Unit = {},
     tindakLanjutMap: Map<String, String> = emptyMap(),
     loggedInPN: String = "",
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
@@ -11911,11 +12108,14 @@ fun TableRow(
             // Compact click area matching SimpananTable row height
             if (selectedMenu == "KELOLAAN") {
                 val hasTindakLanjut = !tindakLanjutMap[uniqueKey].isNullOrBlank()
+                var plusIconCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
                 Box(
                     modifier = Modifier
                         .size(18.dp)
+                        .onGloballyPositioned { plusIconCoords = it }
                         .clip(RoundedCornerShape(4.dp))
-                        .clickable { onShowTindakLanjutPopup(customer) },
+                        .clickable { onOpenKelolaanTlMenu(plusIconCoords) }
+                        .testTag("kelolaan_tl_plus_$idx"),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
