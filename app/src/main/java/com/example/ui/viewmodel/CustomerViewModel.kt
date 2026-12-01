@@ -11,18 +11,30 @@ import com.example.data.model.mapEkstrakompSegmen
 import com.example.data.model.SavingsAccount
 import com.example.data.model.SimpananRow
 import com.example.data.repository.CustomerRepository
+import com.example.data.repository.SheetsSyncResource
 import com.example.data.util.DateTenorUtils
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import com.example.data.network.SpreadsheetService
 import com.example.data.local.LocalSummaryCache
 import com.example.update.AppUpdateInstallReceiver
@@ -185,6 +197,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     val kUrl1 = MutableStateFlow(sharedPrefs.getString("k_url_1", "") ?: "")
     val di319Url = MutableStateFlow(sharedPrefs.getString("di319_url", "") ?: "")
     val lw325DailyUrl = MutableStateFlow(sharedPrefs.getString("lw325_daily_url", "") ?: "")
+    val collectionReportUrl = MutableStateFlow(sharedPrefs.getString("collection_report_url", "") ?: "")
     val linkDatabaseUrl = MutableStateFlow(sharedPrefs.getString("link_database_url", sharedPrefs.getString("url_4", "") ?: "") ?: "")
 
     // LW321 All 12 Months URLs (1..12)
@@ -223,6 +236,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     val offlineNameKUrl1 = MutableStateFlow(sharedPrefs.getString("offline_name_k_url_1", "") ?: "")
     val offlineNameDi319Url = MutableStateFlow(sharedPrefs.getString("offline_name_di319_url", "") ?: "")
     val offlineNameLw325Daily = MutableStateFlow(sharedPrefs.getString("offline_name_lw325_daily", "") ?: "")
+    val offlineNameCollectionReport = MutableStateFlow(sharedPrefs.getString("offline_name_collection_report_url", "") ?: "")
     
     val templateWaDetailDebitur = MutableStateFlow(
         sharedPrefs.getString("template_wa_detail_debitur", DEFAULT_WA_DETAIL_TEMPLATE) ?: DEFAULT_WA_DETAIL_TEMPLATE
@@ -295,6 +309,12 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     val mantriSummaryAkhirBulan = MutableStateFlow<Map<String, MantriDetailData>>(emptyMap())
     val mantriSummaryDaily = MutableStateFlow<Map<String, MantriDetailData>>(emptyMap())
     val di319Rows = MutableStateFlow<List<com.example.data.model.Di319Row>>(emptyList())
+    val collectionReportRows = MutableStateFlow<List<com.example.data.network.CollectionReportInfo>>(emptyList())
+    val collectionReportMap: StateFlow<Map<String, com.example.data.network.CollectionReportInfo>> =
+        collectionReportRows
+            .map { rows -> SpreadsheetService.buildCollectionReportLookupMap(rows) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val bulanLaluCustomers = MutableStateFlow<List<com.example.data.model.CustomerEntity>>(emptyList())
     val akhirBulanCustomers = MutableStateFlow<List<com.example.data.model.CustomerEntity>>(emptyList())
     val dailyCustomers = MutableStateFlow<List<com.example.data.model.CustomerEntity>>(emptyList())
@@ -477,6 +497,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             "k_url_1" -> kUrl1.value = trimmed
             "di319_url" -> di319Url.value = trimmed
             "lw325_daily_url" -> lw325DailyUrl.value = trimmed
+            "collection_report_url" -> collectionReportUrl.value = trimmed
             "link_database_url" -> {
                 linkDatabaseUrl.value = trimmed
                 if (url4.value.isBlank()) {
@@ -560,13 +581,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             }
                             val cachedPeriod = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
                             if (cachedPeriod.isNotEmpty()) {
+                                val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = cachedPeriod.sumOf { it.osPinjaman }, debtors = cachedPeriod.size),
+                                        calculateKolekSummary(cachedPeriod),
+                                        calculateMantriSummaries(cachedPeriod)
+                                    )
+                                }
                                 bulanLaluCustomers.value = cachedPeriod
-                                summaryBulanLalu.value = UnitSummaryData(
-                                    os = cachedPeriod.sumOf { it.osPinjaman },
-                                    debtors = cachedPeriod.size
-                                )
-                                kolekSummaryBulanLalu.value = calculateKolekSummary(cachedPeriod)
-                                mantriSummaryBulanLalu.value = calculateMantriSummaries(cachedPeriod)
+                                summaryBulanLalu.value = sumData
+                                kolekSummaryBulanLalu.value = kolekData
+                                mantriSummaryBulanLalu.value = mantriData
                                 persistCurrentSummaries()
                                 return@launch
                             }
@@ -576,16 +601,20 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         val url = if (!isOffline) (url1.value.ifBlank { urlLw321BlnLalu.value }) else null
                         val canFetch = (!content.isNullOrBlank()) || (!url.isNullOrBlank() && hasNetwork)
                         val map = if (canFetch) repository.getDailyInfo(url, content) else emptyMap()
-                        val unique = getDistinctCustomers(map)
+                        val unique = withContext(Dispatchers.Default) { getDistinctCustomers(map) }
                         if (unique.isNotEmpty()) {
+                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                Triple(
+                                    UnitSummaryData(os = unique.sumOf { it.osPinjaman }, debtors = unique.size),
+                                    calculateKolekSummary(unique),
+                                    calculateMantriSummaries(unique)
+                                )
+                            }
                             repository.savePeriodCustomers("PERIOD_BULAN_LALU", unique)
                             bulanLaluCustomers.value = unique
-                            summaryBulanLalu.value = UnitSummaryData(
-                                os = unique.sumOf { it.osPinjaman },
-                                debtors = unique.size
-                            )
-                            kolekSummaryBulanLalu.value = calculateKolekSummary(unique)
-                            mantriSummaryBulanLalu.value = calculateMantriSummaries(unique)
+                            summaryBulanLalu.value = sumData
+                            kolekSummaryBulanLalu.value = kolekData
+                            mantriSummaryBulanLalu.value = mantriData
                         } else {
                             val cachedPeriod = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
                             val fallbackList = if (cachedPeriod.isNotEmpty()) {
@@ -594,22 +623,29 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                 val current = repository.getCustomersFlow("INTRAKOMP").first().ifEmpty {
                                     customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
                                 }
-                                current.map { cust ->
-                                    val bLalu = cust.kolekBlnLalu.ifBlank { cust.kolek }
-                                    cust.copy(kolek = bLalu)
+                                withContext(Dispatchers.Default) {
+                                    current.map { cust ->
+                                        val bLalu = cust.kolekBlnLalu.ifBlank { cust.kolek }
+                                        cust.copy(kolek = bLalu)
+                                    }
                                 }
                             }
                             if (fallbackList.isNotEmpty()) {
+                                val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = fallbackList.sumOf { it.osPinjaman }, debtors = fallbackList.size),
+                                        calculateKolekSummary(fallbackList),
+                                        calculateMantriSummaries(fallbackList)
+                                    )
+                                }
                                 bulanLaluCustomers.value = fallbackList
-                                summaryBulanLalu.value = UnitSummaryData(
-                                    os = fallbackList.sumOf { it.osPinjaman },
-                                    debtors = fallbackList.size
-                                )
-                                kolekSummaryBulanLalu.value = calculateKolekSummary(fallbackList)
-                                mantriSummaryBulanLalu.value = calculateMantriSummaries(fallbackList)
+                                summaryBulanLalu.value = sumData
+                                kolekSummaryBulanLalu.value = kolekData
+                                mantriSummaryBulanLalu.value = mantriData
                             }
                         }
                     } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         android.util.Log.e("CustomerViewModel", "Failed to load bln lalu summary", e)
                         val cachedPeriod = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
                         val fallbackList = if (cachedPeriod.isNotEmpty()) {
@@ -622,13 +658,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             }
                         }
                         if (fallbackList.isNotEmpty()) {
+                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                Triple(
+                                    UnitSummaryData(os = fallbackList.sumOf { it.osPinjaman }, debtors = fallbackList.size),
+                                    calculateKolekSummary(fallbackList),
+                                    calculateMantriSummaries(fallbackList)
+                                )
+                            }
                             bulanLaluCustomers.value = fallbackList
-                            summaryBulanLalu.value = UnitSummaryData(
-                                os = fallbackList.sumOf { it.osPinjaman },
-                                debtors = fallbackList.size
-                            )
-                            kolekSummaryBulanLalu.value = calculateKolekSummary(fallbackList)
-                            mantriSummaryBulanLalu.value = calculateMantriSummaries(fallbackList)
+                            summaryBulanLalu.value = sumData
+                            kolekSummaryBulanLalu.value = kolekData
+                            mantriSummaryBulanLalu.value = mantriData
                         }
                     }
                 }
@@ -638,13 +678,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             if (bulanLaluCustomers.value.isEmpty()) {
                                 val cachedBlnLalu = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
                                 if (cachedBlnLalu.isNotEmpty()) {
+                                    val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                        Triple(
+                                            UnitSummaryData(os = cachedBlnLalu.sumOf { it.osPinjaman }, debtors = cachedBlnLalu.size),
+                                            calculateKolekSummary(cachedBlnLalu),
+                                            calculateMantriSummaries(cachedBlnLalu)
+                                        )
+                                    }
                                     bulanLaluCustomers.value = cachedBlnLalu
-                                    summaryBulanLalu.value = UnitSummaryData(
-                                        os = cachedBlnLalu.sumOf { it.osPinjaman },
-                                        debtors = cachedBlnLalu.size
-                                    )
-                                    kolekSummaryBulanLalu.value = calculateKolekSummary(cachedBlnLalu)
-                                    mantriSummaryBulanLalu.value = calculateMantriSummaries(cachedBlnLalu)
+                                    summaryBulanLalu.value = sumData
+                                    kolekSummaryBulanLalu.value = kolekData
+                                    mantriSummaryBulanLalu.value = mantriData
                                 }
                             }
                             if (akhirBulanCustomers.value.isNotEmpty() && summaryAkhirBulan.value.debtors > 0) {
@@ -652,13 +696,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             }
                             val cachedPeriod = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
                             if (cachedPeriod.isNotEmpty()) {
+                                val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = cachedPeriod.sumOf { it.osPinjaman }, debtors = cachedPeriod.size),
+                                        calculateKolekSummary(cachedPeriod),
+                                        calculateMantriSummaries(cachedPeriod)
+                                    )
+                                }
                                 akhirBulanCustomers.value = cachedPeriod
-                                summaryAkhirBulan.value = UnitSummaryData(
-                                    os = cachedPeriod.sumOf { it.osPinjaman },
-                                    debtors = cachedPeriod.size
-                                )
-                                kolekSummaryAkhirBulan.value = calculateKolekSummary(cachedPeriod)
-                                mantriSummaryAkhirBulan.value = calculateMantriSummaries(cachedPeriod)
+                                summaryAkhirBulan.value = sumData
+                                kolekSummaryAkhirBulan.value = kolekData
+                                mantriSummaryAkhirBulan.value = mantriData
                                 persistCurrentSummaries()
                                 return@launch
                             }
@@ -670,16 +718,20 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         val url = if (!isOffline) url2.value else null
                         val canFetch = (!content.isNullOrBlank()) || (!url.isNullOrBlank() && hasNetwork)
                         val map = if (canFetch) repository.getDailyInfo(url, content) else emptyMap()
-                        val unique = getDistinctCustomers(map)
+                        val unique = withContext(Dispatchers.Default) { getDistinctCustomers(map) }
                         if (unique.isNotEmpty()) {
+                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                Triple(
+                                    UnitSummaryData(os = unique.sumOf { it.osPinjaman }, debtors = unique.size),
+                                    calculateKolekSummary(unique),
+                                    calculateMantriSummaries(unique)
+                                )
+                            }
                             repository.savePeriodCustomers("PERIOD_AKHIR_BULAN", unique)
                             akhirBulanCustomers.value = unique
-                            summaryAkhirBulan.value = UnitSummaryData(
-                                os = unique.sumOf { it.osPinjaman },
-                                debtors = unique.size
-                            )
-                            kolekSummaryAkhirBulan.value = calculateKolekSummary(unique)
-                            mantriSummaryAkhirBulan.value = calculateMantriSummaries(unique)
+                            summaryAkhirBulan.value = sumData
+                            kolekSummaryAkhirBulan.value = kolekData
+                            mantriSummaryAkhirBulan.value = mantriData
                         } else {
                             val cachedPeriod = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
                             val current = if (cachedPeriod.isNotEmpty()) {
@@ -690,26 +742,35 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                 }
                             }
                             if (current.isNotEmpty()) {
+                                val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = current.sumOf { it.osPinjaman }, debtors = current.size),
+                                        calculateKolekSummary(current),
+                                        calculateMantriSummaries(current)
+                                    )
+                                }
                                 akhirBulanCustomers.value = current
-                                summaryAkhirBulan.value = UnitSummaryData(
-                                    os = current.sumOf { it.osPinjaman },
-                                    debtors = current.size
-                                )
-                                kolekSummaryAkhirBulan.value = calculateKolekSummary(current)
-                                mantriSummaryAkhirBulan.value = calculateMantriSummaries(current)
+                                summaryAkhirBulan.value = sumData
+                                kolekSummaryAkhirBulan.value = kolekData
+                                mantriSummaryAkhirBulan.value = mantriData
                             }
                         }
                     } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         android.util.Log.e("CustomerViewModel", "Failed to load akhir bln summary", e)
                         val cachedPeriod = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
                         if (cachedPeriod.isNotEmpty()) {
+                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                Triple(
+                                    UnitSummaryData(os = cachedPeriod.sumOf { it.osPinjaman }, debtors = cachedPeriod.size),
+                                    calculateKolekSummary(cachedPeriod),
+                                    calculateMantriSummaries(cachedPeriod)
+                                )
+                            }
                             akhirBulanCustomers.value = cachedPeriod
-                            summaryAkhirBulan.value = UnitSummaryData(
-                                os = cachedPeriod.sumOf { it.osPinjaman },
-                                debtors = cachedPeriod.size
-                            )
-                            kolekSummaryAkhirBulan.value = calculateKolekSummary(cachedPeriod)
-                            mantriSummaryAkhirBulan.value = calculateMantriSummaries(cachedPeriod)
+                            summaryAkhirBulan.value = sumData
+                            kolekSummaryAkhirBulan.value = kolekData
+                            mantriSummaryAkhirBulan.value = mantriData
                         }
                     }
                 }
@@ -719,13 +780,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             if (akhirBulanCustomers.value.isEmpty()) {
                                 val cachedAkhir = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
                                 if (cachedAkhir.isNotEmpty()) {
+                                    val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                        Triple(
+                                            UnitSummaryData(os = cachedAkhir.sumOf { it.osPinjaman }, debtors = cachedAkhir.size),
+                                            calculateKolekSummary(cachedAkhir),
+                                            calculateMantriSummaries(cachedAkhir)
+                                        )
+                                    }
                                     akhirBulanCustomers.value = cachedAkhir
-                                    summaryAkhirBulan.value = UnitSummaryData(
-                                        os = cachedAkhir.sumOf { it.osPinjaman },
-                                        debtors = cachedAkhir.size
-                                    )
-                                    kolekSummaryAkhirBulan.value = calculateKolekSummary(cachedAkhir)
-                                    mantriSummaryAkhirBulan.value = calculateMantriSummaries(cachedAkhir)
+                                    summaryAkhirBulan.value = sumData
+                                    kolekSummaryAkhirBulan.value = kolekData
+                                    mantriSummaryAkhirBulan.value = mantriData
                                 }
                             }
                             if (dailyCustomers.value.isNotEmpty() && dailyDataMap.value.isNotEmpty() && summaryDaily.value.debtors > 0) {
@@ -733,16 +798,21 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             }
                             val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
                             if (cachedDaily.isNotEmpty()) {
-                                dailyCustomers.value = cachedDaily
-                                if (dailyDataMap.value.isEmpty()) {
-                                    dailyDataMap.value = buildLookupMapFromEntities(cachedDaily)
+                                val lookupMap = if (dailyDataMap.value.isEmpty()) {
+                                    withContext(Dispatchers.Default) { buildLookupMapFromEntities(cachedDaily) }
+                                } else null
+                                val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = cachedDaily.sumOf { it.osPinjaman }, debtors = cachedDaily.size),
+                                        calculateKolekSummary(cachedDaily),
+                                        calculateMantriSummaries(cachedDaily)
+                                    )
                                 }
-                                summaryDaily.value = UnitSummaryData(
-                                    os = cachedDaily.sumOf { it.osPinjaman },
-                                    debtors = cachedDaily.size
-                                )
-                                kolekSummaryDaily.value = calculateKolekSummary(cachedDaily)
-                                mantriSummaryDaily.value = calculateMantriSummaries(cachedDaily)
+                                dailyCustomers.value = cachedDaily
+                                if (lookupMap != null) dailyDataMap.value = lookupMap
+                                summaryDaily.value = sumData
+                                kolekSummaryDaily.value = kolekData
+                                mantriSummaryDaily.value = mantriData
                                 persistCurrentSummaries()
                                 return@launch
                             }
@@ -754,46 +824,61 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         val url = if (!isOffline) url3.value else null
                         val canFetch = (!content.isNullOrBlank()) || (!url.isNullOrBlank() && hasNetwork)
                         val map = if (canFetch) repository.getDailyInfo(url, content) else emptyMap()
-                        val unique = getDistinctCustomers(map)
+                        val unique = withContext(Dispatchers.Default) { getDistinctCustomers(map) }
                         if (map.isNotEmpty() && unique.isNotEmpty()) {
+                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                Triple(
+                                    UnitSummaryData(os = unique.sumOf { it.osPinjaman }, debtors = unique.size),
+                                    calculateKolekSummary(unique),
+                                    calculateMantriSummaries(unique)
+                                )
+                            }
                             dailyDataMap.value = map
                             repository.savePeriodCustomers("PERIOD_DAILY", unique)
                             dailyCustomers.value = unique
-                            summaryDaily.value = UnitSummaryData(
-                                os = unique.sumOf { it.osPinjaman },
-                                debtors = unique.size
-                            )
-                            kolekSummaryDaily.value = calculateKolekSummary(unique)
-                            mantriSummaryDaily.value = calculateMantriSummaries(unique)
+                            summaryDaily.value = sumData
+                            kolekSummaryDaily.value = kolekData
+                            mantriSummaryDaily.value = mantriData
                         } else if (dailyCustomers.value.isEmpty() || dailyDataMap.value.isEmpty()) {
                             val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
                             if (cachedDaily.isNotEmpty()) {
-                                dailyCustomers.value = cachedDaily
-                                if (dailyDataMap.value.isEmpty()) {
-                                    dailyDataMap.value = buildLookupMapFromEntities(cachedDaily)
+                                val lookupMap = if (dailyDataMap.value.isEmpty()) {
+                                    withContext(Dispatchers.Default) { buildLookupMapFromEntities(cachedDaily) }
+                                } else null
+                                val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = cachedDaily.sumOf { it.osPinjaman }, debtors = cachedDaily.size),
+                                        calculateKolekSummary(cachedDaily),
+                                        calculateMantriSummaries(cachedDaily)
+                                    )
                                 }
-                                summaryDaily.value = UnitSummaryData(
-                                    os = cachedDaily.sumOf { it.osPinjaman },
-                                    debtors = cachedDaily.size
-                                )
-                                kolekSummaryDaily.value = calculateKolekSummary(cachedDaily)
-                                mantriSummaryDaily.value = calculateMantriSummaries(cachedDaily)
+                                dailyCustomers.value = cachedDaily
+                                if (lookupMap != null) dailyDataMap.value = lookupMap
+                                summaryDaily.value = sumData
+                                kolekSummaryDaily.value = kolekData
+                                mantriSummaryDaily.value = mantriData
                             }
                         }
                     } catch (e: Exception) {
+                        if (e is CancellationException) throw e
                         android.util.Log.e("CustomerViewModel", "Failed to load daily summary", e)
                         val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
                         if (cachedDaily.isNotEmpty() && dailyCustomers.value.isEmpty()) {
-                            dailyCustomers.value = cachedDaily
-                            if (dailyDataMap.value.isEmpty()) {
-                                dailyDataMap.value = buildLookupMapFromEntities(cachedDaily)
+                            val lookupMap = if (dailyDataMap.value.isEmpty()) {
+                                withContext(Dispatchers.Default) { buildLookupMapFromEntities(cachedDaily) }
+                            } else null
+                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                Triple(
+                                    UnitSummaryData(os = cachedDaily.sumOf { it.osPinjaman }, debtors = cachedDaily.size),
+                                    calculateKolekSummary(cachedDaily),
+                                    calculateMantriSummaries(cachedDaily)
+                                )
                             }
-                            summaryDaily.value = UnitSummaryData(
-                                os = cachedDaily.sumOf { it.osPinjaman },
-                                debtors = cachedDaily.size
-                            )
-                            kolekSummaryDaily.value = calculateKolekSummary(cachedDaily)
-                            mantriSummaryDaily.value = calculateMantriSummaries(cachedDaily)
+                            dailyCustomers.value = cachedDaily
+                            if (lookupMap != null) dailyDataMap.value = lookupMap
+                            summaryDaily.value = sumData
+                            kolekSummaryDaily.value = kolekData
+                            mantriSummaryDaily.value = mantriData
                         }
                     }
                 }
@@ -937,7 +1022,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 val updatedKolek = dashboardMonthlyKolekSummary.value.toMutableMap()
                 val updatedMantri = dashboardMonthlyMantriSummary.value.toMutableMap()
                 var changed = false
+                val missingMonths = mutableListOf<Int>()
 
+                // 1. Hydrate all Room-cached months quickly first
                 for (m in 1..12) {
                     if (!forceRefresh && updatedSummary.containsKey(m) && updatedKolek.containsKey(m)) {
                         continue
@@ -948,59 +1035,106 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     } else emptyList()
 
                     if (cachedRoomMonth.isNotEmpty()) {
-                        updatedSummary[m] = UnitSummaryData(
-                            os = cachedRoomMonth.sumOf { it.osPinjaman },
-                            debtors = cachedRoomMonth.size
-                        )
-                        updatedKolek[m] = calculateKolekSummary(cachedRoomMonth)
-                        updatedMantri[m] = calculateMantriSummaries(cachedRoomMonth)
-                        if (monthlyLw321KolekCache[m].isNullOrEmpty()) {
-                            val (derivedK, derivedT) = buildHistoryMapsFromEntities(cachedRoomMonth)
+                        val computed = withContext(Dispatchers.Default) {
+                            val sumData = UnitSummaryData(
+                                os = cachedRoomMonth.sumOf { it.osPinjaman },
+                                debtors = cachedRoomMonth.size
+                            )
+                            val kolekData = calculateKolekSummary(cachedRoomMonth)
+                            val mantriData = calculateMantriSummaries(cachedRoomMonth)
+                            val historyPair = if (monthlyLw321KolekCache[m].isNullOrEmpty()) {
+                                buildHistoryMapsFromEntities(cachedRoomMonth)
+                            } else null
+                            Triple(sumData, kolekData, mantriData) to historyPair
+                        }
+                        updatedSummary[m] = computed.first.first
+                        updatedKolek[m] = computed.first.second
+                        updatedMantri[m] = computed.first.third
+                        computed.second?.let { (derivedK, derivedT) ->
                             if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
                             if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
                         }
                         changed = true
-                        continue
-                    }
-
-                    if (!hasNetwork) continue
-
-                    val url = lw321AllUrls[m]?.value ?: ""
-                    val offlineContent = if (isOffline) {
-                        getOfflineFileContent("lw321_all_$m")
-                    } else null
-
-                    if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
-                        val monthMap = repository.getDailyInfo(if (isOffline) null else url, offlineContent)
-                        val uniqueMonth = getDistinctCustomers(monthMap)
-                        if (uniqueMonth.isNotEmpty()) {
-                            repository.savePeriodCustomers("PERIOD_LW321_ALL_$m", uniqueMonth)
-                            updatedSummary[m] = UnitSummaryData(
-                                os = uniqueMonth.sumOf { it.osPinjaman },
-                                debtors = uniqueMonth.size
-                            )
-                            updatedKolek[m] = calculateKolekSummary(uniqueMonth)
-                            updatedMantri[m] = calculateMantriSummaries(uniqueMonth)
-                            val (derivedK, derivedT) = buildHistoryMapsFromEntities(uniqueMonth)
-                            if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
-                            if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
-                            if (derivedK.isNotEmpty() || derivedT.isNotEmpty()) {
-                                repository.saveMonthlyHistory(m, derivedK, derivedT)
-                            }
-                            changed = true
-                        }
+                    } else if (hasNetwork) {
+                        missingMonths.add(m)
                     }
                 }
 
                 if (changed) {
-                    dashboardMonthlySummary.value = updatedSummary
-                    dashboardMonthlyKolekSummary.value = updatedKolek
-                    dashboardMonthlyMantriSummary.value = updatedMantri
+                    dashboardMonthlySummary.value = updatedSummary.toMap()
+                    dashboardMonthlyKolekSummary.value = updatedKolek.toMap()
+                    dashboardMonthlyMantriSummary.value = updatedMantri.toMap()
                     publishMonthlyKolekHistory()
+                }
+
+                // 2. Fetch uncached months concurrently via Flow + Semaphore-bounded Deferred execution
+                if (missingMonths.isNotEmpty() && hasNetwork) {
+                    val semaphore = Semaphore(4)
+                    val monthlyStream = channelFlow {
+                        for (m in missingMonths) {
+                            val url = lw321AllUrls[m]?.value ?: ""
+                            val offlineContent = if (isOffline) {
+                                getOfflineFileContent("lw321_all_$m")
+                            } else null
+                            if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
+                                launch {
+                                    semaphore.withPermit {
+                                        val monthMap = repository.getDailyInfo(if (isOffline) null else url, offlineContent)
+                                        val result = withContext(Dispatchers.Default) {
+                                            val uniqueMonth = getDistinctCustomers(monthMap)
+                                            if (uniqueMonth.isEmpty()) {
+                                                null
+                                            } else {
+                                                val sumData = UnitSummaryData(
+                                                    os = uniqueMonth.sumOf { it.osPinjaman },
+                                                    debtors = uniqueMonth.size
+                                                )
+                                                val kolekData = calculateKolekSummary(uniqueMonth)
+                                                val mantriData = calculateMantriSummaries(uniqueMonth)
+                                                val historyPair = buildHistoryMapsFromEntities(uniqueMonth)
+                                                Triple(uniqueMonth, sumData, kolekData) to (mantriData to historyPair)
+                                            }
+                                        }
+                                        if (result != null) {
+                                            val (uniqueMonth, sumData, kolekData) = result.first
+                                            val (mantriData, historyPair) = result.second
+                                            val (derivedK, derivedT) = historyPair
+                                            repository.savePeriodCustomers("PERIOD_LW321_ALL_$m", uniqueMonth)
+                                            if (derivedK.isNotEmpty() || derivedT.isNotEmpty()) {
+                                                repository.saveMonthlyHistory(m, derivedK, derivedT)
+                                            }
+                                            send(m to Triple(sumData, kolekData, mantriData to historyPair))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }.flowOn(Dispatchers.IO)
+
+                    monthlyStream.collect { (m, payload) ->
+                        val (sumData, kolekData, rest) = payload
+                        val (mantriData, historyPair) = rest
+                        val (derivedK, derivedT) = historyPair
+                        updatedSummary[m] = sumData
+                        updatedKolek[m] = kolekData
+                        updatedMantri[m] = mantriData
+                        if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
+                        if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
+                        changed = true
+
+                        dashboardMonthlySummary.value = updatedSummary.toMap()
+                        dashboardMonthlyKolekSummary.value = updatedKolek.toMap()
+                        dashboardMonthlyMantriSummary.value = updatedMantri.toMap()
+                        publishMonthlyKolekHistory()
+                    }
+                }
+
+                if (changed) {
                     persistCurrentSummaries()
                 }
                 recomputeMonthlyRealisasiChartInternal(force = forceRefresh || changed)
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 android.util.Log.e("CustomerViewModel", "Failed to batch load 12-month chart data", e)
             } finally {
                 isLoadingMonthlyChart.value = false
@@ -1023,8 +1157,19 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             if (!force && signature == lastRealisasiComputeSignature && dashboardMonthlyRealisasi.value.isNotEmpty()) {
                 return
             }
-            val intraList = repository.getCustomersFlow("INTRAKOMP").first()
-            val activePool = dailyList.ifEmpty { akhirList }.ifEmpty { intraList }
+            val (intraList, cachedAllByMonth) = withContext(Dispatchers.IO) {
+                val intra = repository.getCustomersFlow("INTRAKOMP").first()
+                val monthDeferreds = (1..12).map { m ->
+                    async { m to repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m") }
+                }
+                val byMonth = mutableMapOf<Int, List<CustomerEntity>>()
+                monthDeferreds.awaitAll().forEach { (m, list) ->
+                    if (list.isNotEmpty()) byMonth[m] = list
+                }
+                intra to byMonth
+            }
+            val resultMap = withContext(Dispatchers.Default) {
+                val activePool = dailyList.ifEmpty { akhirList }.ifEmpty { intraList }
 
             fun parseYm(dateStr: String): Pair<Int, Int>? {
                 val parsed = DateTenorUtils.parseYearMonthDay(dateStr) ?: return null
@@ -1058,14 +1203,6 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             val blnLaluYm = if (blnLaluList.isNotEmpty()) parseYm(periodDateBulanLalu.value) else null
 
             val (endY, endM) = dailyYm ?: akhirYm ?: blnLaluYm ?: (fallbackY to fallbackM)
-
-            val cachedAllByMonth = mutableMapOf<Int, List<CustomerEntity>>()
-            for (m in 1..12) {
-                val cached = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
-                if (cached.isNotEmpty()) {
-                    cachedAllByMonth[m] = cached
-                }
-            }
 
             fun shiftMonth(year: Int, month: Int, delta: Int): Pair<Int, Int> {
                 val totalMonths = year * 12 + (month - 1) + delta
@@ -1224,10 +1361,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     hasData = unitDeb > 0
                 )
             }
+            resultMap
+            }
 
             dashboardMonthlyRealisasi.value = resultMap
             lastRealisasiComputeSignature = signature
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             android.util.Log.e("CustomerViewModel", "Failed to recompute monthly realisasi chart", e)
         }
     }
@@ -1290,6 +1430,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 val cachedDi319 = repository.getCachedDi319RowsOnce()
                 if (cachedDi319.isNotEmpty() && di319Rows.value.isEmpty()) {
                     di319Rows.value = cachedDi319
+                }
+
+                val cachedCollectionReport = repository.getCachedCollectionReportRowsOnce()
+                if (cachedCollectionReport.isNotEmpty() && collectionReportRows.value.isEmpty()) {
+                    collectionReportRows.value = cachedCollectionReport
                 }
 
                 val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
@@ -1480,16 +1625,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     /**
      * Prefetch all 12 months for LW321 and save to Room MonthlyHistoryEntity.
-     * Skips network calls if monthly history is already cached in Room.
+     * Resolves Room/file caches first, then streams missing months concurrently via Flow + Semaphore-bounded Deferred tasks.
      */
     suspend fun prefetchAllMonthlyKolek(forceRefresh: Boolean = false) {
         val isOffline = isOfflineModeEnabled.value
         val hasNetwork = isOffline || repository.isNetworkAvailable(getApplication())
+        val sourcesToFetch = linkedMapOf<Int, Pair<String?, String?>>()
+
         for (m in 1..12) {
             try {
                 var existingKolek = monthlyLw321KolekCache[m]
                 var existingTgk = monthlyLw321TunggakanCache[m]
-                if (existingKolek == null || existingTgk == null) {
+                if (!forceRefresh && (existingKolek == null || existingTgk == null)) {
                     val (roomKolek, roomTgk) = repository.getMonthlyHistoryMapsOnce(m)
                     if (existingKolek == null && roomKolek.isNotEmpty()) {
                         existingKolek = roomKolek
@@ -1500,13 +1647,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         monthlyLw321TunggakanCache[m] = roomTgk
                     }
                 }
-                if (existingKolek == null) {
+                if (!forceRefresh && existingKolek == null) {
                     existingKolek = LocalSummaryCache.loadMonthlyKolekMap(getApplication(), m)
                     if (!existingKolek.isNullOrEmpty()) {
                         monthlyLw321KolekCache[m] = existingKolek
                     }
                 }
-                if (existingTgk == null) {
+                if (!forceRefresh && existingTgk == null) {
                     existingTgk = LocalSummaryCache.loadMonthlyTunggakanMap(getApplication(), m)
                     if (!existingTgk.isNullOrEmpty()) {
                         monthlyLw321TunggakanCache[m] = existingTgk
@@ -1523,10 +1670,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 } else null
 
                 if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
-                    val (fetchedKolek, fetchedTgk) = SpreadsheetService.fetchLw321MonthlyKolekAndTunggakanMaps(
-                        if (isOffline) null else url,
-                        offlineContent
-                    )
+                    sourcesToFetch[m] = (if (isOffline) null else url) to offlineContent
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                android.util.Log.e("CustomerViewModel", "Prefetch cache check failed for month $m", e)
+            }
+        }
+
+        if (sourcesToFetch.isNotEmpty()) {
+            try {
+                repository.fetchMonthlyKolekStream(sourcesToFetch, concurrency = 4).collect { (m, maps) ->
+                    val (fetchedKolek, fetchedTgk) = maps
                     if (fetchedKolek.isNotEmpty() || fetchedTgk.isNotEmpty()) {
                         if (fetchedKolek.isNotEmpty()) monthlyLw321KolekCache[m] = fetchedKolek
                         if (fetchedTgk.isNotEmpty()) monthlyLw321TunggakanCache[m] = fetchedTgk
@@ -1535,7 +1690,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.e("CustomerViewModel", "Prefetch failed for month $m", e)
+                if (e is CancellationException) throw e
+                android.util.Log.e("CustomerViewModel", "Prefetch monthly stream failed", e)
             }
         }
         publishMonthlyKolekHistory()
@@ -1597,6 +1753,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
                 val resultMap = mutableMapOf<Int, String>()
                 val tunggakanResultMap = mutableMapOf<Int, Double?>()
+                val monthsNeedingFetch = mutableListOf<Int>()
 
                 for (m in 1..12) {
                     if (!forceRefresh && m in cachedMonthsInRoom) {
@@ -1630,45 +1787,65 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     }
 
                     if ((monthMap == null || tgkMap == null || forceRefresh) && hasNetwork) {
+                        monthsNeedingFetch.add(m)
+                    } else {
+                        resultMap[m] = monthMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: "-"
+                        tunggakanResultMap[m] = tgkMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } }
+                    }
+                }
+
+                // Publish cached months immediately before fetching any missing remote months
+                if (resultMap.isNotEmpty()) {
+                    monthlyKolekHistory.value = resultMap.toMap()
+                    monthlyTunggakanHistory.value = tunggakanResultMap.toMap()
+                }
+
+                if (monthsNeedingFetch.isNotEmpty() && hasNetwork) {
+                    val fetchSources = linkedMapOf<Int, Pair<String?, String?>>()
+                    monthsNeedingFetch.forEach { m ->
                         val url = lw321AllUrls[m]?.value ?: ""
                         val offlineContent = if (isOffline) {
                             getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
                         } else null
-
                         if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
-                            val (fetchedKolek, fetchedTgk) = SpreadsheetService.fetchLw321MonthlyKolekAndTunggakanMaps(
-                                if (isOffline) null else url,
-                                offlineContent
-                            )
-                            if (fetchedKolek.isNotEmpty() || fetchedTgk.isNotEmpty()) {
-                                if (fetchedKolek.isNotEmpty()) {
-                                    monthMap = fetchedKolek
-                                    monthlyLw321KolekCache[m] = fetchedKolek
-                                }
-                                if (fetchedTgk.isNotEmpty()) {
-                                    tgkMap = fetchedTgk
-                                    monthlyLw321TunggakanCache[m] = fetchedTgk
-                                }
-                                repository.saveMonthlyHistory(m, fetchedKolek, fetchedTgk)
-                            }
+                            fetchSources[m] = (if (isOffline) null else url) to offlineContent
+                        } else {
+                            resultMap[m] = "-"
+                            tunggakanResultMap[m] = null
                         }
                     }
 
-                    val foundKolek = monthMap?.let { map ->
-                        lookupKeys.firstNotNullOfOrNull { k -> map[k] }
-                    } ?: "-"
-                    val foundTgk = tgkMap?.let { map ->
-                        lookupKeys.firstNotNullOfOrNull { k -> map[k] }
+                    if (fetchSources.isNotEmpty()) {
+                        repository.fetchMonthlyKolekStream(fetchSources, concurrency = 4).collect { (m, maps) ->
+                            val (fetchedKolek, fetchedTgk) = maps
+                            val activeKolekMap = if (fetchedKolek.isNotEmpty()) {
+                                monthlyLw321KolekCache[m] = fetchedKolek
+                                fetchedKolek
+                            } else {
+                                monthlyLw321KolekCache[m]
+                            }
+                            val activeTgkMap = if (fetchedTgk.isNotEmpty()) {
+                                monthlyLw321TunggakanCache[m] = fetchedTgk
+                                fetchedTgk
+                            } else {
+                                monthlyLw321TunggakanCache[m]
+                            }
+                            if (fetchedKolek.isNotEmpty() || fetchedTgk.isNotEmpty()) {
+                                repository.saveMonthlyHistory(m, fetchedKolek, fetchedTgk)
+                            }
+                            resultMap[m] = activeKolekMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: "-"
+                            tunggakanResultMap[m] = activeTgkMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } }
+                            monthlyKolekHistory.value = resultMap.toMap()
+                            monthlyTunggakanHistory.value = tunggakanResultMap.toMap()
+                        }
                     }
-
-                    resultMap[m] = foundKolek
-                    tunggakanResultMap[m] = foundTgk
                 }
 
-                monthlyKolekHistory.value = resultMap
-                monthlyTunggakanHistory.value = tunggakanResultMap
+                monthlyKolekHistory.value = resultMap.toMap()
+                monthlyTunggakanHistory.value = tunggakanResultMap.toMap()
                 publishMonthlyKolekHistory()
             } catch (e: Exception) {
+                if (e is CancellationException) throw e
                 android.util.Log.e("CustomerViewModel", "Failed to load monthly customer history", e)
             } finally {
                 isMonthlyKolekLoading.value = false
@@ -1786,94 +1963,66 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     fun fetchPeriodDates() {
         viewModelScope.launch(Dispatchers.IO) {
             if (isOfflineModeEnabled.value) {
-                val dailyContent = getOfflineFileContent("url_3")
-                if (!dailyContent.isNullOrBlank()) {
-                    val d = extractDateFromCsvContent(dailyContent)
-                    if (d.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_daily", d).apply()
-                        periodDateDaily.value = d
-                    }
-                }
-                val blnLaluContent = getOfflineFileContent("url_1")
-                if (!blnLaluContent.isNullOrBlank()) {
-                    val d = extractDateFromCsvContent(blnLaluContent)
-                    if (d.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_bulan_lalu", d).apply()
-                        periodDateBulanLalu.value = d
-                    }
-                }
-                val akhirBlnContent = getOfflineFileContent("url_2")
-                if (!akhirBlnContent.isNullOrBlank()) {
-                    val d = extractDateFromCsvContent(akhirBlnContent)
-                    if (d.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_akhir_bulan", d).apply()
-                        periodDateAkhirBulan.value = d
-                    }
-                }
-                val eContent = getOfflineFileContent("e_url_1")
-                if (!eContent.isNullOrBlank()) {
-                    val d = extractDateFromCsvContent(eContent)
-                    if (d.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_lw325", d).apply()
-                        periodDateLw325.value = d
-                    }
+                val offlineTargets = listOf(
+                    Triple("period_date_daily", periodDateDaily, "url_3"),
+                    Triple("period_date_bulan_lalu", periodDateBulanLalu, "url_1"),
+                    Triple("period_date_akhir_bulan", periodDateAkhirBulan, "url_2"),
+                    Triple("period_date_lw325", periodDateLw325, "e_url_1")
+                )
+                coroutineScope {
+                    offlineTargets.map { (prefKey, stateFlow, fileKey) ->
+                        async(Dispatchers.IO) {
+                            val content = getOfflineFileContent(fileKey)
+                            if (!content.isNullOrBlank()) {
+                                val d = withContext(Dispatchers.Default) { extractDateFromCsvContent(content) }
+                                if (d.isNotBlank()) {
+                                    sharedPrefs.edit().putString(prefKey, d).apply()
+                                    stateFlow.value = d
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
                 return@launch
             }
 
             SpreadsheetService.withSyncCsvCache {
-                // 1. Bulan Lalu
-                val u1 = url1.value
-                if (u1.isNotBlank()) {
-                    val date = extractB5DateFromUrlOrCache(u1)
-                    if (date.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_bulan_lalu", date).apply()
-                        periodDateBulanLalu.value = date
-                    }
-                }
-                // 2. Akhir Bulan
-                val u2 = url2.value
-                if (u2.isNotBlank()) {
-                    val date = extractB5DateFromUrlOrCache(u2)
-                    if (date.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_akhir_bulan", date).apply()
-                        periodDateAkhirBulan.value = date
-                    }
-                }
-                // 3. Daily
-                val u3 = url3.value
-                if (u3.isNotBlank()) {
-                    val date = extractB5DateFromUrlOrCache(u3)
-                    if (date.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_daily", date).apply()
-                        periodDateDaily.value = date
-                    }
-                }
-                // 4. LW325 (Ekstrakomp)
-                val eu1 = eUrl1.value
-                if (eu1.isNotBlank()) {
-                    val date = extractB5DateFromUrlOrCache(eu1)
-                    if (date.isNotBlank()) {
-                        sharedPrefs.edit().putString("period_date_lw325", date).apply()
-                        periodDateLw325.value = date
-                    }
+                coroutineScope {
+                    val onlineTargets = listOf(
+                        Triple("period_date_bulan_lalu", periodDateBulanLalu, url1.value),
+                        Triple("period_date_akhir_bulan", periodDateAkhirBulan, url2.value),
+                        Triple("period_date_daily", periodDateDaily, url3.value),
+                        Triple("period_date_lw325", periodDateLw325, eUrl1.value)
+                    )
+                    onlineTargets.map { (prefKey, stateFlow, url) ->
+                        async(Dispatchers.IO) {
+                            if (url.isNotBlank()) {
+                                val date = extractB5DateFromUrlOrCache(url)
+                                if (date.isNotBlank()) {
+                                    sharedPrefs.edit().putString(prefKey, date).apply()
+                                    stateFlow.value = date
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
             }
         }
     }
 
-    private fun extractB5DateFromUrlOrCache(rawUrl: String): String {
+    private suspend fun extractB5DateFromUrlOrCache(rawUrl: String): String {
         if (rawUrl.isBlank()) return ""
-        try {
+        return try {
             val csvContent = SpreadsheetService.getCachedCsvDuringSync(rawUrl)
                 ?: SpreadsheetService.downloadSpreadsheetCsv(rawUrl)
             if (csvContent.isNotBlank()) {
-                return extractDateFromCsvContent(csvContent)
-            }
+                withContext(Dispatchers.Default) { extractDateFromCsvContent(csvContent) }
+            } else ""
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             android.util.Log.e("CustomerViewModel", "Failed to extract B5 from $rawUrl", e)
+            ""
         }
-        return ""
     }
 
     fun saveCustomUrl(url: String) {
@@ -1922,6 +2071,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 "k_url_1" -> offlineNameKUrl1.value = ""
                 "di319_url" -> offlineNameDi319Url.value = ""
                 "lw325_daily_url" -> offlineNameLw325Daily.value = ""
+                "collection_report_url" -> offlineNameCollectionReport.value = ""
             }
             if (isOfflineModeEnabled.value) {
                 refreshSpreadsheetData()
@@ -1949,6 +2099,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         "k_url_1" -> offlineNameKUrl1.value = displayName
                         "di319_url" -> offlineNameDi319Url.value = displayName
                         "lw325_daily_url" -> offlineNameLw325Daily.value = displayName
+                        "collection_report_url" -> offlineNameCollectionReport.value = displayName
                     }
                 }
                 
@@ -2421,10 +2572,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     private val initialMenu = sharedPrefs.getString("last_selected_menu", "INTRAKOMP") ?: "INTRAKOMP"
     private val initialFilters = loadMenuFiltersFromPrefs(initialMenu)
 
+    private val intraCustomersState: StateFlow<List<CustomerEntity>> =
+        repository.getCustomersFlow("INTRAKOMP")
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val ekstraCustomersState: StateFlow<List<CustomerEntity>> =
+        repository.getCustomersFlow("EKSTRAKOMP")
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     // UI state parameters
     val selectedMenu = MutableStateFlow(initialMenu)
     private val menuFilterCache = mutableMapOf<String, FilterParams>()
     private var isSwitchingMenu = false
+    private val batchFilterSwitching = MutableStateFlow(false)
     val searchQuery = MutableStateFlow(initialFilters.search)
     val filterKolek = MutableStateFlow(initialFilters.kolek)
     val filterMantri = MutableStateFlow(initialFilters.mantri)
@@ -2515,18 +2674,21 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             combine(filterSetorPokok, filterTusim, filterTucil, filterTunggakanKurang6Bln) { sp, tus, tuc, tg6 ->
                 listOf(sp, tus, tuc, tg6)
             },
-            combine(filterJatuhTempoOnly, selectedJatuhTempoH) { jt, jh -> jt to jh }
-        ) { toggles, jtPair ->
+            combine(filterJatuhTempoOnly, selectedJatuhTempoH, batchFilterSwitching) { jt, jh, switching ->
+                Triple(jt, jh, switching)
+            }
+        ) { toggles, jtTriple ->
             ToggleFilters(
                 sp = toggles[0],
                 tus = toggles[1],
                 tuc = toggles[2],
                 tg6 = toggles[3],
-                jt = jtPair.first,
-                jtH = jtPair.second
-            )
+                jt = jtTriple.first,
+                jtH = jtTriple.second
+            ) to jtTriple.third
         }
-    ) { group1, group2, group3, group4, group5 ->
+    ) { group1, group2, group3, group4, togglePair ->
+        val (group5, switching) = togglePair
         FilterParams(
             search = group1.first,
             kolek = group1.second,
@@ -2548,8 +2710,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             jatuhTempoOnly = group5.jt,
             jatuhTempoH = group5.jtH,
             desa = group4[4]
-        )
+        ) to switching
     }
+        .filter { !it.second }
+        .map { it.first }
+        .distinctUntilChanged()
 
     // Initialized in consolidated init block below after all properties are ready
 
@@ -2582,27 +2747,31 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     // Dynamic list of unique Mantris based on active menu and dashboard data (tanpa No PN)
     val availableMantris: StateFlow<List<String>> = combine(
-        selectedMenu.flatMapLatest { menu ->
-            val actualMenu = when (menu) {
-                "KELOLAAN", "DASHBOARD" -> "INTRAKOMP"
-                else -> menu
-            }
-            repository.getCustomersFlow(actualMenu)
-        },
+        selectedMenu,
+        intraCustomersState,
+        ekstraCustomersState,
         mantriSummaryBulanLalu,
-        mantriSummaryAkhirBulan,
-        mantriSummaryDaily
-    ) { customers, bln, akhir, daily ->
+        mantriSummaryAkhirBulan
+    ) { menu, intra, ekstra, bln, akhir ->
+        val customers = when (menu) {
+            "KELOLAAN", "DASHBOARD", "INTRAKOMP" -> intra
+            "EKSTRAKOMP" -> ekstra
+            "KUNJUNGAN" -> intra + ekstra
+            else -> emptyList()
+        }
         val fromCust = customers.map { cleanMantriNameOnly(it.namaMantri) }.filter { it.isNotBlank() }
-        val fromSummaries = (bln.keys + akhir.keys + daily.keys).map { cleanMantriNameOnly(it) }.filter { it.isNotBlank() }
+        val fromSummaries = (bln.keys + akhir.keys + mantriSummaryDaily.value.keys).map { cleanMantriNameOnly(it) }.filter { it.isNotBlank() }
         val allDistinct = (fromCust + fromSummaries).distinct()
         val nonBlank = allDistinct.filter { it != "Blank PN" }.sorted()
         val hasBlank = allDistinct.any { it == "Blank PN" }
         listWithAll(if (hasBlank) nonBlank + listOf("Blank PN") else nonBlank)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
     val availableLoginMantris: StateFlow<List<MantriLoginOption>> = combine(
-        repository.getCustomersFlow("INTRAKOMP"),
+        intraCustomersState,
         mantriSummaryBulanLalu,
         mantriSummaryAkhirBulan,
         mantriSummaryDaily
@@ -2646,22 +2815,32 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             .sortedBy { it.name.lowercase() }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun extractMonthFromDate(dateStr: String): String? = DateTenorUtils.extractMonthFromDate(dateStr)
 
     fun extractYearFromDate(dateStr: String): String? = DateTenorUtils.extractYearFromDate(dateStr)
 
     // Dynamic list of unique NPDs based on active menu's customers
-    val availableNpds: StateFlow<List<String>> = selectedMenu.flatMapLatest { menu ->
-        val actualMenu = if (menu == "KELOLAAN" || menu == "KUNJUNGAN") "INTRAKOMP" else menu
-        repository.getCustomersFlow(actualMenu)
-    }.combine(selectedMenu) { customers, _ ->
-        val list = listWithAll(customers.map { it.npd.trim() }.filter { it.isNotBlank() }.distinct().sortedWith(compareBy { it.toIntOrNull() ?: Int.MAX_VALUE }))
-        list
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    val availableNpds: StateFlow<List<String>> = combine(
+        selectedMenu,
+        intraCustomersState,
+        ekstraCustomersState
+    ) { menu, intra, ekstra ->
+        val customers = when (menu) {
+            "KELOLAAN", "KUNJUNGAN", "INTRAKOMP" -> intra
+            "EKSTRAKOMP" -> ekstra
+            else -> emptyList()
+        }
+        listWithAll(customers.map { it.npd.trim() }.filter { it.isNotBlank() }.distinct().sortedWith(compareBy { it.toIntOrNull() ?: Int.MAX_VALUE }))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
-    val availableYearsPh: StateFlow<List<String>> = repository.getCustomersFlow("EKSTRAKOMP").map { customers ->
+    val availableYearsPh: StateFlow<List<String>> = ekstraCustomersState.map { customers ->
         val years = customers.mapNotNull {
             val tglPh = it.extraColumns.split("||")
                 .firstOrNull { it.startsWith("Tgl PH::") }
@@ -2669,27 +2848,35 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             extractYearFromDate(tglPh)
         }.filter { it.length == 4 && it.all { char -> char.isDigit() } }.distinct().sorted()
         listWithAll(years)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
-    val availableYearsRealisasi: StateFlow<List<String>> = repository.getCustomersFlow("EKSTRAKOMP").map { customers ->
+    val availableYearsRealisasi: StateFlow<List<String>> = ekstraCustomersState.map { customers ->
         val years = customers.mapNotNull {
             extractYearFromDate(it.tglReal)
         }.filter { it.length == 4 && it.all { char -> char.isDigit() } }.distinct().sorted()
         listWithAll(years)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
-    val availableSegmensEkstrakomp: StateFlow<List<String>> = repository.getCustomersFlow("EKSTRAKOMP").map { customers ->
+    val availableSegmensEkstrakomp: StateFlow<List<String>> = ekstraCustomersState.map { customers ->
         val segmens = customers.map { mapEkstrakompSegmen(it.segmen) }.filter { it.isNotBlank() }.distinct().sorted()
         listWithAll(segmens)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
     val availableDesas: StateFlow<List<String>> = combine(
         selectedMenu,
-        kunjunganKeys,
-        repository.getCustomersFlow("INTRAKOMP"),
-        repository.getCustomersFlow("EKSTRAKOMP"),
+        intraCustomersState,
+        ekstraCustomersState,
         loggedInPN
-    ) { menu, keys, intra, ekstra, pn ->
+    ) { menu, intra, ekstra, pn ->
         val all = intra + ekstra
         val targetList = if (menu == "KUNJUNGAN") {
             val pool = if (pn.isNotBlank()) {
@@ -2710,25 +2897,25 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 ?.substringAfter("Desa::")?.trim()?.uppercase()
         }.filter { it.isNotBlank() }.distinct().sorted()
         listWithAll(desas)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
     // Intermediate filtered list before Tahun Lunas & Sorting, used by both availableYears and customersList
     private val customersFilteredBeforeTahun: StateFlow<List<CustomerEntity>> = combine(
-        selectedMenu.flatMapLatest { menu ->
-            if (menu == "KUNJUNGAN") {
-                combine(
-                    repository.getCustomersFlow("INTRAKOMP"),
-                    repository.getCustomersFlow("EKSTRAKOMP")
-                ) { intra, ekstra -> intra + ekstra }
-            } else {
-                val actualMenu = if (menu == "KELOLAAN") "INTRAKOMP" else menu
-                repository.getCustomersFlow(actualMenu)
+        combine(selectedMenu, intraCustomersState, ekstraCustomersState) { menu, intra, ekstra ->
+            when (menu) {
+                "KUNJUNGAN" -> intra + ekstra
+                "EKSTRAKOMP" -> ekstra
+                "KELOLAAN", "INTRAKOMP" -> intra
+                else -> emptyList()
             }
         },
         filtersFlow,
-        combine(loggedInPN, selectedMenu, kunjunganKeys, activeVisitDateStr) { pn, menu, keys, date ->
-            CustomerListMetadata(pn, menu, keys, date)
-        },
+        combine(loggedInPN, selectedMenu, kunjunganKeys, activeVisitDateStr, batchFilterSwitching) { pn, menu, keys, date, switching ->
+            CustomerListMetadata(pn, menu, keys, date) to switching
+        }.filter { !it.second }.map { it.first },
         combine(dailyDataMap, di319Rows, tindakLanjutMap) { dMap, di319, tlMap -> Triple(dMap, di319, tlMap) }
     ) { rawList, filterParams, details, extraData ->
         val loggedInPN = details.loggedInPN
@@ -3237,17 +3424,80 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }.distinct().sorted()
             listWithAll(years)
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
     // Filtered, searched, and sorted customers list
     val customersList: StateFlow<List<CustomerEntity>> = combine(
         customersFilteredBeforeTahun,
         filterTahunLunas,
         selectedMenu,
-        combine(sortColumn, sortDirection) { col, dir -> col to dir }
-    ) { baseList, tahun, selectedMenu, sortParams ->
+        combine(sortColumn, sortDirection) { col, dir -> col to dir },
+        lw325DailyCustomers
+    ) { baseList, tahun, selectedMenu, sortParams, lw325DailyList ->
         val (sortCol, sortDir) = sortParams
         var filteredList = baseList
+
+        if (selectedMenu == "EKSTRAKOMP" && lw325DailyList.isNotEmpty()) {
+            val lw325Map = HashMap<String, Double>(lw325DailyList.size * 6)
+            for (d in lw325DailyList) {
+                val dailyVal = d.osPinjaman + d.pinalty
+                val rawRek = d.noRekening.trim()
+                if (rawRek.isNotBlank()) {
+                    lw325Map[rawRek] = dailyVal
+                    val fmt15 = SpreadsheetService.formatRekening15(rawRek)
+                    if (fmt15.isNotBlank()) lw325Map[fmt15] = dailyVal
+                    val cleanRek = rawRek.filter { it.isDigit() }
+                    if (cleanRek.isNotBlank()) {
+                        lw325Map[cleanRek] = dailyVal
+                        val noZero = cleanRek.trimStart('0')
+                        if (noZero.isNotBlank()) lw325Map[noZero] = dailyVal
+                        if (cleanRek.length >= 15) lw325Map[cleanRek.takeLast(15)] = dailyVal
+                    }
+                }
+                val rawCif = d.cif.trim()
+                if (rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)) {
+                    lw325Map[rawCif] = dailyVal
+                    lw325Map["CIF-$rawCif"] = dailyVal
+                    val cleanCif = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                    if (cleanCif.isNotBlank()) lw325Map[cleanCif] = dailyVal
+                }
+                if (d.namaNasabah.isNotBlank()) {
+                    val normName = d.namaNasabah.trim().lowercase().replace(Regex("\\s+"), " ")
+                    lw325Map["NAME_${d.namaNasabah.trim().lowercase()}"] = dailyVal
+                    lw325Map["NAME_$normName"] = dailyVal
+                }
+            }
+            filteredList = filteredList.map { cust ->
+                val rawRek = cust.noRekening.trim()
+                val cleanRek = rawRek.filter { it.isDigit() }
+                val fmt15 = SpreadsheetService.formatRekening15(rawRek)
+                val rawCif = cust.cif.trim()
+                val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
+                val cleanCif = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                val byRek = lw325Map[rawRek]
+                    ?: (if (fmt15.isNotBlank()) lw325Map[fmt15] else null)
+                    ?: (if (cleanRek.isNotBlank()) lw325Map[cleanRek] ?: lw325Map[cleanRek.trimStart('0')] else null)
+                    ?: (if (cleanRek.length >= 15) lw325Map[cleanRek.takeLast(15)] else null)
+                val byCif = if (byRek == null && hasRealCif) {
+                    lw325Map[rawCif] ?: lw325Map["CIF-$rawCif"] ?: (if (cleanCif.isNotBlank()) lw325Map[cleanCif] else null)
+                } else null
+                val byName = if (byRek == null && byCif == null && cust.namaNasabah.isNotBlank()) {
+                    val normName = cust.namaNasabah.trim().lowercase().replace(Regex("\\s+"), " ")
+                    lw325Map["NAME_${cust.namaNasabah.trim().lowercase()}"] ?: lw325Map["NAME_$normName"]
+                } else null
+
+                val resolvedUpdatePokok = (byRek ?: byCif ?: byName) ?: 0.0
+                val resolvedSetorPokok = ((cust.osPinjaman + cust.pinalty) - resolvedUpdatePokok).coerceAtLeast(0.0)
+                if (cust.updatePokok != resolvedUpdatePokok || cust.setorPokok != resolvedSetorPokok) {
+                    cust.copy(updatePokok = resolvedUpdatePokok, setorPokok = resolvedSetorPokok)
+                } else {
+                    cust
+                }
+            }
+        }
 
         // 5. Tahun Lunas filter
         if (tahun != "SEMUA") {
@@ -3360,21 +3610,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     val dueHCounts: StateFlow<Map<Int, Int>> = combine(
-        selectedMenu.flatMapLatest { menu ->
-            if (menu == "KUNJUNGAN") {
-                combine(
-                    repository.getCustomersFlow("INTRAKOMP"),
-                    repository.getCustomersFlow("EKSTRAKOMP")
-                ) { intra, ekstra -> intra + ekstra }
-            } else {
-                val actualMenu = if (menu == "KELOLAAN") "INTRAKOMP" else menu
-                repository.getCustomersFlow(actualMenu)
+        combine(selectedMenu, intraCustomersState, ekstraCustomersState) { menu, intra, ekstra ->
+            when (menu) {
+                "KUNJUNGAN" -> intra + ekstra
+                "EKSTRAKOMP" -> ekstra
+                "KELOLAAN", "INTRAKOMP" -> intra
+                else -> emptyList()
             }
         },
         filtersFlow,
-        combine(loggedInPN, selectedMenu, kunjunganKeys, activeVisitDateStr) { pn, menu, keys, date ->
-            CustomerListMetadata(pn, menu, keys, date)
-        }
+        combine(loggedInPN, selectedMenu, kunjunganKeys, activeVisitDateStr, batchFilterSwitching) { pn, menu, keys, date, switching ->
+            CustomerListMetadata(pn, menu, keys, date) to switching
+        }.filter { !it.second }.map { it.first }
     ) { rawList, filterParams, details ->
         val activeDate = details.activeVisitDate
         val selectedMenu = details.selectedMenu
@@ -3574,8 +3821,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     // Helper flow that aggregates both types of database customers
     val allCustomersList: StateFlow<List<CustomerEntity>> = combine(
-        repository.getCustomersFlow("INTRAKOMP"),
-        repository.getCustomersFlow("EKSTRAKOMP")
+        intraCustomersState,
+        ekstraCustomersState
     ) { intra, ekstra ->
         intra + ekstra
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -3947,6 +4194,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         saveMenuFiltersToPrefs(oldMenu, currentFilters)
 
         isSwitchingMenu = true
+        batchFilterSwitching.value = true
         try {
             // Load new menu's filters or use default
             val loadedFilters = menuFilterCache[menu] ?: loadMenuFiltersFromPrefs(menu)
@@ -3996,8 +4244,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
             selectedMenu.value = menu
             menuFilterCache[menu] = newFilters
-            saveMenuFiltersToPrefs(menu, newFilters)
+            if (newFilters != loadedFilters) {
+                saveMenuFiltersToPrefs(menu, newFilters)
+            }
         } finally {
+            batchFilterSwitching.value = false
             isSwitchingMenu = false
         }
 
@@ -4006,25 +4257,30 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resetActiveFiltersForQuickJump() {
-        searchQuery.value = ""
-        filterKolek.value = "SEMUA"
-        filterKolekUpdate.value = "SEMUA"
-        filterKolekBlnLalu.value = "SEMUA"
-        filterMantri.value = "SEMUA"
-        setFilterBulanLunas("SEMUA")
-        filterTahunLunas.value = "SEMUA"
-        filterOS.value = "SEMUA"
-        filterPlafondRange.value = "SEMUA"
-        filterTenorRange.value = "SEMUA"
-        filterSegmen.value = "SEMUA"
-        filterNpd.value = "SEMUA"
-        filterDesa.value = "SEMUA"
-        filterAlamat.value = ""
-        filterSetorPokok.value = false
-        filterTusim.value = false
-        filterTucil.value = false
-        filterTunggakanKurang6Bln.value = false
-        filterJatuhTempoOnly.value = false
+        batchFilterSwitching.value = true
+        try {
+            searchQuery.value = ""
+            filterKolek.value = "SEMUA"
+            filterKolekUpdate.value = "SEMUA"
+            filterKolekBlnLalu.value = "SEMUA"
+            filterMantri.value = "SEMUA"
+            setFilterBulanLunas("SEMUA")
+            filterTahunLunas.value = "SEMUA"
+            filterOS.value = "SEMUA"
+            filterPlafondRange.value = "SEMUA"
+            filterTenorRange.value = "SEMUA"
+            filterSegmen.value = "SEMUA"
+            filterNpd.value = "SEMUA"
+            filterDesa.value = "SEMUA"
+            filterAlamat.value = ""
+            filterSetorPokok.value = false
+            filterTusim.value = false
+            filterTucil.value = false
+            filterTunggakanKurang6Bln.value = false
+            filterJatuhTempoOnly.value = false
+        } finally {
+            batchFilterSwitching.value = false
+        }
     }
 
     fun checkAndRefreshIfEmpty(menu: String) {
@@ -4067,7 +4323,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     // syncJob declared at top of class before init
 
     /**
-     * Trigger fresh data download from Google Sheets
+     * Trigger fresh data download from Google Sheets using parallel Deferred execution and Flow streams.
+     * Network I/O stays on Dispatchers.IO, CSV parsing/aggregations run on Dispatchers.Default, keeping UI responsive.
      */
     fun refreshSpreadsheetData(force: Boolean = false) {
         if (!force && syncJob?.isActive == true) {
@@ -4091,8 +4348,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 }
                 val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
                 if (cachedDaily.isNotEmpty() && dailyDataMap.value.isEmpty()) {
+                    val lookup = withContext(Dispatchers.Default) { buildLookupMapFromEntities(cachedDaily) }
                     dailyCustomers.value = cachedDaily
-                    dailyDataMap.value = buildLookupMapFromEntities(cachedDaily)
+                    dailyDataMap.value = lookup
                 }
                 val lastMeta = repository.getLastSyncMetadata()
                 val timeSuffix = lastMeta?.let { formatSyncTimestamp(it.lastSyncedAt) }?.takeIf { it.isNotBlank() }
@@ -4108,351 +4366,416 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
             try {
                 SpreadsheetService.withSyncCsvCache {
-                    var anySyncResult: Result<Unit>? = null
-
                     if (activeMenu == "SIMPANAN" && !force) {
-                        val di319List: List<com.example.data.model.Di319Row> = try {
-                            if (isOffline) {
-                                val di319OfflineContent = getOfflineFileContent("di319_url")
-                                if (!di319OfflineContent.isNullOrBlank()) {
-                                    SpreadsheetService.fetchDi319Data(null, di319OfflineContent)
-                                } else emptyList()
-                            } else {
-                                val url = di319Url.value
-                                if (url.isNotBlank()) SpreadsheetService.fetchDi319Data(url, null) else emptyList()
-                            }
-                        } catch (e: Exception) {
-                            android.util.Log.e("CustomerViewModel", "Failed to directly load di319 mapping", e)
-                            emptyList()
-                        }
-
-                        if (di319List.isNotEmpty()) {
-                            di319Rows.value = di319List
-                            repository.saveDi319Rows(di319List)
-                            isShowingCachedOfflineData.value = false
-                        } else {
-                            val cachedDi319 = repository.getCachedDi319RowsOnce()
-                            if (cachedDi319.isNotEmpty()) {
-                                di319Rows.value = cachedDi319
-                                isShowingCachedOfflineData.value = true
-                                val lastMeta = repository.getLastSyncMetadata()
-                                val timeStr = lastMeta?.let { formatSyncTimestamp(it.lastSyncedAt) }?.takeIf { it.isNotBlank() }
-                                errorMessage.value = if (timeStr != null) {
-                                    "Gagal menyegarkan Simpanan DI319. Menampilkan cache Room terakhir ($timeStr)."
-                                } else {
-                                    "Gagal menyegarkan Simpanan DI319. Menampilkan cache Room terakhir."
+                        val offContent = if (isOffline) getOfflineFileContent("di319_url") else null
+                        val targetUrl = if (!isOffline) di319Url.value.ifBlank { null } else null
+                        repository.fetchDi319DataFlow(targetUrl, offContent).collect { resource ->
+                            when (resource) {
+                                is SheetsSyncResource.Loading -> Unit
+                                is SheetsSyncResource.Success -> {
+                                    di319Rows.value = resource.data
+                                    isShowingCachedOfflineData.value = resource.fromCache
+                                    if (resource.fromCache) {
+                                        val lastMeta = repository.getLastSyncMetadata()
+                                        val timeStr = lastMeta?.let { formatSyncTimestamp(it.lastSyncedAt) }?.takeIf { it.isNotBlank() }
+                                        errorMessage.value = if (timeStr != null) {
+                                            "Gagal menyegarkan Simpanan DI319. Menampilkan cache Room terakhir ($timeStr)."
+                                        } else {
+                                            "Gagal menyegarkan Simpanan DI319. Menampilkan cache Room terakhir."
+                                        }
+                                    }
                                 }
-                            } else {
-                                errorMessage.value = "Gagal memuat data Simpanan DI319."
+                                is SheetsSyncResource.Error -> {
+                                    errorMessage.value = resource.throwable.message ?: "Gagal memuat data Simpanan DI319."
+                                }
                             }
                         }
                         return@withSyncCsvCache
                     }
 
                     val fetchMenu = if (activeMenu == "KELOLAAN" || activeMenu == "KUNJUNGAN" || activeMenu == "SIMPANAN") "INTRAKOMP" else activeMenu
-
                     val syncIntra = force || fetchMenu == "INTRAKOMP"
                     val syncEkstra = force || fetchMenu == "EKSTRAKOMP"
 
-                    // 1. Sync INTRAKOMP (or active custom menu)
-                    if (syncIntra || (fetchMenu != "INTRAKOMP" && fetchMenu != "EKSTRAKOMP")) {
-                        val offlineTargetContent = if (isOffline) {
-                            when (fetchMenu) {
-                                "INTRAKOMP" -> {
+                    val offlineTargetContent = if (isOffline && (syncIntra || (fetchMenu != "INTRAKOMP" && fetchMenu != "EKSTRAKOMP"))) {
+                        when (fetchMenu) {
+                            "INTRAKOMP" -> {
+                                if (selectedBottomNav.value == "MONITORING" || selectedBottomNav.value == "KELOLAAN") {
+                                    getOfflineFileContent("url_2")
+                                } else {
+                                    when {
+                                        selectedPeriodSource.value.startsWith("BULAN_") -> {
+                                            val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull() ?: 1
+                                            getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
+                                        }
+                                        selectedPeriodSource.value == "BULAN_LALU" -> getOfflineFileContent("url_1")
+                                        selectedPeriodSource.value == "DAILY" -> getOfflineFileContent("url_3")
+                                        else -> getOfflineFileContent("url_2")
+                                    }
+                                }
+                            }
+                            else -> getOfflineFileContent("url_4")
+                        }
+                    } else null
+
+                    val targetUrl = if (!isOffline && (syncIntra || (fetchMenu != "INTRAKOMP" && fetchMenu != "EKSTRAKOMP"))) {
+                        when (fetchMenu) {
+                            "INTRAKOMP" -> {
+                                if (selectedBottomNav.value == "MONITORING" || selectedBottomNav.value == "KELOLAAN") {
+                                    url2.value
+                                } else {
+                                    when {
+                                        selectedPeriodSource.value.startsWith("BULAN_") -> {
+                                            val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull() ?: 1
+                                            val monthUrl = lw321AllUrls[m]?.value ?: ""
+                                            if (monthUrl.isNotBlank()) monthUrl else url2.value
+                                        }
+                                        selectedPeriodSource.value == "BULAN_LALU" -> url1.value
+                                        selectedPeriodSource.value == "DAILY" -> url3.value
+                                        else -> url2.value
+                                    }
+                                }
+                            }
+                            else -> customSpreadsheetUrl.value
+                        }
+                    } else null
+
+                    val hasIntraInput = if (isOffline) !offlineTargetContent.isNullOrBlank() else !targetUrl.isNullOrBlank()
+                    if ((syncIntra || (fetchMenu != "INTRAKOMP" && fetchMenu != "EKSTRAKOMP")) && !hasIntraInput && isOffline && !force) {
+                        errorMessage.value = "Mode Offline Aktif: Harap pilih/upload file CSV terlebih dahulu di menu popup Offline."
+                        return@withSyncCsvCache
+                    }
+
+                    var anySyncResult: Result<Unit>? = null
+
+                    coroutineScope {
+                        // 1. Concurrent Deferred: INTRAKOMP (or custom menu) via Flow
+                        val intraDeferred: Deferred<Result<Unit>?> = async(Dispatchers.IO) {
+                            if ((syncIntra || (fetchMenu != "INTRAKOMP" && fetchMenu != "EKSTRAKOMP")) && hasIntraInput) {
+                                val offlinePreviousMonthContent = if (isOffline && fetchMenu == "INTRAKOMP") getOfflineFileContent("url_1") else null
+                                val offlineLw321Content = if (isOffline && fetchMenu == "INTRAKOMP") getOfflineFileContent("url_4") else null
+                                val previousMonthUrl = if (!isOffline && fetchMenu == "INTRAKOMP") {
                                     if (selectedBottomNav.value == "MONITORING" || selectedBottomNav.value == "KELOLAAN") {
-                                        getOfflineFileContent("url_2")
+                                        urlLw321BlnLalu.value
+                                    } else if (selectedPeriodSource.value.startsWith("BULAN_")) {
+                                        val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull() ?: 1
+                                        if (m > 1) lw321AllUrls[m - 1]?.value?.takeIf { it.isNotBlank() } ?: urlLw321BlnLalu.value else urlLw321BlnLalu.value
                                     } else {
-                                        when {
-                                            selectedPeriodSource.value.startsWith("BULAN_") -> {
-                                                val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull() ?: 1
-                                                getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
-                                            }
-                                            selectedPeriodSource.value == "BULAN_LALU" -> getOfflineFileContent("url_1")
-                                            selectedPeriodSource.value == "DAILY" -> getOfflineFileContent("url_3")
-                                            else -> getOfflineFileContent("url_2")
+                                        urlLw321BlnLalu.value
+                                    }
+                                } else null
+                                val lw321Url = if (!isOffline && fetchMenu == "INTRAKOMP") url4.value else null
+
+                                var intraRes: Result<Unit>? = null
+                                repository.refreshDataFlow(
+                                    menuType = fetchMenu,
+                                    customUrl = targetUrl,
+                                    previousMonthUrl = previousMonthUrl,
+                                    lw321DatabaseUrl = lw321Url,
+                                    kelolaanDatabaseUrl = null,
+                                    lw325DailyUrl = null,
+                                    offlineTargetContent = offlineTargetContent,
+                                    offlinePreviousMonthContent = offlinePreviousMonthContent,
+                                    offlineLw321Content = offlineLw321Content,
+                                    offlineKelolaanContent = null,
+                                    offlineLw325DailyContent = null
+                                ).collect { resource ->
+                                    when (resource) {
+                                        is SheetsSyncResource.Loading -> Unit
+                                        is SheetsSyncResource.Success -> intraRes = Result.success(Unit)
+                                        is SheetsSyncResource.Error -> intraRes = Result.failure(resource.throwable)
+                                    }
+                                }
+                                if (intraRes?.isSuccess == true && fetchMenu == "INTRAKOMP" && selectedPeriodSource.value.startsWith("BULAN_")) {
+                                    val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull()
+                                    if (m != null && m in 1..12) {
+                                        val freshIntra = repository.getCustomersFlow("INTRAKOMP").first()
+                                        if (freshIntra.isNotEmpty()) {
+                                            repository.savePeriodCustomers("PERIOD_LW321_ALL_$m", freshIntra)
                                         }
                                     }
                                 }
-                                else -> getOfflineFileContent("url_4")
-                            }
-                        } else null
+                                intraRes
+                            } else null
+                        }
 
-                        val offlinePreviousMonthContent = if (isOffline && fetchMenu == "INTRAKOMP") getOfflineFileContent("url_1") else null
-                        val offlineLw321Content = if (isOffline && fetchMenu == "INTRAKOMP") getOfflineFileContent("url_4") else null
-                        val offlineKelolaanContent: String? = null
+                        // 2. Concurrent Deferred: EKSTRAKOMP via Flow
+                        val ekstraDeferred: Deferred<Result<Unit>?> = async(Dispatchers.IO) {
+                            if (syncEkstra) {
+                                val extraTargetUrl = if (!isOffline) {
+                                    if (eUrl1.value.isNotBlank()) eUrl1.value else urlLw325.value
+                                } else null
+                                val extraDbUrl = if (!isOffline) eUrl2.value else null
+                                val extraDailyUrl = if (!isOffline) lw325DailyUrl.value else null
+                                val offExtraTarget = if (isOffline) (getOfflineFileContent("e_url_1") ?: getOfflineFileContent("url_lw325")) else null
+                                val offExtraDb = if (isOffline) getOfflineFileContent("e_url_2") else null
+                                val offExtraDaily = if (isOffline) getOfflineFileContent("lw325_daily_url") else null
 
-                        val targetUrl = if (!isOffline) {
-                            when (fetchMenu) {
-                                "INTRAKOMP" -> {
-                                    if (selectedBottomNav.value == "MONITORING" || selectedBottomNav.value == "KELOLAAN") {
-                                        url2.value
-                                    } else {
-                                        when {
-                                            selectedPeriodSource.value.startsWith("BULAN_") -> {
-                                                val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull() ?: 1
-                                                val monthUrl = lw321AllUrls[m]?.value ?: ""
-                                                if (monthUrl.isNotBlank()) monthUrl else url2.value
+                                val hasExtraInput = if (isOffline) !offExtraTarget.isNullOrBlank() else !extraTargetUrl.isNullOrBlank()
+                                if (hasExtraInput) {
+                                    var ekstraRes: Result<Unit>? = null
+                                    repository.refreshDataFlow(
+                                        menuType = "EKSTRAKOMP",
+                                        customUrl = extraTargetUrl,
+                                        previousMonthUrl = null,
+                                        lw321DatabaseUrl = extraDbUrl,
+                                        kelolaanDatabaseUrl = null,
+                                        lw325DailyUrl = extraDailyUrl,
+                                        offlineTargetContent = offExtraTarget,
+                                        offlinePreviousMonthContent = null,
+                                        offlineLw321Content = offExtraDb,
+                                        offlineKelolaanContent = null,
+                                        offlineLw325DailyContent = offExtraDaily
+                                    ).collect { resource ->
+                                        when (resource) {
+                                            is SheetsSyncResource.Loading -> Unit
+                                            is SheetsSyncResource.Success -> ekstraRes = Result.success(Unit)
+                                            is SheetsSyncResource.Error -> ekstraRes = Result.failure(resource.throwable)
+                                        }
+                                    }
+                                    ekstraRes
+                                } else null
+                            } else null
+                        }
+
+                        // 3. Concurrent Deferred: Daily snapshot & metrics via Flow
+                        val dailyDeferred = async(Dispatchers.IO) {
+                            try {
+                                val dailyOfflineContent = if (isOffline) getOfflineFileContent("url_3") else null
+                                val dailyUrl = if (!isOffline) url3.value.ifBlank { null } else null
+                                if (dailyOfflineContent.isNullOrBlank() && dailyUrl.isNullOrBlank()) return@async
+
+                                repository.fetchDailyInfoFlow(dailyUrl, dailyOfflineContent).collect { dMap ->
+                                    if (dMap.isNotEmpty()) {
+                                        dailyDataMap.value = dMap
+                                    }
+                                    val uniqueDaily = withContext(Dispatchers.Default) { getDistinctCustomers(dMap) }
+                                    if (uniqueDaily.isNotEmpty()) {
+                                        val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                            Triple(
+                                                UnitSummaryData(os = uniqueDaily.sumOf { it.osPinjaman }, debtors = uniqueDaily.size),
+                                                calculateKolekSummary(uniqueDaily),
+                                                calculateMantriSummaries(uniqueDaily)
+                                            )
+                                        }
+                                        repository.savePeriodCustomers("PERIOD_DAILY", uniqueDaily)
+                                        dailyCustomers.value = uniqueDaily
+                                        summaryDaily.value = sumData
+                                        kolekSummaryDaily.value = kolekData
+                                        mantriSummaryDaily.value = mantriData
+                                    } else if (dailyCustomers.value.isEmpty()) {
+                                        val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
+                                        if (cachedDaily.isNotEmpty()) {
+                                            val lookupMap = if (dailyDataMap.value.isEmpty()) {
+                                                withContext(Dispatchers.Default) { buildLookupMapFromEntities(cachedDaily) }
+                                            } else null
+                                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                                Triple(
+                                                    UnitSummaryData(os = cachedDaily.sumOf { it.osPinjaman }, debtors = cachedDaily.size),
+                                                    calculateKolekSummary(cachedDaily),
+                                                    calculateMantriSummaries(cachedDaily)
+                                                )
                                             }
-                                            selectedPeriodSource.value == "BULAN_LALU" -> url1.value
-                                            selectedPeriodSource.value == "DAILY" -> url3.value
-                                            else -> url2.value
+                                            dailyCustomers.value = cachedDaily
+                                            if (lookupMap != null) dailyDataMap.value = lookupMap
+                                            summaryDaily.value = sumData
+                                            kolekSummaryDaily.value = kolekData
+                                            mantriSummaryDaily.value = mantriData
                                         }
                                     }
                                 }
-                                else -> customSpreadsheetUrl.value
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                android.util.Log.e("CustomerViewModel", "Failed to load daily summary", e)
                             }
-                        } else null
+                        }
 
-                        val previousMonthUrl = if (!isOffline && fetchMenu == "INTRAKOMP") {
-                            if (selectedBottomNav.value == "MONITORING" || selectedBottomNav.value == "KELOLAAN") {
-                                urlLw321BlnLalu.value
-                            } else if (selectedPeriodSource.value.startsWith("BULAN_")) {
-                                val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull() ?: 1
-                                if (m > 1) lw321AllUrls[m - 1]?.value?.takeIf { it.isNotBlank() } ?: urlLw321BlnLalu.value else urlLw321BlnLalu.value
-                            } else {
-                                urlLw321BlnLalu.value
-                            }
-                        } else null
-
-                        val lw321Url = if (!isOffline && fetchMenu == "INTRAKOMP") url4.value else null
-                        val kelolaanUrl: String? = null
-
-                        val hasInput = if (isOffline) !offlineTargetContent.isNullOrBlank() else !targetUrl.isNullOrBlank()
-                        if (hasInput) {
-                            val intraResult = repository.refreshData(
-                                fetchMenu,
-                                targetUrl,
-                                previousMonthUrl,
-                                lw321Url,
-                                kelolaanUrl,
-                                null,
-                                offlineTargetContent,
-                                offlinePreviousMonthContent,
-                                offlineLw321Content,
-                                offlineKelolaanContent,
-                                null
-                            )
-                            anySyncResult = intraResult
-                            if (intraResult.isSuccess && fetchMenu == "INTRAKOMP" && selectedPeriodSource.value.startsWith("BULAN_")) {
-                                val m = selectedPeriodSource.value.removePrefix("BULAN_").toIntOrNull()
-                                if (m != null && m in 1..12) {
-                                    val freshIntra = repository.getCustomersFlow("INTRAKOMP").first()
-                                    if (freshIntra.isNotEmpty()) {
-                                        repository.savePeriodCustomers("PERIOD_LW321_ALL_$m", freshIntra)
+                        // 4. Concurrent Deferred: Bulan Lalu snapshot & metrics via Flow
+                        val blnLaluDeferred = async(Dispatchers.IO) {
+                            try {
+                                val blnOffline = if (isOffline) getOfflineFileContent("url_1") else null
+                                val blnUrl = if (!isOffline) url1.value.ifBlank { null } else null
+                                repository.fetchDailyInfoFlow(blnUrl, blnOffline).collect { blnLaluMap ->
+                                    val uniqueBlnLalu = withContext(Dispatchers.Default) { getDistinctCustomers(blnLaluMap) }
+                                    if (uniqueBlnLalu.isNotEmpty()) {
+                                        val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                            Triple(
+                                                UnitSummaryData(os = uniqueBlnLalu.sumOf { it.osPinjaman }, debtors = uniqueBlnLalu.size),
+                                                calculateKolekSummary(uniqueBlnLalu),
+                                                calculateMantriSummaries(uniqueBlnLalu)
+                                            )
+                                        }
+                                        repository.savePeriodCustomers("PERIOD_BULAN_LALU", uniqueBlnLalu)
+                                        bulanLaluCustomers.value = uniqueBlnLalu
+                                        summaryBulanLalu.value = sumData
+                                        kolekSummaryBulanLalu.value = kolekData
+                                        mantriSummaryBulanLalu.value = mantriData
+                                    } else if (bulanLaluCustomers.value.isEmpty()) {
+                                        val cachedBlnLalu = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
+                                        val fallbackList = if (cachedBlnLalu.isNotEmpty()) {
+                                            cachedBlnLalu
+                                        } else {
+                                            val current = customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+                                            withContext(Dispatchers.Default) {
+                                                current.map { cust ->
+                                                    val bLalu = cust.kolekBlnLalu.ifBlank { cust.kolek }
+                                                    cust.copy(kolek = bLalu)
+                                                }
+                                            }
+                                        }
+                                        if (fallbackList.isNotEmpty()) {
+                                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                                Triple(
+                                                    UnitSummaryData(os = fallbackList.sumOf { it.osPinjaman }, debtors = fallbackList.size),
+                                                    calculateKolekSummary(fallbackList),
+                                                    calculateMantriSummaries(fallbackList)
+                                                )
+                                            }
+                                            bulanLaluCustomers.value = fallbackList
+                                            summaryBulanLalu.value = sumData
+                                            kolekSummaryBulanLalu.value = kolekData
+                                            mantriSummaryBulanLalu.value = mantriData
+                                        }
                                     }
                                 }
-                            }
-                        } else if (isOffline && !force) {
-                            errorMessage.value = "Mode Offline Aktif: Harap pilih/upload file CSV terlebih dahulu di menu popup Offline."
-                            return@withSyncCsvCache
-                        }
-                    }
-
-                    // 2. Sync EKSTRAKOMP (when active or full manual refresh)
-                    if (syncEkstra) {
-                        val extraTargetUrl = if (!isOffline) {
-                            if (eUrl1.value.isNotBlank()) eUrl1.value else urlLw325.value
-                        } else null
-                        val extraDbUrl = if (!isOffline) eUrl2.value else null
-                        val extraDailyUrl = if (!isOffline) lw325DailyUrl.value else null
-                        val offExtraTarget = if (isOffline) (getOfflineFileContent("e_url_1") ?: getOfflineFileContent("url_lw325")) else null
-                        val offExtraDb = if (isOffline) getOfflineFileContent("e_url_2") else null
-                        val offExtraDaily = if (isOffline) getOfflineFileContent("lw325_daily_url") else null
-
-                        val hasExtraInput = if (isOffline) !offExtraTarget.isNullOrBlank() else !extraTargetUrl.isNullOrBlank()
-                        if (hasExtraInput) {
-                            val ekstraResult = repository.refreshData(
-                                "EKSTRAKOMP",
-                                extraTargetUrl,
-                                null,
-                                extraDbUrl,
-                                null,
-                                extraDailyUrl,
-                                offExtraTarget,
-                                null,
-                                offExtraDb,
-                                null,
-                                offExtraDaily
-                            )
-                            if (anySyncResult == null || fetchMenu == "EKSTRAKOMP") {
-                                anySyncResult = ekstraResult
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                android.util.Log.e("CustomerViewModel", "Failed to load bln lalu summary", e)
                             }
                         }
-                    }
 
-                    // 3. Refresh cached period snapshots (Daily, Bulan Lalu, Akhir Bulan, LW325 Daily) using deduplicated CSV cache
-                    try {
-                        val dMap = if (isOffline) {
-                            val dailyOfflineContent = getOfflineFileContent("url_3")
-                            if (!dailyOfflineContent.isNullOrBlank()) repository.getDailyInfo(null, dailyOfflineContent) else emptyMap()
-                        } else {
-                            val dailyUrl = url3.value
-                            if (dailyUrl.isNotBlank()) repository.getDailyInfo(dailyUrl, null) else emptyMap()
-                        }
-                        if (dMap.isNotEmpty()) {
-                            dailyDataMap.value = dMap
-                        }
-
-                        try {
-                            val blnLaluMap = if (isOffline) {
-                                val content = getOfflineFileContent("url_1")
-                                if (!content.isNullOrBlank()) repository.getDailyInfo(null, content) else emptyMap()
-                            } else {
-                                val url = url1.value
-                                if (url.isNotBlank()) repository.getDailyInfo(url, null) else emptyMap()
-                            }
-                            val uniqueBlnLalu = getDistinctCustomers(blnLaluMap)
-                            if (uniqueBlnLalu.isNotEmpty()) {
-                                repository.savePeriodCustomers("PERIOD_BULAN_LALU", uniqueBlnLalu)
-                                bulanLaluCustomers.value = uniqueBlnLalu
-                                summaryBulanLalu.value = UnitSummaryData(
-                                    os = uniqueBlnLalu.sumOf { it.osPinjaman },
-                                    debtors = uniqueBlnLalu.size
-                                )
-                                kolekSummaryBulanLalu.value = calculateKolekSummary(uniqueBlnLalu)
-                                mantriSummaryBulanLalu.value = calculateMantriSummaries(uniqueBlnLalu)
-                            } else if (bulanLaluCustomers.value.isEmpty()) {
-                                val cachedBlnLalu = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
-                                val fallbackList = if (cachedBlnLalu.isNotEmpty()) {
-                                    cachedBlnLalu
-                                } else {
-                                    val current = customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
-                                    current.map { cust ->
-                                        val bLalu = cust.kolekBlnLalu.ifBlank { cust.kolek }
-                                        cust.copy(kolek = bLalu)
+                        // 5. Concurrent Deferred: Akhir Bulan snapshot & metrics via Flow
+                        val akhirBlnDeferred = async(Dispatchers.IO) {
+                            try {
+                                val akhirOffline = if (isOffline) getOfflineFileContent("url_2") else null
+                                val akhirUrl = if (!isOffline) url2.value.ifBlank { null } else null
+                                repository.fetchDailyInfoFlow(akhirUrl, akhirOffline).collect { akhirBlnMap ->
+                                    val uniqueAkhirBln = withContext(Dispatchers.Default) { getDistinctCustomers(akhirBlnMap) }
+                                    if (uniqueAkhirBln.isNotEmpty()) {
+                                        val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                            Triple(
+                                                UnitSummaryData(os = uniqueAkhirBln.sumOf { it.osPinjaman }, debtors = uniqueAkhirBln.size),
+                                                calculateKolekSummary(uniqueAkhirBln),
+                                                calculateMantriSummaries(uniqueAkhirBln)
+                                            )
+                                        }
+                                        repository.savePeriodCustomers("PERIOD_AKHIR_BULAN", uniqueAkhirBln)
+                                        akhirBulanCustomers.value = uniqueAkhirBln
+                                        summaryAkhirBulan.value = sumData
+                                        kolekSummaryAkhirBulan.value = kolekData
+                                        mantriSummaryAkhirBulan.value = mantriData
+                                    } else if (akhirBulanCustomers.value.isEmpty()) {
+                                        val cachedAkhirBln = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
+                                        val current = if (cachedAkhirBln.isNotEmpty()) {
+                                            cachedAkhirBln
+                                        } else {
+                                            customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+                                        }
+                                        if (current.isNotEmpty()) {
+                                            val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
+                                                Triple(
+                                                    UnitSummaryData(os = current.sumOf { it.osPinjaman }, debtors = current.size),
+                                                    calculateKolekSummary(current),
+                                                    calculateMantriSummaries(current)
+                                                )
+                                            }
+                                            akhirBulanCustomers.value = current
+                                            summaryAkhirBulan.value = sumData
+                                            kolekSummaryAkhirBulan.value = kolekData
+                                            mantriSummaryAkhirBulan.value = mantriData
+                                        }
                                     }
                                 }
-                                if (fallbackList.isNotEmpty()) {
-                                    bulanLaluCustomers.value = fallbackList
-                                    summaryBulanLalu.value = UnitSummaryData(
-                                        os = fallbackList.sumOf { it.osPinjaman },
-                                        debtors = fallbackList.size
-                                    )
-                                    kolekSummaryBulanLalu.value = calculateKolekSummary(fallbackList)
-                                    mantriSummaryBulanLalu.value = calculateMantriSummaries(fallbackList)
-                                }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                android.util.Log.e("CustomerViewModel", "Failed to load akhir bln summary", e)
                             }
-                        } catch (e: Exception) {
-                            android.util.Log.e("CustomerViewModel", "Failed to load bln lalu summary", e)
                         }
 
-                        try {
-                            val akhirBlnMap = if (isOffline) {
-                                val content = getOfflineFileContent("url_2")
-                                if (!content.isNullOrBlank()) repository.getDailyInfo(null, content) else emptyMap()
-                            } else {
-                                val url = url2.value
-                                if (url.isNotBlank()) repository.getDailyInfo(url, null) else emptyMap()
-                            }
-                            val uniqueAkhirBln = getDistinctCustomers(akhirBlnMap)
-                            if (uniqueAkhirBln.isNotEmpty()) {
-                                repository.savePeriodCustomers("PERIOD_AKHIR_BULAN", uniqueAkhirBln)
-                                akhirBulanCustomers.value = uniqueAkhirBln
-                                summaryAkhirBulan.value = UnitSummaryData(
-                                    os = uniqueAkhirBln.sumOf { it.osPinjaman },
-                                    debtors = uniqueAkhirBln.size
-                                )
-                                kolekSummaryAkhirBulan.value = calculateKolekSummary(uniqueAkhirBln)
-                                mantriSummaryAkhirBulan.value = calculateMantriSummaries(uniqueAkhirBln)
-                            } else if (akhirBulanCustomers.value.isEmpty()) {
-                                val cachedAkhirBln = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
-                                val current = if (cachedAkhirBln.isNotEmpty()) {
-                                    cachedAkhirBln
-                                } else {
-                                    customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
-                                }
-                                if (current.isNotEmpty()) {
-                                    akhirBulanCustomers.value = current
-                                    summaryAkhirBulan.value = UnitSummaryData(
-                                        os = current.sumOf { it.osPinjaman },
-                                        debtors = current.size
-                                    )
-                                    kolekSummaryAkhirBulan.value = calculateKolekSummary(current)
-                                    mantriSummaryAkhirBulan.value = calculateMantriSummaries(current)
-                                }
-                            }
-                        } catch (e: Exception) {
-                            android.util.Log.e("CustomerViewModel", "Failed to load akhir bln summary", e)
+                        // 6. Concurrent Deferred: LW325 Daily customers
+                        val lw325DailyDeferred = async(Dispatchers.IO) {
+                            fetchAndCacheLw325DailyCustomers(forceRefresh = true)
                         }
 
-                        try {
-                            val uniqueDaily = getDistinctCustomers(dMap)
-                            if (uniqueDaily.isNotEmpty()) {
-                                repository.savePeriodCustomers("PERIOD_DAILY", uniqueDaily)
-                                dailyCustomers.value = uniqueDaily
-                                summaryDaily.value = UnitSummaryData(
-                                    os = uniqueDaily.sumOf { it.osPinjaman },
-                                    debtors = uniqueDaily.size
-                                )
-                                kolekSummaryDaily.value = calculateKolekSummary(uniqueDaily)
-                                mantriSummaryDaily.value = calculateMantriSummaries(uniqueDaily)
-                            } else if (dailyCustomers.value.isEmpty()) {
-                                val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
-                                if (cachedDaily.isNotEmpty()) {
-                                    dailyCustomers.value = cachedDaily
-                                    if (dailyDataMap.value.isEmpty()) {
-                                        dailyDataMap.value = buildLookupMapFromEntities(cachedDaily)
+                        // 7. Concurrent Deferred: DI319 savings via Flow
+                        val di319Deferred = async(Dispatchers.IO) {
+                            try {
+                                val di319OfflineContent = if (isOffline) getOfflineFileContent("di319_url") else null
+                                val di319TargetUrl = if (!isOffline) di319Url.value.ifBlank { null } else null
+                                repository.fetchDi319DataFlow(di319TargetUrl, di319OfflineContent).collect { resource ->
+                                    if (resource is SheetsSyncResource.Success && resource.data.isNotEmpty()) {
+                                        di319Rows.value = resource.data
+                                    } else if (resource is SheetsSyncResource.Error && di319Rows.value.isEmpty()) {
+                                        val cachedDi319 = repository.getCachedDi319RowsOnce()
+                                        if (cachedDi319.isNotEmpty()) {
+                                            di319Rows.value = cachedDi319
+                                        }
                                     }
-                                    summaryDaily.value = UnitSummaryData(
-                                        os = cachedDaily.sumOf { it.osPinjaman },
-                                        debtors = cachedDaily.size
-                                    )
-                                    kolekSummaryDaily.value = calculateKolekSummary(cachedDaily)
-                                    mantriSummaryDaily.value = calculateMantriSummaries(cachedDaily)
                                 }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                android.util.Log.e("CustomerViewModel", "Failed to load di319 mapping", e)
                             }
-                        } catch (e: Exception) {
-                            android.util.Log.e("CustomerViewModel", "Failed to load daily summary", e)
                         }
 
-                        fetchAndCacheLw325DailyCustomers(forceRefresh = true)
+                        // 7b. Concurrent Deferred: Collection Report (Activity Today & Last Transaction) via Flow
+                        val collectionReportDeferred = async(Dispatchers.IO) {
+                            try {
+                                val collOfflineContent = if (isOffline) getOfflineFileContent("collection_report_url") else null
+                                val collTargetUrl = if (!isOffline) collectionReportUrl.value.ifBlank { null } else null
+                                if (collOfflineContent.isNullOrBlank() && collTargetUrl.isNullOrBlank()) {
+                                    if (!isOffline) {
+                                        collectionReportRows.value = emptyList()
+                                    }
+                                    return@async
+                                }
+                                repository.fetchCollectionReportFlow(collTargetUrl, collOfflineContent).collect { resource ->
+                                    if (resource is SheetsSyncResource.Success && resource.data.isNotEmpty()) {
+                                        collectionReportRows.value = resource.data
+                                    } else if (resource is SheetsSyncResource.Error && collectionReportRows.value.isEmpty()) {
+                                        val cachedRows = repository.getCachedCollectionReportRowsOnce()
+                                        if (cachedRows.isNotEmpty()) {
+                                            collectionReportRows.value = cachedRows
+                                        }
+                                    }
+                                }
+                            } catch (e: Exception) {
+                                if (e is CancellationException) throw e
+                                android.util.Log.e("CustomerViewModel", "Failed to load collection report", e)
+                            }
+                        }
 
-                        // 4. Extract period dates from already-cached CSVs (zero duplicate network downloads)
+                        val intraResult = intraDeferred.await()
+                        val ekstraResult = ekstraDeferred.await()
+                        anySyncResult = when {
+                            fetchMenu == "EKSTRAKOMP" -> ekstraResult ?: intraResult
+                            else -> intraResult ?: ekstraResult
+                        }
+
+                        awaitAll(dailyDeferred, blnLaluDeferred, akhirBlnDeferred, lw325DailyDeferred, di319Deferred, collectionReportDeferred)
+
+                        // 8. Concurrent Deferred: Extract period dates from already-cached CSVs
                         val periodKeysAndSources = listOf(
                             Triple("period_date_bulan_lalu", periodDateBulanLalu, if (isOffline) getOfflineFileContent("url_1") else url1.value),
                             Triple("period_date_akhir_bulan", periodDateAkhirBulan, if (isOffline) getOfflineFileContent("url_2") else url2.value),
                             Triple("period_date_daily", periodDateDaily, if (isOffline) getOfflineFileContent("url_3") else url3.value),
                             Triple("period_date_lw325", periodDateLw325, if (isOffline) getOfflineFileContent("e_url_1") else eUrl1.value)
                         )
-                        periodKeysAndSources.forEach { (prefKey, stateFlow, src) ->
-                            if (!src.isNullOrBlank()) {
-                                val extracted = if (isOffline) {
-                                    extractDateFromCsvContent(src)
-                                } else {
-                                    extractB5DateFromUrlOrCache(src)
-                                }
-                                if (extracted.isNotBlank()) {
-                                    sharedPrefs.edit().putString(prefKey, extracted).apply()
-                                    stateFlow.value = extracted
+                        periodKeysAndSources.map { (prefKey, stateFlow, src) ->
+                            async(Dispatchers.Default) {
+                                if (!src.isNullOrBlank()) {
+                                    val extracted = if (isOffline) {
+                                        extractDateFromCsvContent(src)
+                                    } else {
+                                        extractB5DateFromUrlOrCache(src)
+                                    }
+                                    if (extracted.isNotBlank()) {
+                                        sharedPrefs.edit().putString(prefKey, extracted).apply()
+                                        stateFlow.value = extracted
+                                    }
                                 }
                             }
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("CustomerViewModel", "Failed to load daily mapping", e)
-                    }
-
-                    // 5. Refresh DI319 savings rows
-                    try {
-                        val di319List: List<com.example.data.model.Di319Row> = if (isOffline) {
-                            val di319OfflineContent = getOfflineFileContent("di319_url")
-                            if (!di319OfflineContent.isNullOrBlank()) {
-                                SpreadsheetService.fetchDi319Data(null, di319OfflineContent)
-                            } else emptyList()
-                        } else {
-                            val url = di319Url.value
-                            if (url.isNotBlank()) SpreadsheetService.fetchDi319Data(url, null) else emptyList()
-                        }
-                        if (di319List.isNotEmpty()) {
-                            di319Rows.value = di319List
-                            repository.saveDi319Rows(di319List)
-                        } else if (di319Rows.value.isEmpty()) {
-                            val cachedDi319 = repository.getCachedDi319RowsOnce()
-                            if (cachedDi319.isNotEmpty()) {
-                                di319Rows.value = cachedDi319
-                            }
-                        }
-                    } catch (e: Exception) {
-                        android.util.Log.e("CustomerViewModel", "Failed to load di319 mapping", e)
+                        }.awaitAll()
                     }
 
                     persistCurrentSummaries()
@@ -4462,7 +4785,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         val lastMeta = repository.getLastSyncMetadata()
                         val timeStr = lastMeta?.let { formatSyncTimestamp(it.lastSyncedAt) }?.takeIf { it.isNotBlank() }
                         errorMessage.value = if (isOffline) {
-                            "Gagal memuat data offline: " + (anySyncResult.exceptionOrNull()?.message ?: "Format CSV salah")
+                            "Gagal memuat data offline: " + (anySyncResult?.exceptionOrNull()?.message ?: "Format CSV salah")
                         } else if (timeStr != null) {
                             "Koneksi terputus — menampilkan data cache Room terakhir ($timeStr)."
                         } else {

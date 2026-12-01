@@ -30,12 +30,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -51,7 +55,6 @@ import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
@@ -83,6 +86,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -141,6 +145,7 @@ fun SettingsMenuPopupDialog(
     val offlineNameEUrl2 by viewModel.offlineNameEUrl2.collectAsState()
     val offlineNameDi319Url by viewModel.offlineNameDi319Url.collectAsState()
     val offlineNameLw325Daily by viewModel.offlineNameLw325Daily.collectAsState()
+    val offlineNameCollectionReport by viewModel.offlineNameCollectionReport.collectAsState()
 
     val cleanPnDigits = remember(loggedInPN) {
         val raw = loggedInPN.trim()
@@ -177,6 +182,8 @@ fun SettingsMenuPopupDialog(
         }
     }
 
+    val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+
     Dialog(
         onDismissRequest = {
             if (currentPage != SettingsPopupPage.MENU) {
@@ -185,7 +192,10 @@ fun SettingsMenuPopupDialog(
                 onDismiss()
             }
         },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         BackHandler(enabled = currentPage != SettingsPopupPage.MENU) {
             currentPage = SettingsPopupPage.MENU
@@ -193,30 +203,39 @@ fun SettingsMenuPopupDialog(
 
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.90f)
-                .widthIn(max = 420.dp)
-                .heightIn(max = 680.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .fillMaxSize()
                 .testTag("settings_menu_popup_dialog"),
-            shape = RoundedCornerShape(24.dp),
+            shape = RectangleShape,
             color = Color.White,
-            shadowElevation = 16.dp
+            shadowElevation = 0.dp
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
             ) {
-                // Top Curved Layered Wave Header (BRI Blue Wave + White Pocket + Avatar + BRI Mark)
+                // Top Curved Layered Wave Header (dengan tombol kembali, tanpa logo bulat dan tanpa nama mantri / PN)
                 SettingsWaveProfileHeader(
-                    displayName = displayName,
-                    subtitle = displaySubtitle,
-                    onProfileClick = onOpenLogin
+                    displayName = "",
+                    subtitle = "",
+                    onProfileClick = {},
+                    seamlessTopBlend = true,
+                    topInset = statusBarTopPadding,
+                    showProfileInfo = false,
+                    onBackClick = {
+                        if (currentPage != SettingsPopupPage.MENU) {
+                            currentPage = SettingsPopupPage.MENU
+                        } else {
+                            onDismiss()
+                        }
+                    }
                 )
 
                 // Body Section (Main Menu or Sub-pages)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = false)
+                        .weight(1f)
                 ) {
                     AnimatedContent(
                         targetState = currentPage,
@@ -240,17 +259,11 @@ fun SettingsMenuPopupDialog(
                             SettingsPopupPage.MENU -> {
                                 MainPopupMenuList(
                                     selectedBottomNav = selectedBottomNav,
-                                    loggedInPN = loggedInPN,
                                     hasAvailableUpdate = appUpdateState is AppUpdateState.UpdateAvailable ||
                                         appUpdateState is AppUpdateState.ReadyToInstall ||
                                         appUpdateState is AppUpdateState.NeedsInstallPermission,
                                     onSelectBeranda = {
                                         viewModel.setBottomNav("BERANDA")
-                                        onDismiss()
-                                    },
-                                    onSelectNasabah = {
-                                        val targetTab = if (loggedInPN.isNotBlank()) "KELOLAAN" else "MONITORING"
-                                        viewModel.setBottomNav(targetTab)
                                         onDismiss()
                                     },
                                     onSelectAnalitik = {
@@ -281,7 +294,8 @@ fun SettingsMenuPopupDialog(
                                         "e_url_1" to offlineNameEUrl1,
                                         "e_url_2" to offlineNameEUrl2,
                                         "di319_url" to offlineNameDi319Url,
-                                        "lw325_daily_url" to offlineNameLw325Daily
+                                        "lw325_daily_url" to offlineNameLw325Daily,
+                                        "collection_report_url" to offlineNameCollectionReport
                                     ),
                                     onPickOfflineFile = onPickOfflineFile,
                                     onOpenEditWa = onOpenEditWa,
@@ -466,12 +480,19 @@ fun SettingsWaveProfileHeader(
     onProfileClick: () -> Unit,
     seamlessTopBlend: Boolean = false,
     topInset: Dp = 0.dp,
+    showProfileInfo: Boolean = true,
+    onBackClick: (() -> Unit)? = null,
     endCornerContent: (@Composable BoxScope.() -> Unit)? = null
 ) {
+    val headerHeight = when {
+        !showProfileInfo -> 78.dp + topInset
+        seamlessTopBlend -> 142.dp + topInset
+        else -> 126.dp
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (seamlessTopBlend) 142.dp + topInset else 126.dp)
+            .height(headerHeight)
     ) {
         // Layered Blue BRI Wave transitioning into crisp White at bottom-right
         BriWaveHeaderBackground(
@@ -480,61 +501,80 @@ fun SettingsWaveProfileHeader(
             bottomCurveColor = Color.White
         )
 
-        // Profile Row (Left/Center)
-        Row(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .fillMaxWidth()
-                .padding(
-                    start = 18.dp,
-                    end = if (seamlessTopBlend) 84.dp else 104.dp,
-                    top = topInset + 4.dp,
-                    bottom = 14.dp
-                )
-                .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onProfileClick)
-                .padding(vertical = 4.dp)
-                .testTag("popup_profile_login_row"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Box(
+        if (onBackClick != null) {
+            IconButton(
+                onClick = onBackClick,
                 modifier = Modifier
-                    .size(58.dp)
-                    .shadow(elevation = 6.dp, shape = CircleShape)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(1.5.dp, Color(0xFFE0EEFF), CircleShape),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.TopStart)
+                    .padding(start = 6.dp, top = topInset + 6.dp)
+                    .size(48.dp)
+                    .testTag("settings_popup_back_button")
             ) {
                 Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = "Foto Profil Mantri",
-                    tint = Color(0xFF005FAF),
-                    modifier = Modifier.size(34.dp)
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Kembali",
+                    tint = Color.White
                 )
             }
+        }
 
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+        if (showProfileInfo) {
+            // Profile Row (Left/Center)
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxWidth()
+                    .padding(
+                        start = 18.dp,
+                        end = if (seamlessTopBlend) 84.dp else 104.dp,
+                        top = topInset + 4.dp,
+                        bottom = 14.dp
+                    )
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onProfileClick)
+                    .padding(vertical = 4.dp)
+                    .testTag("popup_profile_login_row"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    text = displayName,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.90f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .shadow(elevation = 6.dp, shape = CircleShape)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.5.dp, Color(0xFFE0EEFF), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Person,
+                        contentDescription = "Foto Profil Mantri",
+                        tint = Color(0xFF005FAF),
+                        modifier = Modifier.size(34.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = displayName,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
@@ -548,10 +588,8 @@ fun SettingsWaveProfileHeader(
 @Composable
 private fun MainPopupMenuList(
     selectedBottomNav: String,
-    loggedInPN: String,
     hasAvailableUpdate: Boolean,
     onSelectBeranda: () -> Unit,
-    onSelectNasabah: () -> Unit,
     onSelectAnalitik: () -> Unit,
     onSelectAppPreferences: () -> Unit,
     onSelectHelpGuide: () -> Unit,
@@ -570,15 +608,6 @@ private fun MainPopupMenuList(
             isSelected = selectedBottomNav == "BERANDA" || selectedBottomNav == "RENCANA",
             onClick = onSelectBeranda,
             testTag = "popup_menu_beranda"
-        )
-
-        PopupMenuRowItem(
-            icon = Icons.Default.Groups,
-            label = "Nasabah",
-            badgeText = if (loggedInPN.isNotBlank()) "Kelolaan" else "Monitoring",
-            isSelected = selectedBottomNav in listOf("MONITORING", "KELOLAAN", "RENCANA"),
-            onClick = onSelectNasabah,
-            testTag = "popup_menu_nasabah"
         )
 
         PopupMenuRowItem(
@@ -733,7 +762,7 @@ private fun AppPreferencesSubPage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -814,7 +843,8 @@ private fun AppPreferencesSubPage(
                                 "e_url_1" to "LW325 Akhir Bulan",
                                 "e_url_2" to "Database LW325",
                                 "di319_url" to "DI319",
-                                "lw325_daily_url" to "LW325 Daily"
+                                "lw325_daily_url" to "LW325 Daily",
+                                "collection_report_url" to "Collection Report"
                             )
 
                             fileEntries.forEach { (key, label) ->
@@ -940,7 +970,7 @@ private fun HelpGuideSubPage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -994,7 +1024,7 @@ private fun AboutMonberSubPage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 360.dp)
+                .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

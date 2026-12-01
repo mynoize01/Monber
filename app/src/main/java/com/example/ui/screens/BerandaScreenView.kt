@@ -60,6 +60,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.ChevronRight
@@ -307,6 +309,10 @@ private data class BerandaPortfolioDerived(
     val pipelineSummary: UnitSummaryData = UnitSummaryData(),
     val pipelineKurCount: Int = 0,
     val pipelineKupedesCount: Int = 0,
+    val pipelineKupedesKuningCount: Int = 0,
+    val pipelineKupedesKuningKeys: Set<String> = emptySet(),
+    val savingsSaldoByKey: Map<String, Double> = emptyMap(),
+    val kolekTransitionByKey: Map<String, String> = emptyMap(),
     val notificationCustomers: List<BerandaNotificationCustomerItem> = emptyList()
 )
 
@@ -436,7 +442,6 @@ fun BerandaScreenView(
     var selectedChartMonthIndex by remember { mutableIntStateOf(-1) }
     var showKualitasSheet by remember { mutableStateOf(false) }
     var showSegmenSheet by remember { mutableStateOf(false) }
-    var activePantauanCategory by remember { mutableStateOf<PantauanCategory?>(null) }
     var selectedTrendMonthIndex by remember { mutableIntStateOf(-1) }
     var trendFocus by remember { mutableStateOf(KolekTrendFocus.ALL) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
@@ -1041,7 +1046,11 @@ fun BerandaScreenView(
             var pipelineOs = 0.0
             var pipelineKurCount = 0
             var pipelineKupedesCount = 0
+            var pipelineKupedesKuningCount = 0
             val pipelineList = mutableListOf<CustomerEntity>()
+            val pipelineKupedesKuningKeys = HashSet<String>()
+            val savingsSaldoByKey = HashMap<String, Double>(segmenSource.size * 4)
+            val kolekTransitionByKey = HashMap<String, String>(64)
 
             val seenNotifKeys = HashSet<String>()
             val notifResult = mutableListOf<BerandaNotificationCustomerItem>()
@@ -1056,6 +1065,7 @@ fun BerandaScreenView(
                 val dailyCust = resolveBerandaDailyCustomer(cust, dailyDataMap)
                 val baseCust = if (dailyCust != null) {
                     cust.copy(
+                        cif = cust.cif.ifBlank { dailyCust.cif },
                         kolek = dailyCust.kolek.ifBlank { cust.kolek },
                         osPinjaman = dailyCust.osPinjaman,
                         totalTunggakan = dailyCust.totalTunggakan,
@@ -1068,6 +1078,9 @@ fun BerandaScreenView(
                 }
                 val resolvedCust = if (mainCust != null) {
                     baseCust.copy(
+                        cif = baseCust.cif.ifBlank { mainCust.cif },
+                        pnMantri = baseCust.pnMantri.ifBlank { mainCust.pnMantri },
+                        menuType = baseCust.menuType.ifBlank { mainCust.menuType },
                         alamat = baseCust.alamat.ifBlank { mainCust.alamat },
                         kolekBlnLalu = baseCust.kolekBlnLalu.ifBlank { mainCust.kolekBlnLalu },
                         tglReal = baseCust.tglReal.ifBlank { mainCust.tglReal },
@@ -1102,6 +1115,24 @@ fun BerandaScreenView(
                 val fmt15Rek = com.example.data.network.SpreadsheetService.formatRekening15(rawRek)
                 val last15Rek = if (digitsRek.length >= 15) digitsRek.takeLast(15) else ""
                 val rawCifUpper = resolvedCust.cif.trim().uppercase()
+
+                fun putByCustomerKeys(targetMap: HashMap<String, String>, value: String) {
+                    if (rawRek.isNotBlank()) targetMap[rawRek] = value
+                    if (digitsRek.isNotBlank()) targetMap[digitsRek] = value
+                    if (noZeroRek.isNotBlank()) targetMap[noZeroRek] = value
+                    if (resolvedCust.cif.isNotBlank()) targetMap[resolvedCust.cif.trim()] = value
+                    if (normCif.isNotBlank()) targetMap[normCif] = value
+                    if (resolvedCust.namaNasabah.isNotBlank()) targetMap[resolvedCust.namaNasabah.trim()] = value
+                }
+
+                if (savingsSaldo > 0.0) {
+                    if (rawRek.isNotBlank()) savingsSaldoByKey[rawRek] = savingsSaldo
+                    if (digitsRek.isNotBlank()) savingsSaldoByKey[digitsRek] = savingsSaldo
+                    if (noZeroRek.isNotBlank()) savingsSaldoByKey[noZeroRek] = savingsSaldo
+                    if (resolvedCust.cif.isNotBlank()) savingsSaldoByKey[resolvedCust.cif.trim()] = savingsSaldo
+                    if (normCif.isNotBlank()) savingsSaldoByKey[normCif] = savingsSaldo
+                    if (resolvedCust.namaNasabah.isNotBlank()) savingsSaldoByKey[resolvedCust.namaNasabah.trim()] = savingsSaldo
+                }
 
                 val rawBlnLaluKolek = (blnLaluKolekByKey[rawRek]
                     ?: (if (digitsRek.isNotBlank()) blnLaluKolekByKey[digitsRek] else null)
@@ -1202,6 +1233,8 @@ fun BerandaScreenView(
                 if (akhirKolekGroup == "LANCAR" && dailyKolekGroup == "SML") {
                     newSmlOs += currentOs
                     newSmlCount++
+                    val transitionText = "${formatReadableBerandaKolek(rawAkhirBulanKolek, "Lancar")} --> ${formatReadableBerandaKolek(dailyKolekForCompare, "SML")}"
+                    putByCustomerKeys(kolekTransitionByKey, transitionText)
                     newSmlList.add(
                         buildAlertItem().copy(
                             kolek = dailyKolekForCompare.ifBlank { currentKolek.trim().ifBlank { "SML" } }
@@ -1210,6 +1243,8 @@ fun BerandaScreenView(
                 } else if (akhirKolekGroup == "SML" && dailyKolekGroup == "NPL") {
                     newNplOs += currentOs
                     newNplCount++
+                    val transitionText = "${formatReadableBerandaKolek(rawAkhirBulanKolek, "SML")} --> ${formatReadableBerandaKolek(dailyKolekForCompare, "Kurang Lancar")}"
+                    putByCustomerKeys(kolekTransitionByKey, transitionText)
                     newNplList.add(
                         buildAlertItem().copy(
                             kolek = dailyKolekForCompare.ifBlank { currentKolek.trim().ifBlank { "NPL" } }
@@ -1223,11 +1258,9 @@ fun BerandaScreenView(
                 // Pipeline Pinjaman:
                 // 1) Akan lunas < 6 bulan (0..5 bulan tersisa)
                 // 2) Sudah >= 1/2 jangka waktu
-                // 3) KUR: riwayat 1 tahun (12 bulan) Lancar; Kupedes (semua kecuali KUR & PUMK): 6 bulan terakhir Lancar
-                if (currentOs > 0.0 &&
-                    currKolekGroup == "LANCAR" &&
-                    (prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR")
-                ) {
+                // 3) KUR: riwayat 1 tahun (12 bulan) Lancar; Kupedes (semua kecuali KUR & PUMK): 6 bulan terakhir Lancar;
+                //    Kupedes (kuning): Kupedes yang selama 12 bulan terakhir pernah SML (saat ini Lancar)
+                if (currentOs > 0.0 && currKolekGroup == "LANCAR") {
                     val isKurSeg = segKey.contains("KUR") && !segKey.contains("KUPRA")
                     val isPumkSeg = segKey.contains("PUMK")
                     if (!isPumkSeg) {
@@ -1243,46 +1276,83 @@ fun BerandaScreenView(
                             effectiveTenor > 0 && (elapsedMonths * 2 >= effectiveTenor)
 
                         if (willPayOffUnder6 && hasHalfTenor) {
-                            val requiredHistoryMonths = if (isKurSeg) 12 else 6
-                            val offsetsRange = if (hasRefMonthSnapshot) {
-                                -(requiredHistoryMonths - 1)..0
-                            } else {
-                                -requiredHistoryMonths..-1
-                            }
                             val realParsed = DateTenorUtils.parseYearMonthDay(rawTglReal)
                             val realTotalMonths = realParsed?.let { it.first * 12 + (it.second - 1) }
 
-                            var historyAllLancar = true
-                            for (offset in offsetsRange) {
+                            fun lookupMonthKolek(offset: Int): String? {
                                 val targetTotalMonths = refYear * 12 + (refMonth - 1) + offset
                                 if (realTotalMonths != null && targetTotalMonths < realTotalMonths) {
-                                    continue
+                                    return null
                                 }
                                 val targetMo = (targetTotalMonths % 12 + 12) % 12 + 1
-                                val monthMap = monthlyKolekHistoryByMonth[targetMo]
-                                if (!monthMap.isNullOrEmpty()) {
-                                    val foundHistKolek = monthMap[rawRek]
-                                        ?: (if (digitsRek.isNotBlank()) monthMap[digitsRek] else null)
-                                        ?: (if (noZeroRek.isNotBlank()) monthMap[noZeroRek] else null)
-                                        ?: (if (fmt15Rek.isNotBlank()) monthMap[fmt15Rek] else null)
-                                        ?: (if (last15Rek.isNotBlank()) monthMap[last15Rek] else null)
-                                        ?: (if (rawCifUpper.isNotBlank()) monthMap[rawCifUpper] else null)
-                                        ?: (if (normCif.isNotBlank()) monthMap[normCif] ?: monthMap["CIF-$normCif"] else null)
+                                val monthMap = monthlyKolekHistoryByMonth[targetMo] ?: return null
+                                return monthMap[rawRek]
+                                    ?: (if (digitsRek.isNotBlank()) monthMap[digitsRek] else null)
+                                    ?: (if (noZeroRek.isNotBlank()) monthMap[noZeroRek] else null)
+                                    ?: (if (fmt15Rek.isNotBlank()) monthMap[fmt15Rek] else null)
+                                    ?: (if (last15Rek.isNotBlank()) monthMap[last15Rek] else null)
+                                    ?: (if (rawCifUpper.isNotBlank()) monthMap[rawCifUpper] else null)
+                                    ?: (if (normCif.isNotBlank()) monthMap[normCif] ?: monthMap["CIF-$normCif"] else null)
+                            }
+
+                            if (isKurSeg) {
+                                var historyAllLancar = prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR"
+                                if (historyAllLancar) {
+                                    val offsetsRange = if (hasRefMonthSnapshot) -11..0 else -12..-1
+                                    for (offset in offsetsRange) {
+                                        val foundHistKolek = lookupMonthKolek(offset)
+                                        if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
+                                            if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
+                                                historyAllLancar = false
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
+                                if (historyAllLancar) {
+                                    pipelineOs += currentOs
+                                    pipelineList.add(resolvedCust)
+                                    pipelineKurCount++
+                                }
+                            } else {
+                                val offsetsRange12 = if (hasRefMonthSnapshot) -11..0 else -12..-1
+                                val offsetsRange6 = if (hasRefMonthSnapshot) -5..0 else -6..-1
+                                var last6AllLancar = prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR"
+                                for (offset in offsetsRange6) {
+                                    val foundHistKolek = lookupMonthKolek(offset)
                                     if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
                                         if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
-                                            historyAllLancar = false
+                                            last6AllLancar = false
                                             break
                                         }
                                     }
                                 }
-                            }
+                                var everSmlIn12Months = prevKolekGroup == "SML" || akhirKolekGroup == "SML"
+                                if (!everSmlIn12Months) {
+                                    for (offset in offsetsRange12) {
+                                        val foundHistKolek = lookupMonthKolek(offset)
+                                        if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
+                                            if (classifyBerandaKolekGroup(foundHistKolek) == "SML") {
+                                                everSmlIn12Months = true
+                                                break
+                                            }
+                                        }
+                                    }
+                                }
 
-                            if (historyAllLancar) {
-                                pipelineOs += currentOs
-                                pipelineList.add(resolvedCust)
-                                if (isKurSeg) {
-                                    pipelineKurCount++
-                                } else {
+                                if (everSmlIn12Months) {
+                                    pipelineOs += currentOs
+                                    pipelineList.add(resolvedCust)
+                                    pipelineKupedesKuningCount++
+                                    if (rawRek.isNotBlank()) pipelineKupedesKuningKeys.add(rawRek)
+                                    if (digitsRek.isNotBlank()) pipelineKupedesKuningKeys.add(digitsRek)
+                                    if (noZeroRek.isNotBlank()) pipelineKupedesKuningKeys.add(noZeroRek)
+                                    if (resolvedCust.cif.isNotBlank()) pipelineKupedesKuningKeys.add(resolvedCust.cif.trim())
+                                    if (normCif.isNotBlank()) pipelineKupedesKuningKeys.add(normCif)
+                                    if (resolvedCust.namaNasabah.isNotBlank()) pipelineKupedesKuningKeys.add(resolvedCust.namaNasabah.trim())
+                                } else if (last6AllLancar) {
+                                    pipelineOs += currentOs
+                                    pipelineList.add(resolvedCust)
                                     pipelineKupedesCount++
                                 }
                             }
@@ -1402,6 +1472,10 @@ fun BerandaScreenView(
                 pipelineSummary = UnitSummaryData(os = pipelineOs, debtors = pipelineList.size),
                 pipelineKurCount = pipelineKurCount,
                 pipelineKupedesCount = pipelineKupedesCount,
+                pipelineKupedesKuningCount = pipelineKupedesKuningCount,
+                pipelineKupedesKuningKeys = pipelineKupedesKuningKeys,
+                savingsSaldoByKey = savingsSaldoByKey,
+                kolekTransitionByKey = kolekTransitionByKey,
                 notificationCustomers = sortedNotifications
             )
         }
@@ -1440,6 +1514,10 @@ fun BerandaScreenView(
     val pipelineSummary = portfolioDerived.pipelineSummary
     val pipelineKurCount = portfolioDerived.pipelineKurCount
     val pipelineKupedesCount = portfolioDerived.pipelineKupedesCount
+    val pipelineKupedesKuningCount = portfolioDerived.pipelineKupedesKuningCount
+    val pipelineKupedesKuningKeys = portfolioDerived.pipelineKupedesKuningKeys
+    val savingsSaldoByKey = portfolioDerived.savingsSaldoByKey
+    val kolekTransitionByKey = portfolioDerived.kolekTransitionByKey
     val tusimSummary = tusimData.summary
     val tucilSummary = tucilData.summary
     val tunggakanUnder6Summary = tunggakanUnder6Data.summary
@@ -2080,7 +2158,9 @@ fun BerandaScreenView(
                                 filterType = BerandaListFilterType.PIPELINE,
                                 filterValue = "Pipeline Pinjaman",
                                 scopeLabel = effectiveScope.label,
-                                customers = pipelineCustomers
+                                customers = pipelineCustomers,
+                                savingsSaldoByKey = savingsSaldoByKey,
+                                pipelineKupedesKuningKeys = pipelineKupedesKuningKeys
                             )
                         )
                     }
@@ -2137,7 +2217,7 @@ fun BerandaScreenView(
                             )
                         }
                         Text(
-                            text = "${formatFullIdr(pipelineSummary.os, formatter)} • KUR ${formatter.format(pipelineKurCount)} • Kupedes ${formatter.format(pipelineKupedesCount)}",
+                            text = "${formatFullIdr(pipelineSummary.os, formatter)} • KUR ${formatter.format(pipelineKurCount)} • Kupedes ${formatter.format(pipelineKupedesCount)} • Kuning ${formatter.format(pipelineKupedesKuningCount)}",
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF475569),
@@ -2206,7 +2286,17 @@ fun BerandaScreenView(
                         accentColor = Color(0xFF0F766E),
                         containerColor = Color(0xFFF0FDFA),
                         borderColor = Color(0xFF99F6E4),
-                        onClick = { activePantauanCategory = PantauanCategory.TUSIM },
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.TUSIM,
+                                    filterValue = "Tusim",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = tusimData.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey
+                                )
+                            )
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -2220,7 +2310,17 @@ fun BerandaScreenView(
                         accentColor = Color(0xFFC2410C),
                         containerColor = Color(0xFFFFF7ED),
                         borderColor = Color(0xFFFED7AA),
-                        onClick = { activePantauanCategory = PantauanCategory.TUCIL },
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.TUCIL,
+                                    filterValue = "Tucil <100 rb",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = tucilData.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey
+                                )
+                            )
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -2234,7 +2334,17 @@ fun BerandaScreenView(
                         accentColor = Color(0xFFBE123C),
                         containerColor = Color(0xFFFFF1F2),
                         borderColor = Color(0xFFFECDD3),
-                        onClick = { activePantauanCategory = PantauanCategory.TUNGGAKAN_UNDER_6 },
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.TUNGGAKAN_UNDER_6,
+                                    filterValue = "Tunggakan <6 bln",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = tunggakanUnder6Data.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey
+                                )
+                            )
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -2256,7 +2366,18 @@ fun BerandaScreenView(
                         accentColor = PantauanCategory.NEW_SML.accentColor,
                         containerColor = PantauanCategory.NEW_SML.containerColor,
                         borderColor = PantauanCategory.NEW_SML.borderColor,
-                        onClick = { activePantauanCategory = PantauanCategory.NEW_SML },
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.NEW_SML,
+                                    filterValue = "New SML",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = newSmlData.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    kolekTransitionByKey = kolekTransitionByKey
+                                )
+                            )
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -2270,7 +2391,18 @@ fun BerandaScreenView(
                         accentColor = PantauanCategory.NEW_NPL.accentColor,
                         containerColor = PantauanCategory.NEW_NPL.containerColor,
                         borderColor = PantauanCategory.NEW_NPL.borderColor,
-                        onClick = { activePantauanCategory = PantauanCategory.NEW_NPL },
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.NEW_NPL,
+                                    filterValue = "New NPL",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = newNplData.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    kolekTransitionByKey = kolekTransitionByKey
+                                )
+                            )
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -2483,24 +2615,6 @@ fun BerandaScreenView(
                 )
             },
             onDismiss = { showSegmenSheet = false }
-        )
-    }
-
-    activePantauanCategory?.let { category ->
-        val categoryData = when (category) {
-            PantauanCategory.TUSIM -> tusimData
-            PantauanCategory.TUCIL -> tucilData
-            PantauanCategory.TUNGGAKAN_UNDER_6 -> tunggakanUnder6Data
-            PantauanCategory.NEW_SML -> newSmlData
-            PantauanCategory.NEW_NPL -> newNplData
-        }
-        PantauanNasabahBottomSheet(
-            category = category,
-            data = categoryData,
-            scopeLabel = effectiveScope.label,
-            formatter = formatter,
-            onCustomerClick = { customer -> onOpenCustomerDetail(customer) },
-            onDismiss = { activePantauanCategory = null }
         )
     }
 }
@@ -4986,6 +5100,8 @@ private fun PortfolioHealthLineChartContent(
 
     val smlDelta = if (currentPoint != null && prevPoint != null) currentPoint.smlPct - prevPoint.smlPct else null
     val nplDelta = if (currentPoint != null && prevPoint != null) currentPoint.nplPct - prevPoint.nplPct else null
+    val smlOsDelta = if (currentPoint != null && prevPoint != null) currentPoint.smlOs - prevPoint.smlOs else null
+    val nplOsDelta = if (currentPoint != null && prevPoint != null) currentPoint.nplOs - prevPoint.nplOs else null
 
     var lineAnimKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(selectedPeriodMonths, scopeLabel, validPoints.size) {
@@ -5037,7 +5153,9 @@ private fun PortfolioHealthLineChartContent(
 
         // Interactive SML & NPL Metric Headers (tap to highlight/isolate a line)
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             HealthMetricSummaryHeader(
@@ -5046,6 +5164,7 @@ private fun PortfolioHealthLineChartContent(
                 osText = formatFullIdr(currentPoint?.smlOs ?: 0.0, formatter),
                 debCount = currentPoint?.smlDeb ?: 0,
                 deltaPct = smlDelta,
+                deltaOs = smlOsDelta,
                 accentColor = smlColor,
                 isFocused = activeFocus == KolekTrendFocus.ALL || activeFocus == KolekTrendFocus.SML,
                 isExplicitlySelected = activeFocus == KolekTrendFocus.SML,
@@ -5053,6 +5172,7 @@ private fun PortfolioHealthLineChartContent(
                 onClick = { onSelectFocus(KolekTrendFocus.SML) },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("health_metric_sml")
             )
 
@@ -5062,6 +5182,7 @@ private fun PortfolioHealthLineChartContent(
                 osText = formatFullIdr(currentPoint?.nplOs ?: 0.0, formatter),
                 debCount = currentPoint?.nplDeb ?: 0,
                 deltaPct = nplDelta,
+                deltaOs = nplOsDelta,
                 accentColor = nplColor,
                 isFocused = activeFocus == KolekTrendFocus.ALL || activeFocus == KolekTrendFocus.NPL,
                 isExplicitlySelected = activeFocus == KolekTrendFocus.NPL,
@@ -5069,6 +5190,7 @@ private fun PortfolioHealthLineChartContent(
                 onClick = { onSelectFocus(KolekTrendFocus.NPL) },
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .testTag("health_metric_npl")
             )
         }
@@ -5370,6 +5492,7 @@ private fun HealthMetricSummaryHeader(
     osText: String,
     debCount: Int,
     deltaPct: Double?,
+    deltaOs: Double?,
     accentColor: Color,
     isFocused: Boolean,
     isExplicitlySelected: Boolean,
@@ -5390,7 +5513,7 @@ private fun HealthMetricSummaryHeader(
     ) {
         Column(
             modifier = Modifier
-                .fillMaxWidth()
+                .fillMaxSize()
                 .padding(horizontal = 9.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -5485,6 +5608,53 @@ private fun HealthMetricSummaryHeader(
                     }
                 }
             }
+
+            if (deltaOs != null && abs(deltaOs) >= 1.0) {
+                val isOsDown = deltaOs < 0.0
+                val deltaOsColor = if (isOsDown) Color(0xFF059669) else Color(0xFFE11D48)
+                val signPrefix = if (isOsDown) "-" else "+"
+                val deltaOsText = "${signPrefix}Rp ${formatDoubleClean(abs(deltaOs), formatter)}"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("health_metric_delta_os_${label.lowercase(Locale.US)}"),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = deltaOsColor.copy(alpha = 0.10f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isOsDown) {
+                                    Icons.Default.ArrowDownward
+                                } else {
+                                    Icons.Default.ArrowUpward
+                                },
+                                contentDescription = if (isOsDown) "Selisih turun" else "Selisih naik",
+                                tint = deltaOsColor,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = deltaOsText,
+                                fontSize = adaptiveOsFontSize(deltaOsText, maxSp = 9.0f, minSp = 7.6f),
+                                letterSpacing = (-0.2).sp,
+                                fontWeight = FontWeight.Bold,
+                                color = deltaOsColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
 
             Text(
                 text = osText,

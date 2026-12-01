@@ -15,8 +15,10 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.Orientation
@@ -579,6 +581,8 @@ fun DashboardScreen(
     val eUrl1 by viewModel.eUrl1.collectAsState()
     val eUrl2 by viewModel.eUrl2.collectAsState()
     val di319Url by viewModel.di319Url.collectAsState()
+    val lw325DailyUrl by viewModel.lw325DailyUrl.collectAsState()
+    val collectionReportUrl by viewModel.collectionReportUrl.collectAsState()
     
     val isOfflineModeEnabled by viewModel.isOfflineModeEnabled.collectAsState()
     val offlineNameUrl1 by viewModel.offlineNameUrl1.collectAsState()
@@ -588,8 +592,11 @@ fun DashboardScreen(
     val offlineNameEUrl1 by viewModel.offlineNameEUrl1.collectAsState()
     val offlineNameEUrl2 by viewModel.offlineNameEUrl2.collectAsState()
     val offlineNameDi319Url by viewModel.offlineNameDi319Url.collectAsState()
+    val offlineNameLw325Daily by viewModel.offlineNameLw325Daily.collectAsState()
+    val offlineNameCollectionReport by viewModel.offlineNameCollectionReport.collectAsState()
     val dailyDataMap by viewModel.dailyDataMap.collectAsState()
     val di319Rows by viewModel.di319Rows.collectAsState()
+    val collectionReportMap by viewModel.collectionReportMap.collectAsState()
     val savingsMap = remember(di319Rows) {
         di319Rows.groupBy { row ->
             var str = row.cif.trim().uppercase()
@@ -1140,18 +1147,21 @@ fun DashboardScreen(
                                     AnimatedContent(
                                         targetState = activeSharedNavState.value,
                                         transitionSpec = {
-                                            val isForward = navOrderIndex(targetState) >= navOrderIndex(initialState)
-                                            (fadeIn(
-                                                animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                                            ) + slideInHorizontally(
-                                                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                                                initialOffsetX = { fullWidth -> (if (isForward) 1 else -1) * (fullWidth / 14) }
-                                            )) togetherWith fadeOut(
-                                                animationSpec = tween(durationMillis = 100, easing = FastOutLinearInEasing)
-                                            ) using SizeTransform(
-                                                clip = false,
-                                                sizeAnimationSpec = { _, _ -> snap() }
-                                            )
+                                            val isTablePair = (initialState == "KELOLAAN" || initialState == "MONITORING") &&
+                                                (targetState == "KELOLAAN" || targetState == "MONITORING")
+                                            if (isTablePair) {
+                                                EnterTransition.None togetherWith ExitTransition.None using SizeTransform(
+                                                    clip = false,
+                                                    sizeAnimationSpec = { _, _ -> snap() }
+                                                )
+                                            } else {
+                                                fadeIn(
+                                                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)
+                                                ) togetherWith ExitTransition.None using SizeTransform(
+                                                    clip = false,
+                                                    sizeAnimationSpec = { _, _ -> snap() }
+                                                )
+                                            }
                                         },
                                         label = "shared_header_body_transition"
                                     ) { currentNav ->
@@ -3686,6 +3696,7 @@ fun DashboardScreen(
         }
 
         val blnLaluCustomersList by viewModel.bulanLaluCustomers.collectAsState()
+        val lw325DailyCustomers by viewModel.lw325DailyCustomers.collectAsState()
         val priorMap by viewModel.priorMonthLw321KolekMap.collectAsState()
         val allCustomersList by viewModel.customersList.collectAsState()
         val periodDateAkhirBulan by viewModel.periodDateAkhirBulan.collectAsState()
@@ -3820,6 +3831,60 @@ fun DashboardScreen(
         }
 
         val isEkstrakomp = customer.menuType == "EKSTRAKOMP" || selectedMenu == "EKSTRAKOMP"
+        val resolvedEkstrakompDaily = remember(customer, lw325DailyCustomers, isEkstrakomp) {
+            if (!isEkstrakomp || lw325DailyCustomers.isEmpty()) {
+                null
+            } else {
+                val rawRek = customer.noRekening.trim()
+                val cleanRek = rawRek.filter { it.isDigit() }
+                val noZero = cleanRek.trimStart('0')
+                val fmt15 = com.example.data.network.SpreadsheetService.formatRekening15(rawRek)
+                val rawCif = customer.cif.trim()
+                val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
+                val cleanCif = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                val normName = customer.namaNasabah.trim().lowercase().replace(Regex("\\s+"), " ")
+
+                lw325DailyCustomers.firstOrNull { d ->
+                    val dRek = d.noRekening.trim()
+                    val dCleanRek = dRek.filter { it.isDigit() }
+                    val dNoZero = dCleanRek.trimStart('0')
+                    val dFmt15 = com.example.data.network.SpreadsheetService.formatRekening15(dRek)
+                    (rawRek.isNotBlank() && dRek == rawRek) ||
+                        (fmt15.isNotBlank() && dFmt15 == fmt15) ||
+                        (cleanRek.isNotBlank() && dCleanRek == cleanRek) ||
+                        (noZero.isNotBlank() && dNoZero == noZero) ||
+                        (cleanRek.length >= 15 && dCleanRek.length >= 15 && cleanRek.takeLast(15) == dCleanRek.takeLast(15))
+                } ?: (if (hasRealCif) {
+                    lw325DailyCustomers.firstOrNull { d ->
+                        val dCif = d.cif.trim()
+                        val dHasRealCif = dCif.isNotBlank() && !dCif.equals("CIF-382910", ignoreCase = true)
+                        val dCleanCif = dCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                        dHasRealCif && (dCif.equals(rawCif, ignoreCase = true) || (cleanCif.isNotBlank() && dCleanCif == cleanCif))
+                    }
+                } else null) ?: (if (normName.isNotBlank()) {
+                    lw325DailyCustomers.firstOrNull { d ->
+                        d.namaNasabah.trim().lowercase().replace(Regex("\\s+"), " ") == normName
+                    }
+                } else null)
+            }
+        }
+        val resolvedEkstrakompUpdatePokok = remember(customer, lw325DailyCustomers, resolvedEkstrakompDaily, isEkstrakomp) {
+            if (!isEkstrakomp) {
+                customer.updatePokok
+            } else if (lw325DailyCustomers.isNotEmpty()) {
+                resolvedEkstrakompDaily?.let { it.osPinjaman + it.pinalty } ?: 0.0
+            } else {
+                customer.updatePokok
+            }
+        }
+        val resolvedEkstrakompSetorPokok = remember(customer, resolvedEkstrakompUpdatePokok, isEkstrakomp) {
+            if (!isEkstrakomp) {
+                customer.setorPokok
+            } else {
+                ((customer.osPinjaman + customer.pinalty) - resolvedEkstrakompUpdatePokok).coerceAtLeast(0.0)
+            }
+        }
+
         val dailyInfo = remember(customer, dailyDataMap, isEkstrakomp) {
             if (isEkstrakomp) {
                 null
@@ -3839,14 +3904,25 @@ fun DashboardScreen(
         }
         val hasOsDecreased = dailyInfo != null && dailyInfo.osPinjaman < customer.osPinjaman
 
-        val customerCifKey = remember(customer) {
-            var str = customer.cif.trim().uppercase()
+        val resolvedCifForSavings = remember(customer, monitoringMatchedCustomer, resolvedMasterCustomer, dailyInfo) {
+            listOf(
+                customer.cif,
+                monitoringMatchedCustomer?.cif.orEmpty(),
+                resolvedMasterCustomer?.cif.orEmpty(),
+                dailyInfo?.cif.orEmpty()
+            ).firstOrNull { raw ->
+                val clean = raw.trim()
+                clean.isNotBlank() && !clean.equals("CIF-382910", ignoreCase = true)
+            }.orEmpty()
+        }
+        val customerCifKey = remember(resolvedCifForSavings) {
+            var str = resolvedCifForSavings.trim().uppercase()
             if (str.startsWith("CIF")) str = str.substring(3).trim()
             if (str.startsWith("-")) str = str.substring(1).trim()
             str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
         }
         val savingsList = remember(customerCifKey, savingsMap) {
-            savingsMap[customerCifKey] ?: emptyList()
+            if (customerCifKey.isBlank()) emptyList() else (savingsMap[customerCifKey] ?: emptyList())
         }
         val sortedSavings = remember(savingsList) {
             savingsList.sortedByDescending { it.saldo }
@@ -3954,7 +4030,11 @@ fun DashboardScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             val isBergeserNpl = generalTindakLanjutVal == "Bergeser NPL" || kunjunganTindakLanjutVal == "Bergeser NPL"
-                            val isDetailLunasOrHilang = !isEkstrakomp && (customer.osPinjaman <= 0.0 || (dailyDataMap.isNotEmpty() && (dailyInfo == null || dailyInfo.osPinjaman <= 0.0)))
+                            val isDetailLunasOrHilang = if (isEkstrakomp) {
+                                resolvedEkstrakompUpdatePokok <= 0.0
+                            } else {
+                                customer.osPinjaman <= 0.0 || (dailyDataMap.isNotEmpty() && (dailyInfo == null || dailyInfo.osPinjaman <= 0.0))
+                            }
                             Text(
                                 text = customer.namaNasabah.uppercase(),
                                 style = MaterialTheme.typography.titleMedium.copy(
@@ -4039,7 +4119,7 @@ fun DashboardScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "CIF", value = customer.cif)
+                                        DetailItemCol(label = "CIF", value = resolvedCifForSavings.ifBlank { customer.cif.ifBlank { "-" } })
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         DetailItemCol(label = "Segmen", value = if (customer.menuType == "EKSTRAKOMP") mapEkstrakompSegmen(customer.segmen) else customer.segmen)
@@ -4071,7 +4151,7 @@ fun DashboardScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "CIF", value = customer.cif)
+                                        DetailItemCol(label = "CIF", value = resolvedCifForSavings.ifBlank { customer.cif.ifBlank { "-" } })
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         DetailItemCol(label = "Segmen - Rate (%)", value = "${customer.segmen} - $resolvedRate%")
@@ -4173,17 +4253,50 @@ fun DashboardScreen(
                                 }
                             }
 
-                            if (customer.menuType == "INTRAKOMP" || customer.menuType == "EKSTRAKOMP") {
+                            if (isEkstrakomp) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "No Simpanan 1", value = saving1?.noRekening ?: "-")
+                                        DetailItemCol(
+                                            label = "Alih Tagih",
+                                            value = formatDoubleClean(customer.pinalty, formatter)
+                                        )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Saldo 1", value = if (saving1 != null) formatDoubleClean(saving1.saldo, formatter) else "-")
+                                        DetailItemColWithChange(
+                                            label = "Update Pokok",
+                                            oldValue = formatDoubleClean(customer.updatePokok, formatter),
+                                            newValue = if (lw325DailyCustomers.isNotEmpty()) formatDoubleClean(resolvedEkstrakompUpdatePokok, formatter) else null,
+                                            showChange = lw325DailyCustomers.isNotEmpty(),
+                                            onCopyClick = {
+                                                val copyText = formatDoubleClean(resolvedEkstrakompUpdatePokok, formatter)
+                                                clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(copyText))
+                                                android.widget.Toast.makeText(context, "Update Pokok disalin!", android.widget.Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
                                     }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        DetailItemCol(
+                                            label = "Setor Pokok",
+                                            value = formatDoubleClean(resolvedEkstrakompSetorPokok, formatter),
+                                            valueColor = if (resolvedEkstrakompSetorPokok > 0.0) Color(0xFF1B5E20) else Color(0xFF1D1B20)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    DetailItemCol(label = "No Simpanan 1", value = saving1?.noRekening ?: "-")
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    DetailItemCol(label = "Saldo 1", value = if (saving1 != null) formatDoubleClean(saving1.saldo, formatter) else "-")
+                                }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "TINDAK LANJUT",
@@ -4313,22 +4426,19 @@ fun DashboardScreen(
                                         }
                                     }
                                 }
-                            }
 
-                            if ((customer.menuType == "INTRAKOMP" || customer.menuType == "EKSTRAKOMP") && saving2 != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "No Simpanan 2", value = saving2.noRekening)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        DetailItemCol(label = "Saldo 2", value = formatDoubleClean(saving2.saldo, formatter))
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        // Empty spacer to maintain vertical column alignment
-                                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    DetailItemCol(label = "No Simpanan 2", value = saving2?.noRekening ?: "-")
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    DetailItemCol(label = "Saldo 2", value = if (saving2 != null) formatDoubleClean(saving2.saldo, formatter) else "-")
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    // Empty spacer to maintain vertical column alignment
                                 }
                             }
 
@@ -4745,6 +4855,51 @@ fun DashboardScreen(
                                         oldValue = formatDoubleClean(customer.pinalty, formatter),
                                         newValue = if (!isEkstrakomp && dailyInfo != null) formatDoubleClean(dailyInfo.pinalty, formatter) else if (isGoneFromDaily) "0" else null,
                                         showChange = !isEkstrakomp && (dailyInfo != null || isGoneFromDaily)
+                                    )
+                                }
+                            }
+
+                            // Baris 2: Activity Today (di bawah Tunggakan Pokok) & Last Transaction (di sebelahnya), di atas Total Tunggakan
+                            val collectionInfo = remember(customer, collectionReportMap) {
+                                com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                                    collectionReportMap,
+                                    customer.noRekening
+                                )
+                            }
+                            val rawActivityToday = collectionInfo?.activityToday.orEmpty()
+                            val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
+                            val numericActivityToday = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday)
+                            val activityTodayDisplay = when {
+                                !hasActivityToday -> "-"
+                                numericActivityToday != null -> formatDoubleClean(numericActivityToday, formatter)
+                                else -> formatStringValueClean(rawActivityToday)
+                            }
+                            val rawLastTx = collectionInfo?.lastTransaction.orEmpty()
+                            val lastTransactionDisplay = if (rawLastTx.isBlank()) "-" else formatStringValueClean(rawLastTx)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("detail_activity_today")
+                                ) {
+                                    DetailItemCol(
+                                        label = "Activity Today",
+                                        value = activityTodayDisplay,
+                                        valueColor = if (hasActivityToday) Color(0xFF2E7D32) else Color(0xFF1D1B20)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(2f)
+                                        .testTag("detail_last_transaction")
+                                ) {
+                                    DetailItemCol(
+                                        label = "Last Transaction",
+                                        value = lastTransactionDisplay
                                     )
                                 }
                             }
@@ -6920,6 +7075,8 @@ fun DashboardScreen(
                     UrlField("url_4", "Database LW321", url4) { viewModel.saveLink("url_4", it) }
                     UrlField("e_url_2", "Database LW325", eUrl2) { viewModel.saveLink("e_url_2", it) }
                     UrlField("di319_url", "Di319", di319Url) { viewModel.saveLink("di319_url", it) }
+                    UrlField("lw325_daily_url", "LW325 Daily", lw325DailyUrl) { viewModel.saveLink("lw325_daily_url", it) }
+                    UrlField("collection_report_url", "Collection Report", collectionReportUrl) { viewModel.saveLink("collection_report_url", it) }
                 }
             },
             confirmButton = {
@@ -7199,6 +7356,8 @@ fun DashboardScreen(
                     OfflineFileField("url_4", "Database LW321 (url_4)", offlineNameUrl4)
                     OfflineFileField("e_url_2", "Database LW325 (e_url_2)", offlineNameEUrl2)
                     OfflineFileField("di319_url", "Di319 (di319_url)", offlineNameDi319Url)
+                    OfflineFileField("lw325_daily_url", "LW325 Daily (lw325_daily_url)", offlineNameLw325Daily)
+                    OfflineFileField("collection_report_url", "Collection Report (collection_report_url)", offlineNameCollectionReport)
                 }
             },
             confirmButton = {
@@ -7962,71 +8121,93 @@ fun CustomerTable(
         val accountCount: Int
     )
 
-    val ekstrakompTabunganEntries = remember(customersList, savingsMap, selectedMenu) {
-        if (selectedMenu != "EKSTRAKOMP" || savingsMap.isEmpty()) {
-            emptyList()
-        } else {
-            customersList.mapNotNull { customer ->
-                var str = customer.cif.trim().uppercase()
-                if (str.startsWith("CIF")) str = str.substring(3).trim()
-                if (str.startsWith("-")) str = str.substring(1).trim()
-                val cifKey = str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
-                if (cifKey.isBlank()) return@mapNotNull null
+    data class CustomerTableDerivedMetrics(
+        val ekstrakompTabunganEntries: List<EkstrakompTabunganEntry> = emptyList(),
+        val ekstrakompTabunganOs: Double = 0.0,
+        val ekstrakompTabunganTotalSaldo: Double = 0.0,
+        val bayarFullCustomers: List<CustomerEntity> = emptyList(),
+        val bayarFullOs: Double = 0.0,
+        val extraHeaders: List<String> = emptyList(),
+        val totalData: Int = 0,
+        val sumOs: Double = 0.0,
+        val totalSetorPokok: Double = 0.0,
+        val countSetorPokok: Int = 0,
+        val lcrOs: Double = 0.0,
+        val lcrCount: Int = 0,
+        val smlOs: Double = 0.0,
+        val smlCount: Int = 0,
+        val nplOs: Double = 0.0,
+        val nplCount: Int = 0,
+        val checkedCount: Int = 0,
+        val checkedOs: Double = 0.0
+    )
 
-                val positiveSavings = (savingsMap[cifKey] ?: emptyList())
-                    .filter { it.saldo > 0.0 }
-                    .sortedByDescending { it.saldo }
-                if (positiveSavings.isEmpty()) return@mapNotNull null
+    val tableMetrics by produceState(
+        initialValue = CustomerTableDerivedMetrics(totalData = customersList.size),
+        customersList,
+        savingsMap,
+        tindakLanjutMap,
+        kunjunganKeys,
+        selectedMenu
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val ekstraTabEntries = if (selectedMenu != "EKSTRAKOMP" || savingsMap.isEmpty()) {
+                emptyList()
+            } else {
+                customersList.mapNotNull { customer ->
+                    var str = customer.cif.trim().uppercase()
+                    if (str.startsWith("CIF")) str = str.substring(3).trim()
+                    if (str.startsWith("-")) str = str.substring(1).trim()
+                    val cifKey = str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
+                    if (cifKey.isBlank()) return@mapNotNull null
 
-                EkstrakompTabunganEntry(
-                    customer = customer,
-                    osEkstrakomp = customer.osPinjaman + customer.pinalty,
-                    primarySaving = positiveSavings.first(),
-                    totalSaldo = positiveSavings.sumOf { it.saldo },
-                    accountCount = positiveSavings.size
+                    val positiveSavings = (savingsMap[cifKey] ?: emptyList())
+                        .filter { it.saldo > 0.0 }
+                        .sortedByDescending { it.saldo }
+                    if (positiveSavings.isEmpty()) return@mapNotNull null
+
+                    EkstrakompTabunganEntry(
+                        customer = customer,
+                        osEkstrakomp = customer.osPinjaman + customer.pinalty,
+                        primarySaving = positiveSavings.first(),
+                        totalSaldo = positiveSavings.sumOf { it.saldo },
+                        accountCount = positiveSavings.size
+                    )
+                }.sortedWith(
+                    compareByDescending<EkstrakompTabunganEntry> { it.primarySaving.saldo }
+                        .thenByDescending { it.totalSaldo }
+                        .thenByDescending { it.osEkstrakomp }
+                        .thenBy { it.customer.namaNasabah.lowercase() }
                 )
-            }.sortedWith(
-                compareByDescending<EkstrakompTabunganEntry> { it.primarySaving.saldo }
-                    .thenByDescending { it.totalSaldo }
-                    .thenByDescending { it.osEkstrakomp }
-                    .thenBy { it.customer.namaNasabah.lowercase() }
-            )
-        }
-    }
-    val ekstrakompTabunganCount = ekstrakompTabunganEntries.size
-    val ekstrakompTabunganOs = remember(ekstrakompTabunganEntries) {
-        ekstrakompTabunganEntries.sumOf { it.osEkstrakomp }
-    }
-    val ekstrakompTabunganTotalSaldo = remember(ekstrakompTabunganEntries) {
-        ekstrakompTabunganEntries.sumOf { it.totalSaldo }
-    }
+            }
 
-    val bayarFullCustomers = remember(customersList, tindakLanjutMap) {
-        customersList.filter { customer ->
-            val key = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-            val tl = tindakLanjutMap[key] ?: tindakLanjutMap["kunjungan_$key"] ?: ""
-            tl.equals("Bayar", ignoreCase = true) || tl.equals("Bayar Full", ignoreCase = true) || tl.equals("Bayar Lunas", ignoreCase = true)
-        }
-    }
+            var ekstraTabOs = 0.0
+            var ekstraTabSaldo = 0.0
+            for (entry in ekstraTabEntries) {
+                ekstraTabOs += entry.osEkstrakomp
+                ekstraTabSaldo += entry.totalSaldo
+            }
 
-    val displayCustomers = remember(customersList, filterBayarFullOnly, bayarFullCustomers, selectedMenu) {
-        if (selectedMenu == "KELOLAAN" && filterBayarFullOnly) {
-            bayarFullCustomers
-        } else {
-            customersList
-        }
-    }
+            val bayarFullList = if (selectedMenu == "KELOLAAN") {
+                customersList.filter { customer ->
+                    val key = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+                    val tl = tindakLanjutMap[key] ?: tindakLanjutMap["kunjungan_$key"] ?: ""
+                    tl.equals("Bayar", ignoreCase = true) || tl.equals("Bayar Full", ignoreCase = true) || tl.equals("Bayar Lunas", ignoreCase = true)
+                }
+            } else {
+                emptyList()
+            }
+            val bayarOs = bayarFullList.sumOf { it.osPinjaman }
 
-    val extraHeaders = remember(customersList) {
-        val firstWithExtra = customersList.firstOrNull { it.extraColumns.isNotBlank() }
-        if (firstWithExtra != null) {
-            firstWithExtra.extraColumns.split("||").mapNotNull {
-                val parts = it.split("::")
-                if (parts.isNotEmpty()) parts[0].trim() else null
-            }.filter { headerName ->
-                if (headerName.isBlank()) return@filter false
-                val lowercaseName = headerName.trim().lowercase()
-                val shouldExclude = lowercaseName == "at" ||
+            val firstWithExtra = customersList.firstOrNull { it.extraColumns.isNotBlank() }
+            val computedExtraHeaders = if (firstWithExtra != null) {
+                firstWithExtra.extraColumns.split("||").mapNotNull {
+                    val parts = it.split("::")
+                    if (parts.isNotEmpty()) parts[0].trim() else null
+                }.filter { headerName ->
+                    if (headerName.isBlank()) return@filter false
+                    val lowercaseName = headerName.trim().lowercase()
+                    val shouldExclude = lowercaseName == "at" ||
                         lowercaseName == "jw" ||
                         lowercaseName.contains("produk") ||
                         lowercaseName.contains("product") ||
@@ -8055,55 +8236,119 @@ fun CustomerTable(
                         lowercaseName.contains("sisa awal ph bunga") ||
                         lowercaseName.contains("sisa_awal_ph_bunga") ||
                         lowercaseName.contains("sisa awal ph")
-                !shouldExclude
+                    !shouldExclude
+                }
+            } else {
+                emptyList()
             }
+
+            var sumOsVal = 0.0
+            var totalSetor = 0.0
+            var countSetor = 0
+            var lOs = 0.0
+            var lCnt = 0
+            var sOs = 0.0
+            var sCnt = 0
+            var nOs = 0.0
+            var nCnt = 0
+            var chkCnt = 0
+            var chkOs = 0.0
+
+            val isEkstraMenu = selectedMenu == "EKSTRAKOMP"
+            val checkKunjungan = kunjunganKeys.isNotEmpty()
+            for (c in customersList) {
+                val osRow = if (isEkstraMenu) (c.osPinjaman + c.pinalty) else c.osPinjaman
+                sumOsVal += osRow
+                totalSetor += c.setorPokok
+                if (c.setorPokok > 0.0) countSetor++
+
+                if (selectedMenu == "KELOLAAN") {
+                    val k = c.kolek.trim().uppercase()
+                    val isNpl = k == "KL" || k == "KURANG LANCAR" || k.contains("KURANG") || k == "3" ||
+                        k == "DIRAGUKAN" || k == "D" || k.contains("DIRAGUKAN") || k == "4" ||
+                        k == "MACET" || k == "M" || k.contains("MACET") || k == "5" || k.contains("NPL")
+                    val isSml = !isNpl && (k.startsWith("SML") || k.contains("DPK") || k == "2" || k.startsWith("2."))
+                    if (isNpl) {
+                        nOs += c.osPinjaman
+                        nCnt++
+                    } else if (isSml) {
+                        sOs += c.osPinjaman
+                        sCnt++
+                    } else {
+                        lOs += c.osPinjaman
+                        lCnt++
+                    }
+                }
+
+                if (checkKunjungan) {
+                    val rawKey = if (c.noRekening.isNotBlank()) c.noRekening else if (c.cif.isNotBlank()) c.cif else c.namaNasabah
+                    val trimmedKey = rencanaCustomerKey(c)
+                    if (kunjunganKeys.contains(trimmedKey) || kunjunganKeys.contains(rawKey)) {
+                        chkCnt++
+                        chkOs += osRow
+                    }
+                }
+            }
+
+            CustomerTableDerivedMetrics(
+                ekstrakompTabunganEntries = ekstraTabEntries,
+                ekstrakompTabunganOs = ekstraTabOs,
+                ekstrakompTabunganTotalSaldo = ekstraTabSaldo,
+                bayarFullCustomers = bayarFullList,
+                bayarFullOs = bayarOs,
+                extraHeaders = computedExtraHeaders,
+                totalData = customersList.size,
+                sumOs = sumOsVal,
+                totalSetorPokok = totalSetor,
+                countSetorPokok = countSetor,
+                lcrOs = lOs,
+                lcrCount = lCnt,
+                smlOs = sOs,
+                smlCount = sCnt,
+                nplOs = nOs,
+                nplCount = nCnt,
+                checkedCount = chkCnt,
+                checkedOs = chkOs
+            )
+        }
+    }
+
+    val ekstrakompTabunganEntries = tableMetrics.ekstrakompTabunganEntries
+    val ekstrakompTabunganCount = ekstrakompTabunganEntries.size
+    val ekstrakompTabunganOs = tableMetrics.ekstrakompTabunganOs
+    val ekstrakompTabunganTotalSaldo = tableMetrics.ekstrakompTabunganTotalSaldo
+    val bayarFullCustomers = tableMetrics.bayarFullCustomers
+    val extraHeaders = tableMetrics.extraHeaders
+
+    val displayCustomers = remember(customersList, filterBayarFullOnly, bayarFullCustomers, selectedMenu) {
+        if (selectedMenu == "KELOLAAN" && filterBayarFullOnly) {
+            bayarFullCustomers
         } else {
-            emptyList()
+            customersList
         }
     }
 
     val firstColWidth = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") 142.dp else 110.dp
 
-    val (totalData, sumOs, totalSetorPokok, countSetorPokok) = remember(customersList, selectedMenu) {
-        val total = customersList.size
-        val os = if (selectedMenu == "EKSTRAKOMP") {
-            customersList.sumOf { it.osPinjaman + it.pinalty }
-        } else {
-            customersList.sumOf { it.osPinjaman }
-        }
-        val sp = customersList.sumOf { it.setorPokok }
-        val cnt = customersList.count { it.setorPokok > 0.0 }
-        data class FooterCalc(val total: Int, val os: Double, val sp: Double, val cnt: Int)
-        FooterCalc(total, os, sp, cnt)
-    }
+    val totalData = tableMetrics.totalData
+    val sumOs = tableMetrics.sumOs
+    val totalSetorPokok = tableMetrics.totalSetorPokok
+    val countSetorPokok = tableMetrics.countSetorPokok
+    val lcrOs = tableMetrics.lcrOs
+    val lcrCount = tableMetrics.lcrCount
+    val smlOs = tableMetrics.smlOs
+    val smlCount = tableMetrics.smlCount
+    val nplOs = tableMetrics.nplOs
+    val nplCount = tableMetrics.nplCount
 
-    val (lcrOs, lcrCount, smlOs, smlCount, nplOs, nplCount) = remember(customersList) {
-        var lOs = 0.0
-        var lCnt = 0
-        var sOs = 0.0
-        var sCnt = 0
-        var nOs = 0.0
-        var nCnt = 0
-        for (c in customersList) {
-            val k = c.kolek.trim().uppercase()
-            val isNpl = k == "KL" || k == "KURANG LANCAR" || k.contains("KURANG") || k == "3" ||
-                    k == "DIRAGUKAN" || k == "D" || k.contains("DIRAGUKAN") || k == "4" ||
-                    k == "MACET" || k == "M" || k.contains("MACET") || k == "5" || k.contains("NPL")
-            val isSml = !isNpl && (k.startsWith("SML") || k.contains("DPK") || k == "2" || k.startsWith("2."))
-            if (isNpl) {
-                nOs += c.osPinjaman
-                nCnt++
-            } else if (isSml) {
-                sOs += c.osPinjaman
-                sCnt++
-            } else {
-                lOs += c.osPinjaman
-                lCnt++
-            }
-        }
-        data class KolekStatsData(val lcrOs: Double, val lcrCount: Int, val smlOs: Double, val smlCount: Int, val nplOs: Double, val nplCount: Int)
-        KolekStatsData(lOs, lCnt, sOs, sCnt, nOs, nCnt)
-    }
+    val tableListState = rememberLazyListState()
+    val pagedTableItems = rememberLazyPagedItems(
+        items = displayCustomers,
+        listState = tableListState,
+        pageSize = 35,
+        prefetchDistance = 8,
+        resetKey = "${selectedMenu}_${filterBayarFullOnly}_${sortCol.name}_${sortDir.name}"
+    )
 
     Column(
         modifier = Modifier
@@ -8135,14 +8380,15 @@ fun CustomerTable(
 
             HorizontalDivider(color = Color(0xFFFFCCB0))
 
-            // Scrollable Rows
+            // Scrollable Rows (with Lazy Pagination)
             LazyColumn(
+                state = tableListState,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
             ) {
                 if (displayCustomers.isEmpty()) {
-                    item {
+                    item(contentType = "empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -8158,10 +8404,11 @@ fun CustomerTable(
                     }
                 } else {
                     itemsIndexed(
-                        items = displayCustomers,
+                        items = pagedTableItems.visibleItems,
                         key = { idx, customer ->
                             if (customer.id != 0) customer.id else "${customer.noRekening}_${customer.cif}_$idx"
-                        }
+                        },
+                        contentType = { _, _ -> selectedMenu }
                     ) { idx, customer ->
                         TableRow(
                             idx = idx,
@@ -8182,6 +8429,16 @@ fun CustomerTable(
                         )
                         HorizontalDivider(color = Color(0xFFFFCCB0))
                     }
+
+                    if (pagedTableItems.hasMore) {
+                        item(key = "table_lazy_loading_footer", contentType = "footer") {
+                            LazyLoadingFooterRow(
+                                visibleCount = pagedTableItems.visibleItems.size,
+                                totalCount = pagedTableItems.totalCount,
+                                accentColor = Color(0xFF005FAF)
+                            )
+                        }
+                    }
                 }
             }
             
@@ -8196,20 +8453,8 @@ fun CustomerTable(
             ) {
                 // Left portion: Ekstrakomp savings summary OR Checked info with Deb count and total OS
                 Box(modifier = Modifier.weight(1f, fill = false)) {
-                    val (checkedCount, checkedOs) = remember(customersList, kunjunganKeys, selectedMenu) {
-                        val checked = customersList.filter { customer ->
-                            val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                            val trimmedKey = rencanaCustomerKey(customer)
-                            kunjunganKeys.contains(trimmedKey) || kunjunganKeys.contains(rawKey)
-                        }
-                        val c = checked.size
-                        val os = if (selectedMenu == "EKSTRAKOMP") {
-                            checked.sumOf { it.osPinjaman + it.pinalty }
-                        } else {
-                            checked.sumOf { it.osPinjaman }
-                        }
-                        c to os
-                    }
+                    val checkedCount = tableMetrics.checkedCount
+                    val checkedOs = tableMetrics.checkedOs
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -8309,7 +8554,7 @@ fun CustomerTable(
                     }
 
                     if (selectedMenu == "KELOLAAN") {
-                        val bayarFullOs = bayarFullCustomers.sumOf { it.osPinjaman }
+                        val bayarFullOs = tableMetrics.bayarFullOs
                         val bayarFullCount = bayarFullCustomers.size
                         var showResetBayarFullDialog by remember { mutableStateOf(false) }
 
@@ -9765,10 +10010,30 @@ fun TableRow(
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
     showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN")
 ) {
-    val rawUniqueKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-    val uniqueKey = rencanaCustomerKey(customer)
+    val rawUniqueKey = remember(customer.noRekening, customer.cif, customer.namaNasabah) {
+        if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+    }
+    val uniqueKey = remember(customer.noRekening, customer.cif, customer.namaNasabah) {
+        rencanaCustomerKey(customer)
+    }
     val isRowChecked = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") &&
         (kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawUniqueKey))
+    val isEkstrakomp = selectedMenu == "EKSTRAKOMP" || customer.menuType == "EKSTRAKOMP"
+    val rowDailyInfo = remember(customer.noRekening, customer.cif, dailyDataMap, isEkstrakomp) {
+        if (dailyDataMap.isEmpty() || isEkstrakomp) {
+            null
+        } else {
+            val rawRek = customer.noRekening.trim()
+            val cleanRek = rawRek.filter { it.isDigit() }
+            val cleanCif = customer.cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+            dailyDataMap[rawRek]
+                ?: (if (cleanRek.isNotBlank()) dailyDataMap[cleanRek] else null)
+                ?: (if (cleanRek.length >= 15) dailyDataMap[cleanRek.takeLast(15)] else null)
+                ?: (if (cleanRek.isNotBlank()) dailyDataMap[cleanRek.trimStart('0')] else null)
+                ?: (if (customer.cif.isNotBlank()) dailyDataMap[customer.cif] else null)
+                ?: (if (cleanCif.isNotBlank()) dailyDataMap[cleanCif] ?: dailyDataMap["CIF-$cleanCif"] else null)
+        }
+    }
     // Beautiful distinct blue-themed zebra striping for rows, with subtle highlight when checked
     val backgroundCol = when {
         selectedMenu == "KELOLAAN" && isRowChecked -> Color(0xFFDBEAFE)
@@ -9855,26 +10120,13 @@ fun TableRow(
             val rowKunjunganTLVal = tindakLanjutMap["kunjungan_$uniqueKey"] ?: tindakLanjutMap["kunjungan_$rawUniqueKey"] ?: "-"
             val isRowBergeserNpl = rowGeneralTLVal == "Bergeser NPL" || rowKunjunganTLVal == "Bergeser NPL"
 
-            val isEkstrakomp = selectedMenu == "EKSTRAKOMP" || customer.menuType == "EKSTRAKOMP"
-            val isDebiturLunasOrHilang = remember(customer, dailyDataMap, isEkstrakomp) {
+            val isDebiturLunasOrHilang = remember(customer.osPinjaman, customer.updatePokok, rowDailyInfo, dailyDataMap.isNotEmpty(), isEkstrakomp) {
                 if (isEkstrakomp) {
-                    false
+                    customer.updatePokok <= 0.0
                 } else if (customer.osPinjaman <= 0.0) {
                     true
                 } else if (dailyDataMap.isNotEmpty()) {
-                    val rawRek = customer.noRekening.trim()
-                    val cleanRek = rawRek.filter { it.isDigit() }
-                    val cleanCif = customer.cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
-
-                    val dInfo = dailyDataMap[rawRek]
-                        ?: (if (cleanRek.isNotBlank()) dailyDataMap[cleanRek] else null)
-                        ?: (if (cleanRek.length >= 15) dailyDataMap[cleanRek.takeLast(15)] else null)
-                        ?: (if (cleanRek.isNotBlank()) dailyDataMap[cleanRek.trimStart('0')] else null)
-                        ?: (if (customer.cif.isNotBlank()) dailyDataMap[customer.cif] else null)
-                        ?: (if (cleanCif.isNotBlank()) dailyDataMap[cleanCif] ?: dailyDataMap["CIF-$cleanCif"] else null)
-                        ?: (if (cleanRek.isNotBlank()) dailyDataMap.entries.firstOrNull { it.key.filter { c -> c.isDigit() } == cleanRek }?.value else null)
-
-                    dInfo == null || dInfo.osPinjaman <= 0.0
+                    rowDailyInfo == null || rowDailyInfo.osPinjaman <= 0.0
                 } else {
                     false
                 }
@@ -9992,14 +10244,14 @@ fun TableRow(
                     modifier = Modifier.width(62.dp).padding(horizontal = 2.dp),
                     color = Color(0xFF001C3B)
                 )
-                // Update Pokok (Warna Biru)
+                // Update Pokok (Warna Biru / Abu jika 0)
                 Text(
                     text = formatDoubleClean(customer.updatePokok, formatter),
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
                     textAlign = TextAlign.End,
                     maxLines = 1,
                     modifier = Modifier.width(75.dp).padding(horizontal = 4.dp),
-                    color = Color(0xFF005FAF)
+                    color = if (customer.updatePokok <= 0.0) Color(0xFF757575) else Color(0xFF005FAF)
                 )
                 // Setor Pokok
                 Text(
@@ -10024,14 +10276,10 @@ fun TableRow(
                     val displayTunggakan = if (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") {
                         customer.totalTunggakan
                     } else {
-                        val dCust = if (dailyDataMap.isNotEmpty()) {
-                            dailyDataMap[customer.noRekening.trim()]
-                                ?: (if (customer.noRekening.isNotBlank()) dailyDataMap[customer.noRekening.filter { it.isDigit() }] else null)
-                        } else null
                         when {
-                            dCust != null && dCust.totalTunggakan > 0.0 -> dCust.totalTunggakan
+                            rowDailyInfo != null && rowDailyInfo.totalTunggakan > 0.0 -> rowDailyInfo.totalTunggakan
                             customer.totalTunggakan > 0.0 -> customer.totalTunggakan
-                            dCust != null && (dCust.tunggakanPokok + dCust.tunggakanBunga) > 0.0 -> dCust.tunggakanPokok + dCust.tunggakanBunga
+                            rowDailyInfo != null && (rowDailyInfo.tunggakanPokok + rowDailyInfo.tunggakanBunga) > 0.0 -> rowDailyInfo.tunggakanPokok + rowDailyInfo.tunggakanBunga
                             (customer.tunggakanPokok + customer.tunggakanBunga) > 0.0 -> customer.tunggakanPokok + customer.tunggakanBunga
                             else -> 0.0
                         }
@@ -10076,9 +10324,11 @@ fun TableRow(
                         color = Color(0xFF001C3B)
                     )
                     if (selectedMenu == "KELOLAAN" && loggedInPN.trim() == "207803") {
-                        val desaVal = customer.extraColumns.split("||")
-                            .firstOrNull { it.startsWith("Desa::") }
-                            ?.substringAfter("Desa::")?.trim() ?: ""
+                        val desaVal = remember(customer.extraColumns) {
+                            customer.extraColumns.split("||")
+                                .firstOrNull { it.startsWith("Desa::") }
+                                ?.substringAfter("Desa::")?.trim() ?: ""
+                        }
                         Text(
                             text = desaVal,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),

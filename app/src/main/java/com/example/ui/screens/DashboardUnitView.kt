@@ -111,6 +111,8 @@ fun DashboardUnitView(
     val dailyCustomers by viewModel.dailyCustomers.collectAsState()
     val lw325DailyCustomers by viewModel.lw325DailyCustomers.collectAsState()
     val priorMonthLw321KolekMap by viewModel.priorMonthLw321KolekMap.collectAsState()
+    val collectionReportMap by viewModel.collectionReportMap.collectAsState()
+    val allIntraAndEkstraCustomers by viewModel.allIntraAndEkstraCustomers.collectAsState()
 
     // State untuk Popup Tabel Nasabah
     var showCustomerPopup by remember { mutableStateOf(false) }
@@ -447,19 +449,22 @@ fun DashboardUnitView(
         val nplLunasList: List<CustomerEntity>,
         val tunggakanKurang6BlnList: List<CustomerEntity> = emptyList(),
         val tukcilList: List<CustomerEntity> = emptyList(),
-        val dhNewList: List<CustomerEntity> = emptyList()
+        val dhNewList: List<CustomerEntity> = emptyList(),
+        val activityTodayList: List<CustomerEntity> = emptyList()
     )
 
     val transitionResult by produceState(
-        initialValue = TransitionGroupResult(emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        initialValue = TransitionGroupResult(emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
         dashboardPeriodSource,
         bulanLaluCustomers,
         akhirBulanCustomers,
         dailyCustomers,
         lw325DailyCustomers,
         currentCustomers,
+        allIntraAndEkstraCustomers,
         dailyDataMap,
         priorMonthLw321KolekMap,
+        collectionReportMap,
         filterMantri
     ) {
         value = withContext(Dispatchers.Default) {
@@ -774,7 +779,36 @@ fun DashboardUnitView(
             }
         }
 
-        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList)
+        val activityTodayList = if (collectionReportMap.isEmpty()) {
+            emptyList()
+        } else {
+            val seenReks = HashSet<String>(activeList.size + 64)
+            val matched = mutableListOf<CustomerEntity>()
+            val candidatePools = listOf(
+                activeList,
+                filterByMantri(akhirBulanCustomers),
+                filterByMantri(allIntraAndEkstraCustomers)
+            )
+            for (pool in candidatePools) {
+                for (cust in pool) {
+                    val rawRek = cust.noRekening.trim()
+                    if (rawRek.isBlank()) continue
+                    val cleanRek = rawRek.filter { it.isDigit() }
+                    val dedupKey = cleanRek.trimStart('0').ifBlank { cleanRek.ifBlank { rawRek.uppercase() } }
+                    if (!seenReks.add(dedupKey)) continue
+                    val info = com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                        collectionReportMap,
+                        rawRek
+                    )
+                    if (info != null && com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(info.activityToday)) {
+                        matched.add(cust)
+                    }
+                }
+            }
+            matched
+        }
+
+        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList, activityTodayList)
         }
     }
 
@@ -785,6 +819,7 @@ fun DashboardUnitView(
     val tunggakanKurang6BlnData = transitionResult.tunggakanKurang6BlnList
     val tukcilData = transitionResult.tukcilList
     val dhNewData = transitionResult.dhNewList
+    val activityTodayData = transitionResult.activityTodayList
 
     val totalDowngradeOs = remember(downgradeData) {
         downgradeData.values.flatten().sumOf { it.osPinjaman }
@@ -1610,6 +1645,33 @@ fun DashboardUnitView(
                                             Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
+                                }
+                            }
+
+                            if (activityTodayData.isNotEmpty() || collectionReportMap.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    KolekDetailMiniCard(
+                                        title = "Activity Today",
+                                        osValue = activityTodayData.sumOf { it.osPinjaman },
+                                        debtorCount = activityTodayData.size,
+                                        accentColor = Color(0xFF00796B),
+                                        bgColor = Color(0xFFE0F2F1),
+                                        formatter = formatter,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("card_activity_today"),
+                                        onClick = {
+                                            popupDialogTitle = "Daftar Nasabah Activity Today (${activityTodayData.size} Deb)"
+                                            popupDialogCustomers = activityTodayData
+                                            showCustomerPopup = true
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }

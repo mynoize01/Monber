@@ -120,6 +120,7 @@ fun SettingsScreenView(
     val url3 by viewModel.url3.collectAsState()
     val di319Url by viewModel.di319Url.collectAsState()
     val lw325DailyUrl by viewModel.lw325DailyUrl.collectAsState()
+    val collectionReportUrl by viewModel.collectionReportUrl.collectAsState()
     val eUrl1 by viewModel.eUrl1.collectAsState()
 
     // User requested: "Input Link Spreadsheet default tertutup dan ketika di buka Default pada posisi daily"
@@ -695,6 +696,17 @@ fun SettingsScreenView(
                                                 viewModel.saveLink("lw325_daily_url", clip)
                                             },
                                             onClear = { viewModel.saveLink("lw325_daily_url", "") }
+                                        )
+
+                                        LinkInputField(
+                                            label = "Collection Report",
+                                            value = collectionReportUrl,
+                                            onValueChange = { viewModel.saveLink("collection_report_url", it) },
+                                            onPaste = {
+                                                val clip = clipboardManager.getText()?.text ?: ""
+                                                viewModel.saveLink("collection_report_url", clip)
+                                            },
+                                            onClear = { viewModel.saveLink("collection_report_url", "") }
                                         )
                                     }
                                 }

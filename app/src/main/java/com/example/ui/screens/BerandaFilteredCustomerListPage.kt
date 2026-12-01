@@ -83,17 +83,82 @@ enum class BerandaListFilterType {
     KUALITAS,
     SEGMEN,
     REALISASI,
-    PIPELINE
+    PIPELINE,
+    TUSIM,
+    TUCIL,
+    TUNGGAKAN_UNDER_6,
+    NEW_SML,
+    NEW_NPL
 }
 
 data class BerandaCustomerListPageRequest(
     val filterType: BerandaListFilterType,
     val filterValue: String,
     val scopeLabel: String,
-    val customers: List<CustomerEntity>
+    val customers: List<CustomerEntity>,
+    val savingsSaldoByKey: Map<String, Double> = emptyMap(),
+    val kolekTransitionByKey: Map<String, String> = emptyMap(),
+    val pipelineKupedesKuningKeys: Set<String> = emptySet()
 )
 
+private fun resolveBerandaRequestKey(customer: CustomerEntity): String {
+    val rek = customer.noRekening.trim()
+    if (rek.isNotBlank()) return rek
+    val cif = customer.cif.trim()
+    if (cif.isNotBlank()) return cif
+    return customer.namaNasabah.trim()
+}
+
+private fun lookupDoubleByCustomer(map: Map<String, Double>, customer: CustomerEntity): Double? {
+    if (map.isEmpty()) return null
+    val rek = customer.noRekening.trim()
+    val cleanRek = rek.filter { it.isDigit() }
+    val noZero = cleanRek.trimStart('0')
+    val cif = customer.cif.trim()
+    val normCif = cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    val name = customer.namaNasabah.trim()
+    return map[rek]
+        ?: (if (cleanRek.isNotBlank()) map[cleanRek] else null)
+        ?: (if (noZero.isNotBlank()) map[noZero] else null)
+        ?: (if (cif.isNotBlank()) map[cif] else null)
+        ?: (if (normCif.isNotBlank()) map[normCif] else null)
+        ?: (if (name.isNotBlank()) map[name] else null)
+}
+
+private fun lookupStringByCustomer(map: Map<String, String>, customer: CustomerEntity): String? {
+    if (map.isEmpty()) return null
+    val rek = customer.noRekening.trim()
+    val cleanRek = rek.filter { it.isDigit() }
+    val noZero = cleanRek.trimStart('0')
+    val cif = customer.cif.trim()
+    val normCif = cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    val name = customer.namaNasabah.trim()
+    return map[rek]
+        ?: (if (cleanRek.isNotBlank()) map[cleanRek] else null)
+        ?: (if (noZero.isNotBlank()) map[noZero] else null)
+        ?: (if (cif.isNotBlank()) map[cif] else null)
+        ?: (if (normCif.isNotBlank()) map[normCif] else null)
+        ?: (if (name.isNotBlank()) map[name] else null)
+}
+
+private fun containsCustomerInKeySet(keySet: Set<String>, customer: CustomerEntity): Boolean {
+    if (keySet.isEmpty()) return false
+    val rek = customer.noRekening.trim()
+    val cleanRek = rek.filter { it.isDigit() }
+    val noZero = cleanRek.trimStart('0')
+    val cif = customer.cif.trim()
+    val normCif = cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    val name = customer.namaNasabah.trim()
+    return (rek.isNotBlank() && rek in keySet) ||
+        (cleanRek.isNotBlank() && cleanRek in keySet) ||
+        (noZero.isNotBlank() && noZero in keySet) ||
+        (cif.isNotBlank() && cif in keySet) ||
+        (normCif.isNotBlank() && normCif in keySet) ||
+        (name.isNotBlank() && name in keySet)
+}
+
 private enum class BerandaListSortOption(val key: String, val label: String) {
+    SALDO_DESC("saldo_desc", "Saldo Terbesar"),
     OS_DESC("os_desc", "OS Terbesar"),
     SISA_ASC("sisa_asc", "Lunas Terdekat"),
     PLAFOND_DESC("plafond_desc", "Plafond"),
@@ -105,7 +170,8 @@ private enum class BerandaListSortOption(val key: String, val label: String) {
 private enum class PipelineSegmenFilter(val key: String, val label: String) {
     SEMUA("semua", "Semua"),
     KUR("kur", "KUR"),
-    KUPEDES("kupedes", "Kupedes")
+    KUPEDES("kupedes", "Kupedes"),
+    KUPEDES_KUNING("kupedes_kuning", "Kupedes (kuning)")
 }
 
 private data class ProcessedBerandaCustomerList(
@@ -126,8 +192,16 @@ fun BerandaFilteredCustomerListPage(
 ) {
     val isRealisasi = request.filterType == BerandaListFilterType.REALISASI
     val isPipeline = request.filterType == BerandaListFilterType.PIPELINE
-    val isUrgentKolek = request.filterType == BerandaListFilterType.KUALITAS &&
-        (request.filterValue.equals("SML", ignoreCase = true) || request.filterValue.equals("NPL", ignoreCase = true))
+    val isTusim = request.filterType == BerandaListFilterType.TUSIM
+    val isTucil = request.filterType == BerandaListFilterType.TUCIL
+    val isTunggakanUnder6 = request.filterType == BerandaListFilterType.TUNGGAKAN_UNDER_6
+    val isNewSml = request.filterType == BerandaListFilterType.NEW_SML
+    val isNewNpl = request.filterType == BerandaListFilterType.NEW_NPL
+    val isPantauan = isTusim || isTucil || isTunggakanUnder6 || isNewSml || isNewNpl
+    val showSaldoInfo = isTusim || isTucil || isNewSml || isNewNpl
+    val isUrgentKolek = (request.filterType == BerandaListFilterType.KUALITAS &&
+        (request.filterValue.equals("SML", ignoreCase = true) || request.filterValue.equals("NPL", ignoreCase = true))) ||
+        isTucil || isTunggakanUnder6 || isNewSml || isNewNpl
 
     var searchQuery by remember(request.filterType, request.filterValue, request.scopeLabel) { mutableStateOf("") }
     var pipelineSegmenFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
@@ -136,6 +210,7 @@ fun BerandaFilteredCustomerListPage(
     var sortOption by remember(request.filterType, request.filterValue, request.scopeLabel) {
         mutableStateOf(
             when {
+                isTusim -> BerandaListSortOption.SALDO_DESC
                 isRealisasi -> BerandaListSortOption.PLAFOND_DESC
                 isPipeline -> BerandaListSortOption.SISA_ASC
                 isUrgentKolek -> BerandaListSortOption.TUNGGAKAN_DESC
@@ -148,6 +223,16 @@ fun BerandaFilteredCustomerListPage(
         when {
             request.filterType == BerandaListFilterType.PIPELINE ->
                 Triple(Color(0xFF047857), Color(0xFFECFDF5), Color(0xFFA7F3D0))
+            request.filterType == BerandaListFilterType.TUSIM ->
+                Triple(Color(0xFF0F766E), Color(0xFFF0FDFA), Color(0xFF99F6E4))
+            request.filterType == BerandaListFilterType.TUCIL ->
+                Triple(Color(0xFFC2410C), Color(0xFFFFF7ED), Color(0xFFFED7AA))
+            request.filterType == BerandaListFilterType.TUNGGAKAN_UNDER_6 ->
+                Triple(Color(0xFFBE123C), Color(0xFFFFF1F2), Color(0xFFFECDD3))
+            request.filterType == BerandaListFilterType.NEW_SML ->
+                Triple(Color(0xFFD97706), Color(0xFFFFFBEB), Color(0xFFFDE68A))
+            request.filterType == BerandaListFilterType.NEW_NPL ->
+                Triple(Color(0xFF9F1239), Color(0xFFFFF1F2), Color(0xFFFDA4AF))
             request.filterType == BerandaListFilterType.KUALITAS && request.filterValue.equals("Lancar", ignoreCase = true) ->
                 Triple(Color(0xFF16A34A), Color(0xFFF0FDF4), Color(0xFFBBF7D0))
             request.filterType == BerandaListFilterType.KUALITAS && request.filterValue.equals("SML", ignoreCase = true) ->
@@ -165,6 +250,11 @@ fun BerandaFilteredCustomerListPage(
             BerandaListFilterType.SEGMEN -> "Segmen ${request.filterValue}"
             BerandaListFilterType.REALISASI -> "Realisasi ${request.filterValue}"
             BerandaListFilterType.PIPELINE -> "Pipeline Pinjaman"
+            BerandaListFilterType.TUSIM -> "Tusim"
+            BerandaListFilterType.TUCIL -> "Tucil <100 rb"
+            BerandaListFilterType.TUNGGAKAN_UNDER_6 -> "Tunggakan <6 bln"
+            BerandaListFilterType.NEW_SML -> "New SML"
+            BerandaListFilterType.NEW_NPL -> "New NPL"
         }
     }
 
@@ -179,6 +269,11 @@ fun BerandaFilteredCustomerListPage(
             BerandaListFilterType.SEGMEN -> "Daftar Nasabah Segmen"
             BerandaListFilterType.REALISASI -> "Daftar Debitur Realisasi Kredit"
             BerandaListFilterType.PIPELINE -> "Lunas <6 bln • ≥1/2 Tenor • Riwayat Lancar"
+            BerandaListFilterType.TUSIM -> "Tunggakan dengan Saldo Tabungan > Rp 25.000"
+            BerandaListFilterType.TUCIL -> "Nominal Tunggakan di Bawah Rp 100.000"
+            BerandaListFilterType.TUNGGAKAN_UNDER_6 -> "Pinjaman Usia < 6 Bulan yang Menunggak"
+            BerandaListFilterType.NEW_SML -> "Akhir Bulan Lancar ke Daily SML"
+            BerandaListFilterType.NEW_NPL -> "Akhir Bulan SML ke Daily NPL"
         }
     }
 
@@ -209,7 +304,12 @@ fun BerandaFilteredCustomerListPage(
                 BerandaListFilterType.SEGMEN -> request.customers.filter { cust ->
                     cust.segmen.trim().uppercase().ifBlank { "LAINNYA" } == targetValueUpper
                 }
-                BerandaListFilterType.REALISASI -> request.customers
+                BerandaListFilterType.REALISASI,
+                BerandaListFilterType.TUSIM,
+                BerandaListFilterType.TUCIL,
+                BerandaListFilterType.TUNGGAKAN_UNDER_6,
+                BerandaListFilterType.NEW_SML,
+                BerandaListFilterType.NEW_NPL -> request.customers
                 BerandaListFilterType.PIPELINE -> when (pipelineSegmenFilter) {
                     PipelineSegmenFilter.SEMUA -> request.customers
                     PipelineSegmenFilter.KUR -> request.customers.filter { cust ->
@@ -220,7 +320,13 @@ fun BerandaFilteredCustomerListPage(
                         val seg = cust.segmen.trim().uppercase()
                         val isKur = seg.contains("KUR") && !seg.contains("KUPRA")
                         val isPumk = seg.contains("PUMK")
-                        !isKur && !isPumk
+                        !isKur && !isPumk && !containsCustomerInKeySet(request.pipelineKupedesKuningKeys, cust)
+                    }
+                    PipelineSegmenFilter.KUPEDES_KUNING -> request.customers.filter { cust ->
+                        val seg = cust.segmen.trim().uppercase()
+                        val isKur = seg.contains("KUR") && !seg.contains("KUPRA")
+                        val isPumk = seg.contains("PUMK")
+                        !isKur && !isPumk && containsCustomerInKeySet(request.pipelineKupedesKuningKeys, cust)
                     }
                 }
             }
@@ -242,6 +348,12 @@ fun BerandaFilteredCustomerListPage(
 
             val nowDate = LocalDate.now()
             val sorted = when (sortOption) {
+                BerandaListSortOption.SALDO_DESC -> filtered.sortedWith(
+                    compareByDescending<CustomerEntity> { lookupDoubleByCustomer(request.savingsSaldoByKey, it) ?: 0.0 }
+                        .thenByDescending { it.totalTunggakan }
+                        .thenByDescending { it.osPinjaman }
+                        .thenBy { it.namaNasabah.lowercase() }
+                )
                 BerandaListSortOption.OS_DESC -> filtered.sortedWith(
                     compareByDescending<CustomerEntity> { it.osPinjaman }
                         .thenByDescending { it.totalTunggakan }
@@ -590,6 +702,24 @@ fun BerandaFilteredCustomerListPage(
                     ) {
                         PipelineSegmenFilter.entries.forEach { segFilter ->
                             val selected = pipelineSegmenFilter == segFilter
+                            val isKuning = segFilter == PipelineSegmenFilter.KUPEDES_KUNING
+                            val chipBg = when {
+                                selected && isKuning -> Color(0xFFD97706)
+                                selected -> Color(0xFF065F46)
+                                isKuning -> Color(0xFFFFFBEB)
+                                else -> Color(0xFFECFDF5)
+                            }
+                            val chipBorder = when {
+                                selected && isKuning -> Color(0xFFD97706)
+                                selected -> Color(0xFF065F46)
+                                isKuning -> Color(0xFFFCD34D)
+                                else -> Color(0xFFA7F3D0)
+                            }
+                            val chipTextColor = when {
+                                selected -> Color.White
+                                isKuning -> Color(0xFFB45309)
+                                else -> Color(0xFF047857)
+                            }
                             Surface(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -597,17 +727,14 @@ fun BerandaFilteredCustomerListPage(
                                     .clickable { pipelineSegmenFilter = segFilter }
                                     .testTag("beranda_pipeline_segmen_${segFilter.key}"),
                                 shape = RoundedCornerShape(999.dp),
-                                color = if (selected) Color(0xFF065F46) else Color(0xFFECFDF5),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) Color(0xFF065F46) else Color(0xFFA7F3D0)
-                                )
+                                color = chipBg,
+                                border = BorderStroke(1.dp, chipBorder)
                             ) {
                                 Text(
                                     text = segFilter.label,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (selected) Color.White else Color(0xFF047857),
+                                    color = chipTextColor,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
@@ -618,16 +745,24 @@ fun BerandaFilteredCustomerListPage(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Sort Chips Row
-                val visibleSortOptions = remember(isPipeline) {
-                    if (isPipeline) {
-                        listOf(
+                val visibleSortOptions = remember(isPipeline, showSaldoInfo) {
+                    when {
+                        isPipeline -> listOf(
                             BerandaListSortOption.SISA_ASC,
                             BerandaListSortOption.OS_DESC,
                             BerandaListSortOption.PLAFOND_DESC,
                             BerandaListSortOption.NAMA_ASC
                         )
-                    } else {
-                        BerandaListSortOption.entries.filter { it != BerandaListSortOption.SISA_ASC }
+                        showSaldoInfo -> listOf(
+                            BerandaListSortOption.SALDO_DESC,
+                            BerandaListSortOption.TUNGGAKAN_DESC,
+                            BerandaListSortOption.OS_DESC,
+                            BerandaListSortOption.UMUR_TGK_DESC,
+                            BerandaListSortOption.NAMA_ASC
+                        )
+                        else -> BerandaListSortOption.entries.filter {
+                            it != BerandaListSortOption.SISA_ASC && it != BerandaListSortOption.SALDO_DESC
+                        }
                     }
                 }
                 Row(
@@ -808,12 +943,25 @@ fun BerandaFilteredCustomerListPage(
                                     items = pagedResult.visibleItems,
                                     key = { idx, cust -> "${cust.noRekening}_${cust.cif}_${cust.namaNasabah}_$idx" }
                                 ) { idx, customer ->
+                                    val custSaldo = if (showSaldoInfo) {
+                                        lookupDoubleByCustomer(request.savingsSaldoByKey, customer) ?: 0.0
+                                    } else null
+                                    val custTransition = if (isNewSml || isNewNpl) {
+                                        lookupStringByCustomer(request.kolekTransitionByKey, customer)
+                                    } else null
+                                    val isKupedesKuningItem = isPipeline &&
+                                        containsCustomerInKeySet(request.pipelineKupedesKuningKeys, customer)
+
                                     BerandaFilteredCustomerCard(
                                         index = idx + 1,
                                         customer = customer,
                                         showMantri = request.scopeLabel.equals("Unit", ignoreCase = true),
                                         isRealisasiMode = isRealisasi,
                                         isPipelineMode = isPipeline,
+                                        isKupedesKuning = isKupedesKuningItem,
+                                        isTunggakanUnder6Mode = isTunggakanUnder6,
+                                        kolekTransitionText = custTransition,
+                                        saldoTabungan = custSaldo,
                                         accentColor = accentColor,
                                         badgeBgColor = badgeBgColor,
                                         badgeBorderColor = badgeBorderColor,
@@ -843,6 +991,7 @@ fun BerandaFilteredCustomerListPage(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun BerandaFilteredCustomerCard(
     index: Int,
@@ -850,6 +999,10 @@ private fun BerandaFilteredCustomerCard(
     showMantri: Boolean,
     isRealisasiMode: Boolean,
     isPipelineMode: Boolean,
+    isKupedesKuning: Boolean = false,
+    isTunggakanUnder6Mode: Boolean = false,
+    kolekTransitionText: String? = null,
+    saldoTabungan: Double? = null,
     accentColor: Color,
     badgeBgColor: Color,
     badgeBorderColor: Color,
@@ -968,23 +1121,62 @@ private fun BerandaFilteredCustomerCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                androidx.compose.foundation.layout.FlowRow(
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val primaryPillText = kolekTransitionText?.takeIf { it.isNotBlank() } ?: kolekText
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = kolekBg,
                         border = BorderStroke(0.8.dp, kolekBorder)
                     ) {
                         Text(
-                            text = kolekText,
+                            text = primaryPillText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = kolekAccent,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                         )
+                    }
+                    if (saldoTabungan != null) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF0FDFA),
+                            border = BorderStroke(0.8.dp, Color(0xFF99F6E4))
+                        ) {
+                            Text(
+                                text = "Saldo Rp ${formatDoubleClean(saldoTabungan, formatter)}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F766E),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    if (isTunggakanUnder6Mode) {
+                        val nowDate = remember { LocalDate.now() }
+                        val elapsedMonths = remember(customer.tglReal) {
+                            DateTenorUtils.monthsElapsedSince(customer.tglReal, nowDate)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFFFF1F2),
+                            border = BorderStroke(0.8.dp, Color(0xFFFECDD3))
+                        ) {
+                            Text(
+                                text = "Usia ${elapsedMonths?.let { "$it bln" } ?: "<6 bln"}",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFBE123C),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                     if (isPipelineMode) {
                         val nowDate = remember { LocalDate.now() }
@@ -1026,6 +1218,21 @@ private fun BerandaFilteredCustomerCard(
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF1D4ED8),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (isKupedesKuning) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFFFFBEB),
+                                border = BorderStroke(0.8.dp, Color(0xFFFCD34D))
+                            ) {
+                                Text(
+                                    text = "Pernah SML 12 Bln",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFB45309),
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }

@@ -6,14 +6,35 @@ import com.example.data.model.SavingsAccount
 import com.example.data.model.Di319Row
 import com.example.data.model.mapEkstrakompSegmen
 import com.example.data.util.DateTenorUtils
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.Locale
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import kotlin.coroutines.resume
 
 data class KelolaanInfo(
     val alamat: String = "",
@@ -22,10 +43,23 @@ data class KelolaanInfo(
     val desa: String = ""
 )
 
+data class CollectionReportInfo(
+    val noRekening: String = "",
+    val activityToday: String = "",
+    val lastTransaction: String = ""
+)
+
 object SpreadsheetService {
     private const val TAG = "SpreadsheetService"
-    
+
+    private val okHttpDispatcher = Dispatcher().apply {
+        maxRequests = 24
+        maxRequestsPerHost = 12
+    }
+
     private val client = OkHttpClient.Builder()
+        .dispatcher(okHttpDispatcher)
+        .connectionPool(ConnectionPool(8, 5, TimeUnit.MINUTES))
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
@@ -80,6 +114,7 @@ object SpreadsheetService {
     }
 
     private val syncCsvCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val inFlightDownloads = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<String>>()
     @Volatile
     private var syncCacheDepth = 0
     private val syncCacheLock = Any()
@@ -118,86 +153,142 @@ object SpreadsheetService {
         return syncCsvCache[cacheKey] ?: syncCsvCache[trimmed]
     }
 
-    fun downloadSpreadsheetCsv(url: String): String {
+    private suspend fun executeCallAsync(request: Request): String = suspendCancellableCoroutine { cont ->
+        val call = client.newCall(request)
+        cont.invokeOnCancellation {
+            call.cancel()
+        }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (cont.isActive) {
+                    Log.w(TAG, "Download attempt failed for ${request.url}: ${e.message}")
+                    cont.resume("")
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use { res ->
+                    if (!cont.isActive) return
+                    if (res.isSuccessful) {
+                        var body = try {
+                            res.body?.string() ?: ""
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Reading body failed for ${request.url}: ${e.message}")
+                            ""
+                        }
+                        if (body.startsWith("\uFEFF")) {
+                            body = body.substring(1)
+                        }
+                        if (isValidCsvContent(body)) {
+                            cont.resume(body)
+                            return
+                        }
+                    }
+                    cont.resume("")
+                }
+            }
+        })
+    }
+
+    fun downloadSpreadsheetCsvDeferred(scope: CoroutineScope, url: String): Deferred<String> {
+        return scope.async(Dispatchers.IO) { downloadSpreadsheetCsv(url) }
+    }
+
+    fun downloadSpreadsheetCsvFlow(url: String): Flow<String> = flow {
+        emit(downloadSpreadsheetCsv(url))
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun downloadSpreadsheetCsv(url: String): String = withContext(Dispatchers.IO) {
         val trimmed = url.trim()
-        if (trimmed.isBlank()) return ""
+        if (trimmed.isBlank()) return@withContext ""
 
         val cacheKey = sanitizeSpreadsheetUrl(trimmed).ifBlank { trimmed }
         if (syncCacheDepth > 0) {
             val cached = syncCsvCache[cacheKey] ?: syncCsvCache[trimmed]
             if (!cached.isNullOrBlank()) {
-                return cached
+                return@withContext cached
             }
         }
 
-        val candidateUrls = mutableListOf<String>()
+        // Deduplicate concurrent in-flight downloads for the exact same spreadsheet URL
+        val existingInFlight = inFlightDownloads[cacheKey]
+        if (existingInFlight != null) {
+            return@withContext existingInFlight.await()
+        }
 
-        if (trimmed.contains("/d/e/")) {
-            // Published Google Spreadsheet
-            val sheetId = extractSheetId(trimmed)
-            if (!sheetId.isNullOrBlank()) {
+        val deferred = CompletableDeferred<String>()
+        val racer = inFlightDownloads.putIfAbsent(cacheKey, deferred)
+        if (racer != null) {
+            return@withContext racer.await()
+        }
+
+        try {
+            val candidateUrls = mutableListOf<String>()
+
+            if (trimmed.contains("/d/e/")) {
+                val sheetId = extractSheetId(trimmed)
+                if (!sheetId.isNullOrBlank()) {
+                    val gid = extractGid(trimmed)
+                    val gidParam = if (gid != null) "&gid=$gid" else ""
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/e/$sheetId/pub?output=csv$gidParam")
+                }
+                candidateUrls.add(trimmed)
+            } else {
+                val sheetId = extractSheetId(trimmed)
                 val gid = extractGid(trimmed)
                 val gidParam = if (gid != null) "&gid=$gid" else ""
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/e/$sheetId/pub?output=csv$gidParam")
-            }
-            candidateUrls.add(trimmed)
-        } else {
-            val sheetId = extractSheetId(trimmed)
-            val gid = extractGid(trimmed)
-            val gidParam = if (gid != null) "&gid=$gid" else ""
-            val gidParam0 = "&gid=0"
+                val gidParam0 = "&gid=0"
 
-            if (!sheetId.isNullOrBlank()) {
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?format=csv$gidParam")
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?exportFormat=csv$gidParam")
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv$gidParam")
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/pub?output=csv$gidParam")
-                
-                if (gid != null) {
-                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?format=csv$gidParam0")
-                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv$gidParam0")
+                if (!sheetId.isNullOrBlank()) {
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?format=csv$gidParam")
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?exportFormat=csv$gidParam")
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv$gidParam")
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/pub?output=csv$gidParam")
+
+                    if (gid != null) {
+                        candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?format=csv$gidParam0")
+                        candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv$gidParam0")
+                    }
+
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?format=csv")
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?exportFormat=csv")
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv")
+                    candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/pub?output=csv")
+                    candidateUrls.add("https://drive.google.com/uc?export=download&id=$sheetId")
                 }
-                
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?format=csv")
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/export?exportFormat=csv")
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv")
-                candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/pub?output=csv")
-                candidateUrls.add("https://drive.google.com/uc?export=download&id=$sheetId")
+                if (trimmed.contains("output=csv") || trimmed.endsWith(".csv") || trimmed.contains("export?format=csv") || trimmed.contains("exportFormat=csv")) {
+                    candidateUrls.add(0, trimmed)
+                } else {
+                    candidateUrls.add(trimmed)
+                }
             }
-            if (trimmed.contains("output=csv") || trimmed.endsWith(".csv") || trimmed.contains("export?format=csv") || trimmed.contains("exportFormat=csv")) {
-                candidateUrls.add(0, trimmed)
-            } else {
-                candidateUrls.add(trimmed)
-            }
-        }
 
-        for (candidate in candidateUrls.distinct()) {
-            try {
+            var resolvedBody = ""
+            for (candidate in candidateUrls.distinct()) {
                 val request = Request.Builder()
                     .url(candidate)
                     .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
                     .header("Accept", "text/csv,text/plain,application/octet-stream,*/*")
                     .build()
-                client.newCall(request).execute().use { response ->
-                    if (response.isSuccessful) {
-                        var body = response.body?.string() ?: ""
-                        if (body.startsWith("\uFEFF")) {
-                            body = body.substring(1)
-                        }
-                        if (isValidCsvContent(body)) {
-                            if (syncCacheDepth > 0) {
-                                syncCsvCache[cacheKey] = body
-                                syncCsvCache[trimmed] = body
-                            }
-                            return body
-                        }
+                val body = executeCallAsync(request)
+                if (body.isNotBlank()) {
+                    if (syncCacheDepth > 0) {
+                        syncCsvCache[cacheKey] = body
+                        syncCsvCache[trimmed] = body
                     }
+                    resolvedBody = body
+                    break
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Download attempt failed for $candidate: ${e.message}")
             }
+            deferred.complete(resolvedBody)
+            resolvedBody
+        } catch (t: Throwable) {
+            deferred.complete("")
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            ""
+        } finally {
+            inFlightDownloads.remove(cacheKey, deferred)
         }
-        return ""
     }
 
     fun sanitizeSpreadsheetUrl(url: String): String {
@@ -255,19 +346,22 @@ object SpreadsheetService {
     
     /**
      * Fetch the Kelolaan database of CIF -> Alamat | HP1 | HP2 mapping.
+     * Network download runs on Dispatchers.IO, CSV parsing runs on Dispatchers.Default.
      */
-    fun fetchKelolaanDatabase(url: String?, offlineContent: String? = null, isRekKey: Boolean = false): Map<String, KelolaanInfo> {
-        val mapping = mutableMapOf<String, KelolaanInfo>()
-        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return mapping
-        try {
+    suspend fun fetchKelolaanDatabase(url: String?, offlineContent: String? = null, isRekKey: Boolean = false): Map<String, KelolaanInfo> {
+        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return emptyMap()
+        return try {
             val csvContent = if (!offlineContent.isNullOrBlank()) {
                 offlineContent
             } else {
                 downloadSpreadsheetCsv(url!!)
             }
-            if (csvContent.isBlank()) return mapping
-            val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.isEmpty()) return mapping
+            if (csvContent.isBlank()) return emptyMap()
+
+            withContext(Dispatchers.Default) {
+                val mapping = mutableMapOf<String, KelolaanInfo>()
+                val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) return@withContext mapping
 
             var delimiter = ","
             val sampleLines = lines.take(20)
@@ -351,41 +445,46 @@ object SpreadsheetService {
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching/parsing Database Kelolaan", e)
+            mapping
         }
-        return mapping
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Error fetching/parsing Database Kelolaan", e)
+            emptyMap()
+        }
     }
 
     /**
      * Fetch the DI319 report of savings accounts, returning a list of Di319Rows.
+     * Network download runs on Dispatchers.IO, CSV parsing runs on Dispatchers.Default.
      */
-    fun fetchDi319Data(
+    suspend fun fetchDi319Data(
         url: String?,
         offlineContent: String? = null
     ): List<Di319Row> {
-        val rows = mutableListOf<Di319Row>()
         if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) {
             return emptyList()
         }
-        try {
+        return try {
             val csvContent = if (!offlineContent.isNullOrBlank()) {
                 offlineContent
             } else {
                 downloadSpreadsheetCsv(url!!)
             }
-            if (csvContent.isBlank() || 
-                csvContent.contains("<!DOCTYPE", ignoreCase = true) || 
-                csvContent.contains("<html", ignoreCase = true) || 
-                csvContent.contains("Page not found", ignoreCase = true) || 
+            if (csvContent.isBlank() ||
+                csvContent.contains("<!DOCTYPE", ignoreCase = true) ||
+                csvContent.contains("<html", ignoreCase = true) ||
+                csvContent.contains("Page not found", ignoreCase = true) ||
                 csvContent.contains("Sorry, the file", ignoreCase = true)) {
                 Log.w(TAG, "DI319 content is blank or HTML error.")
                 return emptyList()
             }
-            val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.isEmpty()) return getRealisticMockDi319Data()
+            withContext(Dispatchers.Default) {
+                val rows = mutableListOf<Di319Row>()
+                val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) return@withContext getRealisticMockDi319Data()
 
-            val delimiter = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ";" else ","
+                val delimiter = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ";" else ","
 
             // Dynamic header detection: scan first 15 rows
             var startRowIndex = 6
@@ -439,11 +538,13 @@ object SpreadsheetService {
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching/parsing DI319 Data", e)
-            return getRealisticMockDi319Data()
+            if (rows.isNotEmpty()) rows else getRealisticMockDi319Data()
         }
-        return if (rows.isNotEmpty()) rows else getRealisticMockDi319Data()
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Error fetching/parsing DI319 Data", e)
+            getRealisticMockDi319Data()
+        }
     }
 
     fun getRealisticMockDi319Data(): List<Di319Row> {
@@ -473,8 +574,10 @@ object SpreadsheetService {
 
     /**
      * Fetch customer data from Google Spreadsheet CSV export or return mock data.
+     * Uses Deferred parallel execution (async/await) to download all supporting sheets concurrently
+     * on Dispatchers.IO while running heavy CSV parsing on Dispatchers.Default.
      */
-    fun fetchCustomers(
+    suspend fun fetchCustomers(
         menuType: String,
         customUrl: String? = null,
         previousMonthUrl: String? = null,
@@ -486,210 +589,232 @@ object SpreadsheetService {
         offlineLw321Content: String? = null,
         offlineKelolaanContent: String? = null,
         offlineLw325DailyContent: String? = null
-    ): List<CustomerEntity> {
-        /*if (menuType == "EKSTRAKOMP") {
-            return getRealisticMockData(menuType)
-        }*/
-
+    ): List<CustomerEntity> = coroutineScope {
         try {
-            // Fetch previous month data if provided
-            val previousMonthData = mutableMapOf<String, String>()
-            val prevContent = if (!offlinePreviousMonthContent.isNullOrBlank()) {
-                offlinePreviousMonthContent
-            } else if (!previousMonthUrl.isNullOrBlank()) {
-                try {
-                    downloadSpreadsheetCsv(previousMonthUrl)
-                } catch (e: Exception) {
-                    Log.e(TAG, "Error fetching previous month data", e)
+            // Launch all Google Sheets downloads & supporting DB parses concurrently via Deferred execution
+            val prevMonthDeferred: Deferred<Map<String, String>> = async(Dispatchers.Default) {
+                val prevContent = if (!offlinePreviousMonthContent.isNullOrBlank()) {
+                    offlinePreviousMonthContent
+                } else if (!previousMonthUrl.isNullOrBlank()) {
+                    try {
+                        downloadSpreadsheetCsv(previousMonthUrl)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.e(TAG, "Error fetching previous month data", e)
+                        ""
+                    }
+                } else {
                     ""
                 }
-            } else {
-                ""
-            }
 
-            if (prevContent.isNotBlank()) {
-                val lines = prevContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.isNotEmpty()) {
-                     val lineDelim = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ";" else ","
-                     
-                     var headerIndex = -1
-                     var headerCols = emptyList<String>()
-                     // find header
-                     for (i in 0 until lines.size.coerceAtMost(30)) {
-                         val cols = splitCsvLine(lines[i], lineDelim).map { it.trim().lowercase() }
-                         if ((cols.any { it.contains("rekening") || it.contains("no rek") || it.contains("no_rek") }) && cols.size > 15) {
-                             headerIndex = i
-                             headerCols = cols
-                             break
-                         }
-                     }
-                     
-                     var bIdx = 1
-                     var kIdx = 10
-                     var nIdx = 13
-                     var wIdx = 22
-                     var xIdx = 23
-                     var yIdx = 24
-                     var zIdx = 25
-                     var aaIdx = 26
-                     
-                     if (headerIndex != -1) {
-                         headerCols.forEachIndexed { idx, col ->
-                             val cleanCol = col.lowercase().trim()
-                             when {
-                                 cleanCol.contains("periode") || cleanCol == "b4" -> bIdx = idx
-                                 cleanCol.contains("rekening") || cleanCol.contains("no_rek") || cleanCol.contains("no rekening") || cleanCol == "k4" -> kIdx = idx
-                                 cleanCol.contains("next pmt date") || cleanCol.contains("n4") -> nIdx = idx
-                                 cleanCol.contains("kolektibilitas lancar") || cleanCol == "w4" -> wIdx = idx
-                                 cleanCol.contains("kolektibilitas dpk") || cleanCol == "x4" -> xIdx = idx
-                                 cleanCol.contains("kolektibilitas kurang lancar") || cleanCol == "y4" -> yIdx = idx
-                                 cleanCol.contains("kolektibilitas diragukan") || cleanCol == "z4" -> zIdx = idx
-                                 cleanCol.contains("kolektibilitas macet") || cleanCol == "aa4" -> aaIdx = idx
-                             }
-                         }
-                     }
-                     
-                     val startLine = if (headerIndex != -1) headerIndex + 1 else 0
-                     for (i in startLine until lines.size) {
-                         val cols = splitCsvLine(lines[i], lineDelim)
-                         if (cols.size > kIdx) {
-                             val rawNoRekening = cols.getOrNull(kIdx)?.trim() ?: ""
-                             if (rawNoRekening.isBlank()) continue
-                             val noRekening = formatRekening15(rawNoRekening)
-                             
-                             val wVal = if (wIdx < cols.size) parseFormattedDouble(cols[wIdx]) else 0.0
-                             val xVal = if (xIdx < cols.size) parseFormattedDouble(cols[xIdx]) else 0.0
-                             val yVal = if (yIdx < cols.size) parseFormattedDouble(cols[yIdx]) else 0.0
-                             val zVal = if (zIdx < cols.size) parseFormattedDouble(cols[zIdx]) else 0.0
-                             val aaVal = if (aaIdx < cols.size) parseFormattedDouble(cols[aaIdx]) else 0.0
-                             
-                             val bVal = cols.getOrNull(bIdx)?.trim() ?: ""
-                             val nVal = cols.getOrNull(nIdx)?.trim() ?: ""
-                             
-                             var kResult = ""
-                             if (wVal > 1.0) {
-                                 kResult = "L"
-                             } else if (xVal > 1.0) {
-                                 val dateB = parseExcelDate(bVal)
-                                 val dateN = parseExcelDate(nVal)
-                                 if (dateB != null && dateN != null) {
-                                     val diff = java.time.temporal.ChronoUnit.DAYS.between(dateN, dateB)
-                                     kResult = when {
-                                         diff < 30 -> "SML1"
-                                         diff < 60 -> "SML2"
-                                         diff <= 90 -> "SML3"
-                                         else -> "SML3"
-                                     }
-                                 } else {
-                                     kResult = "SML1"
-                                 }
-                             } else if (yVal > 1.0) {
-                                 kResult = "KL"
-                             } else if (zVal > 1.0) {
-                                 kResult = "D"
-                             } else if (aaVal > 1.0) {
-                                 kResult = "M"
-                             }
-                             
-                             if (kResult.isNotBlank()) {
-                                 previousMonthData[noRekening] = kResult
-                             }
-                         }
-                     }
+                val previousMonthData = mutableMapOf<String, String>()
+                if (prevContent.isNotBlank()) {
+                    val lines = prevContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+                    if (lines.isNotEmpty()) {
+                        val lineDelim = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ";" else ","
+                        var headerIndex = -1
+                        var headerCols = emptyList<String>()
+                        for (i in 0 until lines.size.coerceAtMost(30)) {
+                            val cols = splitCsvLine(lines[i], lineDelim).map { it.trim().lowercase() }
+                            if ((cols.any { it.contains("rekening") || it.contains("no rek") || it.contains("no_rek") }) && cols.size > 15) {
+                                headerIndex = i
+                                headerCols = cols
+                                break
+                            }
+                        }
+
+                        var bIdx = 1
+                        var kIdx = 10
+                        var nIdx = 13
+                        var wIdx = 22
+                        var xIdx = 23
+                        var yIdx = 24
+                        var zIdx = 25
+                        var aaIdx = 26
+
+                        if (headerIndex != -1) {
+                            headerCols.forEachIndexed { idx, col ->
+                                val cleanCol = col.lowercase().trim()
+                                when {
+                                    cleanCol.contains("periode") || cleanCol == "b4" -> bIdx = idx
+                                    cleanCol.contains("rekening") || cleanCol.contains("no_rek") || cleanCol.contains("no rekening") || cleanCol == "k4" -> kIdx = idx
+                                    cleanCol.contains("next pmt date") || cleanCol.contains("n4") -> nIdx = idx
+                                    cleanCol.contains("kolektibilitas lancar") || cleanCol == "w4" -> wIdx = idx
+                                    cleanCol.contains("kolektibilitas dpk") || cleanCol == "x4" -> xIdx = idx
+                                    cleanCol.contains("kolektibilitas kurang lancar") || cleanCol == "y4" -> yIdx = idx
+                                    cleanCol.contains("kolektibilitas diragukan") || cleanCol == "z4" -> zIdx = idx
+                                    cleanCol.contains("kolektibilitas macet") || cleanCol == "aa4" -> aaIdx = idx
+                                }
+                            }
+                        }
+
+                        val startLine = if (headerIndex != -1) headerIndex + 1 else 0
+                        for (i in startLine until lines.size) {
+                            val cols = splitCsvLine(lines[i], lineDelim)
+                            if (cols.size > kIdx) {
+                                val rawNoRekening = cols.getOrNull(kIdx)?.trim() ?: ""
+                                if (rawNoRekening.isBlank()) continue
+                                val noRekening = formatRekening15(rawNoRekening)
+
+                                val wVal = if (wIdx < cols.size) parseFormattedDouble(cols[wIdx]) else 0.0
+                                val xVal = if (xIdx < cols.size) parseFormattedDouble(cols[xIdx]) else 0.0
+                                val yVal = if (yIdx < cols.size) parseFormattedDouble(cols[yIdx]) else 0.0
+                                val zVal = if (zIdx < cols.size) parseFormattedDouble(cols[zIdx]) else 0.0
+                                val aaVal = if (aaIdx < cols.size) parseFormattedDouble(cols[aaIdx]) else 0.0
+
+                                val bVal = cols.getOrNull(bIdx)?.trim() ?: ""
+                                val nVal = cols.getOrNull(nIdx)?.trim() ?: ""
+
+                                var kResult = ""
+                                if (wVal > 1.0) {
+                                    kResult = "L"
+                                } else if (xVal > 1.0) {
+                                    val dateB = parseExcelDate(bVal)
+                                    val dateN = parseExcelDate(nVal)
+                                    if (dateB != null && dateN != null) {
+                                        val diff = ChronoUnit.DAYS.between(dateN, dateB)
+                                        kResult = when {
+                                            diff < 30 -> "SML1"
+                                            diff < 60 -> "SML2"
+                                            diff <= 90 -> "SML3"
+                                            else -> "SML3"
+                                        }
+                                    } else {
+                                        kResult = "SML1"
+                                    }
+                                } else if (yVal > 1.0) {
+                                    kResult = "KL"
+                                } else if (zVal > 1.0) {
+                                    kResult = "D"
+                                } else if (aaVal > 1.0) {
+                                    kResult = "M"
+                                }
+
+                                if (kResult.isNotBlank()) {
+                                    previousMonthData[noRekening] = kResult
+                                }
+                            }
+                        }
+                    }
                 }
+                previousMonthData
             }
 
-            val lw321Map = if (!lw321DatabaseUrl.isNullOrBlank() || !offlineLw321Content.isNullOrBlank()) {
-                try {
-                    fetchKelolaanDatabase(lw321DatabaseUrl, offlineLw321Content, isRekKey = (menuType == "EKSTRAKOMP"))
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to load lw321Database for $menuType", e)
+            val lw321Deferred: Deferred<Map<String, KelolaanInfo>> = async(Dispatchers.IO) {
+                if (!lw321DatabaseUrl.isNullOrBlank() || !offlineLw321Content.isNullOrBlank()) {
+                    try {
+                        fetchKelolaanDatabase(lw321DatabaseUrl, offlineLw321Content, isRekKey = (menuType == "EKSTRAKOMP"))
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w(TAG, "Failed to load lw321Database for $menuType", e)
+                        emptyMap()
+                    }
+                } else {
                     emptyMap()
                 }
-            } else {
-                emptyMap()
             }
 
-            val kelolaanMap = if (!kelolaanDatabaseUrl.isNullOrBlank() || !offlineKelolaanContent.isNullOrBlank()) {
-                try {
-                    fetchKelolaanDatabase(kelolaanDatabaseUrl, offlineKelolaanContent)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to load kelolaanDatabase for $menuType", e)
+            val kelolaanDeferred: Deferred<Map<String, KelolaanInfo>> = async(Dispatchers.IO) {
+                if (!kelolaanDatabaseUrl.isNullOrBlank() || !offlineKelolaanContent.isNullOrBlank()) {
+                    try {
+                        fetchKelolaanDatabase(kelolaanDatabaseUrl, offlineKelolaanContent)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w(TAG, "Failed to load kelolaanDatabase for $menuType", e)
+                        emptyMap()
+                    }
+                } else {
                     emptyMap()
                 }
-            } else {
-                emptyMap()
             }
 
-            val lw325DailyMap = if (menuType == "EKSTRAKOMP" && (!lw325DailyUrl.isNullOrBlank() || !offlineLw325DailyContent.isNullOrBlank())) {
-                try {
-                    fetchLw325DailyInfo(lw325DailyUrl, offlineLw325DailyContent)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to load lw325Daily for $menuType", e)
+            val lw325DailyDeferred: Deferred<Map<String, Double>> = async(Dispatchers.IO) {
+                if (menuType == "EKSTRAKOMP" && (!lw325DailyUrl.isNullOrBlank() || !offlineLw325DailyContent.isNullOrBlank())) {
+                    try {
+                        fetchLw325DailyInfo(lw325DailyUrl, offlineLw325DailyContent)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w(TAG, "Failed to load lw325Daily for $menuType", e)
+                        emptyMap()
+                    }
+                } else {
                     emptyMap()
                 }
-            } else {
-                emptyMap()
             }
 
-            var bodyString = if (!offlineTargetContent.isNullOrBlank()) {
-                offlineTargetContent
-            } else {
-                val urlToFetch = if (!customUrl.isNullOrBlank()) customUrl else INTRAKOMP_URL
-                downloadSpreadsheetCsv(urlToFetch)
+            val targetBodyDeferred: Deferred<String> = async(Dispatchers.IO) {
+                if (!offlineTargetContent.isNullOrBlank()) {
+                    offlineTargetContent
+                } else {
+                    val urlToFetch = if (!customUrl.isNullOrBlank()) customUrl else INTRAKOMP_URL
+                    downloadSpreadsheetCsv(urlToFetch)
+                }
             }
+
+            val bodyString = targetBodyDeferred.await()
+            val previousMonthData = prevMonthDeferred.await()
+            val lw321Map = lw321Deferred.await()
+            val kelolaanMap = kelolaanDeferred.await()
+            val lw325DailyMap = lw325DailyDeferred.await()
 
             val isInvalidBody = !isValidCsvContent(bodyString)
 
             if (isInvalidBody) {
                 Log.w(TAG, "Invalid or empty spreadsheet body for menu $menuType.")
-                // If EKSTRAKOMP and database URL (LW325 database e_url_2) is available, try fetching it
                 if (menuType == "EKSTRAKOMP" && !lw321DatabaseUrl.isNullOrBlank()) {
                     try {
                         val fbBody = downloadSpreadsheetCsv(lw321DatabaseUrl)
                         if (isValidCsvContent(fbBody)) {
-                            val parsedFallback = parseSpreadsheetCsv(fbBody, menuType, previousMonthData, lw321Map, kelolaanMap, lw325DailyMap)
+                            val parsedFallback = withContext(Dispatchers.Default) {
+                                parseSpreadsheetCsv(fbBody, menuType, previousMonthData, lw321Map, kelolaanMap, lw325DailyMap)
+                            }
                             if (parsedFallback.isNotEmpty()) {
-                                return parsedFallback
+                                return@coroutineScope parsedFallback
                             }
                         }
                     } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
                         Log.e(TAG, "Fallback to lw321DatabaseUrl failed", e)
                     }
                 }
                 if (!customUrl.isNullOrBlank() || !offlineTargetContent.isNullOrBlank()) {
-                    return emptyList()
+                    return@coroutineScope emptyList()
                 }
-                return getRealisticMockData(menuType)
+                return@coroutineScope getRealisticMockData(menuType)
             }
 
-            val parsed = parseSpreadsheetCsv(bodyString, menuType, previousMonthData, lw321Map, kelolaanMap, lw325DailyMap)
+            val parsed = withContext(Dispatchers.Default) {
+                parseSpreadsheetCsv(bodyString, menuType, previousMonthData, lw321Map, kelolaanMap, lw325DailyMap)
+            }
             if (parsed.isEmpty()) {
                 Log.w(TAG, "Failed to parse any customers from CSV for menu $menuType.")
                 if (!customUrl.isNullOrBlank() || !offlineTargetContent.isNullOrBlank()) {
-                    return emptyList()
+                    return@coroutineScope emptyList()
                 }
-                return getRealisticMockData(menuType)
+                return@coroutineScope getRealisticMockData(menuType)
             }
-            return parsed
+            parsed
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "Network or parsing exception for menu $menuType", e)
             if (!customUrl.isNullOrBlank() || !offlineTargetContent.isNullOrBlank()) {
-                return emptyList()
+                emptyList()
+            } else {
+                getRealisticMockData(menuType)
             }
-            return getRealisticMockData(menuType)
         }
     }
 
     /**
      * Fetch the Daily spreadsheet as a map of CIF/NoRekening to CustomerEntity.
+     * Network I/O on Dispatchers.IO; CSV parsing & lookup map building on Dispatchers.Default.
      */
-    fun fetchDailyInfo(
+    suspend fun fetchDailyInfo(
         url: String?,
         offlineContent: String? = null
     ): Map<String, CustomerEntity> {
         if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return emptyMap()
-        try {
+        return try {
             val bodyString = if (!offlineContent.isNullOrBlank()) {
                 offlineContent
             } else {
@@ -697,48 +822,51 @@ object SpreadsheetService {
             }
             if (bodyString.isBlank()) return emptyMap()
 
-            val list = parseSpreadsheetCsv(bodyString, "INTRAKOMP", emptyMap(), emptyMap(), emptyMap())
-            val resultMap = mutableMapOf<String, CustomerEntity>()
-            list.forEach { item ->
-                val rek = item.noRekening.trim()
-                if (rek.isNotBlank()) {
-                    resultMap[rek] = item
-                    val formatted15 = formatRekening15(rek)
-                    resultMap[formatted15] = item
-                    val cleanRek = rek.filter { it.isDigit() }
-                    if (cleanRek.isNotBlank()) {
-                        resultMap[cleanRek] = item
-                        val noZeroRek = cleanRek.trimStart('0')
-                        if (noZeroRek.isNotBlank()) {
-                            resultMap[noZeroRek] = item
+            withContext(Dispatchers.Default) {
+                val list = parseSpreadsheetCsv(bodyString, "INTRAKOMP", emptyMap(), emptyMap(), emptyMap())
+                val resultMap = mutableMapOf<String, CustomerEntity>()
+                list.forEach { item ->
+                    val rek = item.noRekening.trim()
+                    if (rek.isNotBlank()) {
+                        resultMap[rek] = item
+                        val formatted15 = formatRekening15(rek)
+                        resultMap[formatted15] = item
+                        val cleanRek = rek.filter { it.isDigit() }
+                        if (cleanRek.isNotBlank()) {
+                            resultMap[cleanRek] = item
+                            val noZeroRek = cleanRek.trimStart('0')
+                            if (noZeroRek.isNotBlank()) {
+                                resultMap[noZeroRek] = item
+                            }
+                            if (cleanRek.length >= 15) {
+                                resultMap[cleanRek.takeLast(15)] = item
+                            }
                         }
-                        if (cleanRek.length >= 15) {
-                            resultMap[cleanRek.takeLast(15)] = item
+                    }
+                    val cif = item.cif.trim()
+                    if (cif.isNotBlank()) {
+                        resultMap[cif] = item
+                        resultMap["CIF-$cif"] = item
+                        val cleanCif = cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                        if (cleanCif.isNotBlank()) {
+                            resultMap[cleanCif] = item
+                            resultMap["CIF-$cleanCif"] = item
                         }
                     }
                 }
-                val cif = item.cif.trim()
-                if (cif.isNotBlank()) {
-                    resultMap[cif] = item
-                    resultMap["CIF-$cif"] = item
-                    val cleanCif = cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
-                    if (cleanCif.isNotBlank()) {
-                        resultMap[cleanCif] = item
-                        resultMap["CIF-$cleanCif"] = item
-                    }
-                }
+                resultMap
             }
-            return resultMap
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "Error fetching/parsing Daily Info", e)
-            return emptyMap()
+            emptyMap()
         }
     }
 
     /**
      * Fetch Kolek map per customer (NoRekening and CIF) from LW321 spreadsheet.
      */
-    fun fetchLw321MonthlyKolekMap(
+    suspend fun fetchLw321MonthlyKolekMap(
         url: String?,
         offlineContent: String? = null
     ): Map<String, String> {
@@ -746,25 +874,47 @@ object SpreadsheetService {
     }
 
     /**
+     * Stream multiple months (1..12) of LW321 Kolek & Tunggakan maps concurrently via Flow + Semaphore-bounded Deferred tasks.
+     */
+    fun fetchMonthlyKolekStream(
+        monthSources: Map<Int, Pair<String?, String?>>,
+        concurrency: Int = 4
+    ): Flow<Pair<Int, Pair<Map<String, String>, Map<String, Double>>>> = channelFlow {
+        val semaphore = Semaphore(concurrency)
+        monthSources.entries.sortedBy { it.key }.forEach { (month, source) ->
+            val (url, offlineContent) = source
+            if (!url.isNullOrBlank() || !offlineContent.isNullOrBlank()) {
+                launch {
+                    semaphore.withPermit {
+                        val maps = fetchLw321MonthlyKolekAndTunggakanMaps(url, offlineContent)
+                        send(month to maps)
+                    }
+                }
+            }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    /**
      * Fetch both Kolek map and Total Tunggakan map per customer (NoRekening and CIF) from LW321 spreadsheet.
      */
-    fun fetchLw321MonthlyKolekAndTunggakanMaps(
+    suspend fun fetchLw321MonthlyKolekAndTunggakanMaps(
         url: String?,
         offlineContent: String? = null
     ): Pair<Map<String, String>, Map<String, Double>> {
-        val kolekResult = mutableMapOf<String, String>()
-        val tunggakanResult = mutableMapOf<String, Double>()
-        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return kolekResult to tunggakanResult
-        try {
+        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return emptyMap<String, String>() to emptyMap()
+        return try {
             val bodyString = if (!offlineContent.isNullOrBlank()) {
                 offlineContent
             } else {
                 downloadSpreadsheetCsv(url!!)
             }
-            if (bodyString.isBlank()) return kolekResult to tunggakanResult
+            if (bodyString.isBlank()) return emptyMap<String, String>() to emptyMap()
 
-            val lines = bodyString.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.isEmpty()) return kolekResult to tunggakanResult
+            withContext(Dispatchers.Default) {
+                val kolekResult = mutableMapOf<String, String>()
+                val tunggakanResult = mutableMapOf<String, Double>()
+                val lines = bodyString.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) return@withContext kolekResult to tunggakanResult
 
             var lineDelim = ","
             val sample = lines.take(20)
@@ -941,43 +1091,57 @@ object SpreadsheetService {
                     }
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error fetching LW321 monthly kolek & tunggakan maps", e)
+            kolekResult to tunggakanResult
         }
-        return kolekResult to tunggakanResult
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Error fetching LW321 monthly kolek & tunggakan maps", e)
+            emptyMap<String, String>() to emptyMap()
+        }
     }
 
     /**
      * Fetch LW325 Daily spreadsheet as parsed CustomerEntity list (including Tgl PH in extraColumns).
+     * Downloads LW325 Daily and LW321 Database concurrently via Deferred execution, then parses on Dispatchers.Default.
      */
-    fun fetchLw325DailyCustomers(
+    suspend fun fetchLw325DailyCustomers(
         url: String?,
         offlineContent: String? = null,
         lw321DatabaseUrl: String? = null,
         offlineLw321Content: String? = null
-    ): List<CustomerEntity> {
-        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return emptyList()
-        return try {
-            val bodyString = if (!offlineContent.isNullOrBlank()) {
-                offlineContent
-            } else {
-                downloadSpreadsheetCsv(url!!)
+    ): List<CustomerEntity> = coroutineScope {
+        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return@coroutineScope emptyList()
+        try {
+            val bodyDeferred = async(Dispatchers.IO) {
+                if (!offlineContent.isNullOrBlank()) {
+                    offlineContent
+                } else {
+                    downloadSpreadsheetCsv(url!!)
+                }
             }
-            if (!isValidCsvContent(bodyString)) return emptyList()
-
-            val lw321Map = if (!lw321DatabaseUrl.isNullOrBlank() || !offlineLw321Content.isNullOrBlank()) {
-                try {
-                    fetchKelolaanDatabase(lw321DatabaseUrl, offlineLw321Content, isRekKey = true)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to load lw321Database for lw325Daily", e)
+            val lw321Deferred = async(Dispatchers.IO) {
+                if (!lw321DatabaseUrl.isNullOrBlank() || !offlineLw321Content.isNullOrBlank()) {
+                    try {
+                        fetchKelolaanDatabase(lw321DatabaseUrl, offlineLw321Content, isRekKey = true)
+                    } catch (e: Exception) {
+                        if (e is kotlinx.coroutines.CancellationException) throw e
+                        Log.w(TAG, "Failed to load lw321Database for lw325Daily", e)
+                        emptyMap()
+                    }
+                } else {
                     emptyMap()
                 }
-            } else {
-                emptyMap()
             }
 
-            parseSpreadsheetCsv(bodyString, "EKSTRAKOMP", emptyMap(), lw321Map, emptyMap(), emptyMap())
+            val bodyString = bodyDeferred.await()
+            if (!isValidCsvContent(bodyString)) return@coroutineScope emptyList()
+            val lw321Map = lw321Deferred.await()
+
+            withContext(Dispatchers.Default) {
+                parseSpreadsheetCsv(bodyString, "EKSTRAKOMP", emptyMap(), lw321Map, emptyMap(), emptyMap())
+            }
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e(TAG, "Error fetching LW325 Daily customers", e)
             emptyList()
         }
@@ -986,47 +1150,252 @@ object SpreadsheetService {
     /**
      * Fetch LW325 Daily spreadsheet as a map of CIF/NoRekening to OS Pinjaman (Update Pokok).
      */
-    fun fetchLw325DailyInfo(
+    suspend fun fetchLw325DailyInfo(
         url: String?,
         offlineContent: String? = null
     ): Map<String, Double> {
         val list = fetchLw325DailyCustomers(url, offlineContent)
         if (list.isEmpty()) return emptyMap()
-        val resultMap = mutableMapOf<String, Double>()
-        list.forEach { item ->
-            // Update Pokok ambil dari link LW325 Daily (Sisa pokok + Alih Tagih)
-            val totalDailyVal = item.osPinjaman + item.pinalty
-            val rek = item.noRekening.trim()
-            if (rek.isNotBlank()) {
-                resultMap[rek] = totalDailyVal
-                val formatted15 = formatRekening15(rek)
-                resultMap[formatted15] = totalDailyVal
-                val cleanRek = rek.filter { it.isDigit() }
-                if (cleanRek.isNotBlank()) {
-                    resultMap[cleanRek] = totalDailyVal
-                    val noZeroRek = cleanRek.trimStart('0')
-                    if (noZeroRek.isNotBlank()) {
-                        resultMap[noZeroRek] = totalDailyVal
-                    }
-                    if (cleanRek.length >= 15) {
-                        resultMap[cleanRek.takeLast(15)] = totalDailyVal
+        return withContext(Dispatchers.Default) {
+            val resultMap = mutableMapOf<String, Double>()
+            list.forEach { item ->
+                // Update Pokok ambil dari link LW325 Daily (Sisa pokok + Alih Tagih)
+                val totalDailyVal = item.osPinjaman + item.pinalty
+                val rek = item.noRekening.trim()
+                if (rek.isNotBlank()) {
+                    resultMap[rek] = totalDailyVal
+                    val formatted15 = formatRekening15(rek)
+                    resultMap[formatted15] = totalDailyVal
+                    val cleanRek = rek.filter { it.isDigit() }
+                    if (cleanRek.isNotBlank()) {
+                        resultMap[cleanRek] = totalDailyVal
+                        val noZeroRek = cleanRek.trimStart('0')
+                        if (noZeroRek.isNotBlank()) {
+                            resultMap[noZeroRek] = totalDailyVal
+                        }
+                        if (cleanRek.length >= 15) {
+                            resultMap[cleanRek.takeLast(15)] = totalDailyVal
+                        }
                     }
                 }
-            }
-            val cif = item.cif.trim()
-            if (cif.isNotBlank()) {
-                resultMap[cif] = totalDailyVal
-                resultMap["CIF-$cif"] = totalDailyVal
-                val cleanCif = cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
-                if (cleanCif.isNotBlank()) {
-                    resultMap[cleanCif] = totalDailyVal
+                val cif = item.cif.trim()
+                if (cif.isNotBlank() && !cif.equals("CIF-382910", ignoreCase = true)) {
+                    resultMap[cif] = totalDailyVal
+                    resultMap["CIF-$cif"] = totalDailyVal
+                    val cleanCif = cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                    if (cleanCif.isNotBlank()) {
+                        resultMap[cleanCif] = totalDailyVal
+                    }
+                }
+                if (item.namaNasabah.isNotBlank()) {
+                    val rawLower = item.namaNasabah.trim().lowercase()
+                    resultMap["NAME_$rawLower"] = totalDailyVal
+                    resultMap["NAME_${rawLower.replace(Regex("\\s+"), " ")}"] = totalDailyVal
                 }
             }
-            if (item.namaNasabah.isNotBlank()) {
-                resultMap["NAME_${item.namaNasabah.trim().lowercase()}"] = totalDailyVal
+            resultMap
+        }
+    }
+
+    private fun cleanCollectionCell(raw: String): String {
+        val trimmed = raw.trim().trim('"').trim()
+        return if (trimmed.isBlank() ||
+            trimmed.equals("#N/A", ignoreCase = true) ||
+            trimmed.equals("N/A", ignoreCase = true) ||
+            trimmed.equals("null", ignoreCase = true) ||
+            trimmed == "-" ||
+            trimmed == "--"
+        ) {
+            ""
+        } else {
+            trimmed
+        }
+    }
+
+    fun parseNumericActivityToday(raw: String): Double? {
+        val cleaned = cleanCollectionCell(raw)
+        if (cleaned.isBlank()) return null
+        val stripped = cleaned
+            .replace("Rp.", "", ignoreCase = true)
+            .replace("Rp", "", ignoreCase = true)
+            .replace("IDR", "", ignoreCase = true)
+            .replace("=", "")
+            .replace("\"", "")
+            .replace("'", "")
+            .trim()
+        val looksNumeric = stripped.isNotEmpty() &&
+            stripped.all { it.isDigit() || it == '.' || it == ',' || it == '-' || it == '(' || it == ')' || it.isWhitespace() }
+        return if (looksNumeric) parseCustomFormulaDouble(cleaned) else null
+    }
+
+    fun isMeaningfulActivityToday(raw: String): Boolean {
+        val cleaned = cleanCollectionCell(raw)
+        if (cleaned.isBlank() ||
+            cleaned.equals("none", ignoreCase = true) ||
+            cleaned.equals("tidak ada", ignoreCase = true) ||
+            cleaned.equals("nihil", ignoreCase = true)
+        ) {
+            return false
+        }
+        val numericVal = parseNumericActivityToday(cleaned)
+        if (numericVal != null) {
+            return numericVal > 0.0
+        }
+        return true
+    }
+
+    /**
+     * Fetch Collection Report CSV:
+     * - Column C (index 2): No Rekening
+     * - Column L (index 11): Activity Today
+     * - Column O (index 14): Last Transaction
+     */
+    suspend fun fetchCollectionReport(
+        url: String?,
+        offlineContent: String? = null
+    ): List<CollectionReportInfo> {
+        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) {
+            return emptyList()
+        }
+        return try {
+            val csvContent = if (!offlineContent.isNullOrBlank()) {
+                offlineContent
+            } else {
+                downloadSpreadsheetCsv(url!!)
+            }
+            if (!isValidCsvContent(csvContent)) {
+                Log.w(TAG, "Collection Report content is blank or HTML error.")
+                return emptyList()
+            }
+            withContext(Dispatchers.Default) {
+                val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+                if (lines.isEmpty()) return@withContext emptyList()
+
+                val sample = lines.take(20)
+                val commas = sample.sumOf { l -> l.count { it == ',' } }
+                val semis = sample.sumOf { l -> l.count { it == ';' } }
+                val delimiter = if (semis > commas) ";" else ","
+
+                val rekCol = 2             // Column C
+                val activityTodayCol = 11  // Column L
+                val lastTransactionCol = 14 // Column O
+
+                val mergedByKey = LinkedHashMap<String, CollectionReportInfo>(lines.size)
+
+                for (i in lines.indices) {
+                    val cols = splitCsvLine(lines[i], delimiter)
+                    if (cols.size <= rekCol) continue
+
+                    val rawRek = cols[rekCol].trim().trim('"').trim()
+                    if (rawRek.isBlank()) continue
+
+                    val upperRek = rawRek.uppercase()
+                    val cleanDigits = rawRek.filter { it.isDigit() }
+                    if (cleanDigits.isBlank() ||
+                        upperRek == "NO REK" ||
+                        upperRek == "NO. REK" ||
+                        upperRek == "NOREK" ||
+                        upperRek == "NO REKENING" ||
+                        upperRek == "NO_REK" ||
+                        upperRek == "NOMOR REKENING" ||
+                        upperRek.contains("REKENING") ||
+                        upperRek == "ACCT"
+                    ) {
+                        continue
+                    }
+
+                    val activityVal = cleanCollectionCell(cols.getOrNull(activityTodayCol).orEmpty())
+                    val lastTxVal = cleanCollectionCell(cols.getOrNull(lastTransactionCol).orEmpty())
+
+                    // Skip rows that look like header labels in column L or O
+                    if (activityVal.equals("Activity Today", ignoreCase = true) ||
+                        lastTxVal.equals("Last Transaction", ignoreCase = true)
+                    ) {
+                        continue
+                    }
+
+                    val normKey = cleanDigits.trimStart('0').ifBlank { cleanDigits }
+                    val existing = mergedByKey[normKey]
+                    mergedByKey[normKey] = if (existing == null) {
+                        CollectionReportInfo(
+                            noRekening = rawRek,
+                            activityToday = activityVal,
+                            lastTransaction = lastTxVal
+                        )
+                    } else {
+                        val mergedActivity = when {
+                            isMeaningfulActivityToday(activityVal) -> activityVal
+                            isMeaningfulActivityToday(existing.activityToday) -> existing.activityToday
+                            activityVal.isNotBlank() -> activityVal
+                            else -> existing.activityToday
+                        }
+                        val mergedLastTx = lastTxVal.ifBlank { existing.lastTransaction }
+                        existing.copy(
+                            activityToday = mergedActivity,
+                            lastTransaction = mergedLastTx
+                        )
+                    }
+                }
+                mergedByKey.values.toList()
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e(TAG, "Error fetching/parsing Collection Report", e)
+            emptyList()
+        }
+    }
+
+    fun buildCollectionReportLookupMap(rows: List<CollectionReportInfo>): Map<String, CollectionReportInfo> {
+        if (rows.isEmpty()) return emptyMap()
+        val map = HashMap<String, CollectionReportInfo>(rows.size * 5)
+        for (row in rows) {
+            val rawRek = row.noRekening.trim()
+            if (rawRek.isBlank()) continue
+            val keys = ArrayList<String>(5)
+            keys.add(rawRek)
+            val upperRaw = rawRek.uppercase()
+            if (upperRaw != rawRek) keys.add(upperRaw)
+            val fmt15 = formatRekening15(rawRek)
+            if (fmt15.isNotBlank()) keys.add(fmt15)
+            val cleanRek = rawRek.filter { it.isDigit() }
+            if (cleanRek.isNotBlank()) {
+                keys.add(cleanRek)
+                val noZero = cleanRek.trimStart('0')
+                if (noZero.isNotBlank()) keys.add(noZero)
+                if (cleanRek.length >= 15) keys.add(cleanRek.takeLast(15))
+            }
+            for (k in keys) {
+                val existing = map[k]
+                if (existing == null) {
+                    map[k] = row
+                } else if (!isMeaningfulActivityToday(existing.activityToday) && isMeaningfulActivityToday(row.activityToday)) {
+                    map[k] = existing.copy(
+                        activityToday = row.activityToday,
+                        lastTransaction = row.lastTransaction.ifBlank { existing.lastTransaction }
+                    )
+                } else if (existing.lastTransaction.isBlank() && row.lastTransaction.isNotBlank()) {
+                    map[k] = existing.copy(lastTransaction = row.lastTransaction)
+                }
             }
         }
-        return resultMap
+        return map
+    }
+
+    fun findCollectionReportForCustomer(
+        map: Map<String, CollectionReportInfo>,
+        noRekening: String
+    ): CollectionReportInfo? {
+        if (map.isEmpty() || noRekening.isBlank()) return null
+        val rawRek = noRekening.trim()
+        val cleanRek = rawRek.filter { it.isDigit() }
+        val noZero = cleanRek.trimStart('0')
+        val fmt15 = formatRekening15(rawRek)
+        return map[rawRek]
+            ?: map[rawRek.uppercase()]
+            ?: (if (fmt15.isNotBlank()) map[fmt15] else null)
+            ?: (if (cleanRek.isNotBlank()) map[cleanRek] else null)
+            ?: (if (noZero.isNotBlank()) map[noZero] else null)
+            ?: (if (cleanRek.length >= 15) map[cleanRek.takeLast(15)] else null)
     }
 
     private fun parseCustomFormulaDouble(raw: String): Double {
@@ -1804,21 +2173,26 @@ object SpreadsheetService {
             if (menuType == "EKSTRAKOMP" && lw325DailyMap.isNotEmpty()) {
                 val cleanRek = noRekening.filter { it.isDigit() }
                 val cleanCif = cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                val hasRealCif = cif.isNotBlank() && !cif.equals("CIF-382910", ignoreCase = true)
                 val byRek = lw325DailyMap[noRekening]
                     ?: lw325DailyMap[cleanRek]
                     ?: lw325DailyMap[cleanRek.trimStart('0')]
                     ?: if (cleanRek.length >= 15) lw325DailyMap[cleanRek.takeLast(15)] else null
-                val byCif = if (byRek == null && cif.isNotBlank()) {
+                val byCif = if (byRek == null && hasRealCif) {
                     lw325DailyMap[cif] ?: lw325DailyMap["CIF-$cif"] ?: lw325DailyMap[cleanCif]
                 } else null
                 val byName = if (byRek == null && byCif == null && nama.isNotBlank()) {
-                    lw325DailyMap["NAME_${nama.trim().lowercase()}"]
+                    val normName = nama.trim().lowercase().replace(Regex("\\s+"), " ")
+                    lw325DailyMap["NAME_${nama.trim().lowercase()}"] ?: lw325DailyMap["NAME_$normName"]
                 } else null
 
                 val dailyMatch = byRek ?: byCif ?: byName
                 if (dailyMatch != null) {
                     updatePokokVal = dailyMatch
                     setorPokokVal = ((os + pinalty) - updatePokokVal).coerceAtLeast(0.0)
+                } else {
+                    updatePokokVal = 0.0
+                    setorPokokVal = (os + pinalty).coerceAtLeast(0.0)
                 }
             }
             val finalSetorPokok = setorPokokVal
