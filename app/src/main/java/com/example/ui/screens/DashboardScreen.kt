@@ -4001,6 +4001,7 @@ fun DashboardScreen(
         var selectedDetailTab by remember(customer) { mutableStateOf(0) }
         var showPrintMenu by remember(customer) { mutableStateOf(false) }
         var showContactMethodDialog by remember(customer) { mutableStateOf(false) }
+        var showDialNumberDialog by remember(customer) { mutableStateOf(false) }
 
         val contactPhoneNumbers = remember(customer, monitoringMatchedCustomer, resolvedMasterCustomer) {
             val numbers = mutableListOf<String>()
@@ -4050,17 +4051,49 @@ fun DashboardScreen(
         val noHp1 = hpPairs["No HP 1"] ?: ""
         val noHp2 = hpPairs["No HP 2"] ?: ""
 
-        val overrideTunggakanForContact = remember(customer, dailyInfo) {
-            if (dailyInfo != null) {
-                if (dailyInfo.totalTunggakan > 0.0) {
-                    dailyInfo.totalTunggakan
-                } else {
-                    dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
-                }
-            } else {
-                customer.totalTunggakan
-            }
+        val collectionInfo = remember(customer, collectionReportMap) {
+            com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                collectionReportMap,
+                customer.noRekening
+            )
         }
+        val rawActivityToday = collectionInfo?.activityToday.orEmpty()
+        val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
+        val numericActivityToday = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday)
+        val activityTodayDisplay = when {
+            !hasActivityToday -> "-"
+            numericActivityToday != null -> formatDoubleClean(numericActivityToday, formatter)
+            else -> formatStringValueClean(rawActivityToday)
+        }
+        val rawLastTx = collectionInfo?.lastTransaction.orEmpty()
+        val lastTransactionDisplay = if (rawLastTx.isBlank()) "-" else formatStringValueClean(rawLastTx)
+
+        val newTotalTunggakan = if (!isEkstrakomp && dailyInfo != null) {
+            if (dailyInfo.totalTunggakan > 0.0) {
+                dailyInfo.totalTunggakan
+            } else {
+                dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
+            }
+        } else {
+            null
+        }
+        val isTotalGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.totalTunggakan > 0.0
+        val baseTotalTunggakan = when {
+            isTotalGoneFromDaily -> 0.0
+            newTotalTunggakan != null -> newTotalTunggakan
+            else -> customer.totalTunggakan
+        }
+        val activityDeduction = numericActivityToday?.takeIf { it > 0.0 } ?: 0.0
+        val finalTotalTunggakan = (baseTotalTunggakan - activityDeduction).coerceAtLeast(0.0)
+        val updatedTotalTunggakan = if (
+            isTotalGoneFromDaily ||
+            kotlin.math.abs(finalTotalTunggakan - customer.totalTunggakan) >= 0.5
+        ) {
+            finalTotalTunggakan
+        } else {
+            null
+        }
+        val overrideTunggakanForContact = finalTotalTunggakan
 
         val isBergeserNpl = generalTindakLanjutVal == "Bergeser NPL" || kunjunganTindakLanjutVal == "Bergeser NPL"
         val isDetailLunasOrHilang = if (isEkstrakomp) {
@@ -4195,7 +4228,10 @@ fun DashboardScreen(
                                                     onClick = {
                                                         showPrintMenu = false
                                                         selectedSpType = com.example.ui.util.SpType.fromLabel(spLabel)
-                                                        selectedSpCustomer = customer.copy(alamat = resolvedAddress)
+                                                        selectedSpCustomer = customer.copy(
+                                                            alamat = resolvedAddress,
+                                                            totalTunggakan = finalTotalTunggakan
+                                                        )
                                                         showSpLetterDialog = true
                                                     }
                                                 )
@@ -4271,12 +4307,21 @@ fun DashboardScreen(
 
                                     Spacer(modifier = Modifier.height(10.dp))
 
-                                    // No HP 1 (kiri) & No HP 2 (kanan) langsung di atas header biru tanpa background
+                                    // No HP 1 (kiri) & No HP 2 (kanan) langsung di atas header biru tanpa background (ketuk untuk telepon)
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(IntrinsicSize.Min)
-                                            .padding(horizontal = 4.dp),
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                if (noHp1.isBlank() && noHp2.isBlank() && contactPhoneNumbers.isEmpty()) {
+                                                    android.widget.Toast.makeText(context, "No HP tidak ditemukan", android.widget.Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    showDialNumberDialog = true
+                                                }
+                                            }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .testTag("detail_header_phone_row"),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(
@@ -5596,39 +5641,6 @@ fun DashboardScreen(
                                 }
 
                                 // CARD 3: Informasi Tunggakan
-                                val collectionInfo = remember(customer, collectionReportMap) {
-                                    com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
-                                        collectionReportMap,
-                                        customer.noRekening
-                                    )
-                                }
-                                val rawActivityToday = collectionInfo?.activityToday.orEmpty()
-                                val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
-                                val numericActivityToday = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday)
-                                val activityTodayDisplay = when {
-                                    !hasActivityToday -> "-"
-                                    numericActivityToday != null -> formatDoubleClean(numericActivityToday, formatter)
-                                    else -> formatStringValueClean(rawActivityToday)
-                                }
-                                val rawLastTx = collectionInfo?.lastTransaction.orEmpty()
-                                val lastTransactionDisplay = if (rawLastTx.isBlank()) "-" else formatStringValueClean(rawLastTx)
-
-                                val newTotalTunggakan = if (!isEkstrakomp && dailyInfo != null) {
-                                    if (dailyInfo.totalTunggakan > 0.0) {
-                                        dailyInfo.totalTunggakan
-                                    } else {
-                                        dailyInfo.tunggakanPokok + dailyInfo.tunggakanBunga + dailyInfo.pinalty
-                                    }
-                                } else {
-                                    null
-                                }
-
-                                val isTotalGoneFromDaily = !isEkstrakomp && dailyInfo == null && dailyDataMap.isNotEmpty() && customer.totalTunggakan > 0.0
-                                val updatedTotalTunggakan = when {
-                                    isTotalGoneFromDaily -> 0.0
-                                    newTotalTunggakan != null && newTotalTunggakan != customer.totalTunggakan -> newTotalTunggakan
-                                    else -> null
-                                }
                                 val totalTunggakanAnnotated = androidx.compose.ui.text.buildAnnotatedString {
                                     if (updatedTotalTunggakan != null) {
                                         withStyle(
@@ -6128,41 +6140,45 @@ fun DashboardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val canToggleKunjungan = selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" ||
-                                    (loggedInPN.isNotBlank() && customer.menuType == "INTRAKOMP" &&
-                                        (customer.pnMantri.trim() == loggedInPN.trim() || customer.namaMantri.contains(loggedInPN, ignoreCase = true)))
-                                if (canToggleKunjungan) {
-                                    val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                                    val uniqueKey = rencanaCustomerKey(customer)
-                                    val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
-                                    androidx.compose.material3.OutlinedButton(
-                                        onClick = { viewModel.toggleKunjungan(customer) },
-                                        shape = RoundedCornerShape(50),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                        modifier = Modifier
-                                            .height(48.dp)
-                                            .testTag("detail_kunjungan_button"),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = if (isChecked) Color(0xFFD32F2F) else Color(0xFF005FAF)
-                                        ),
-                                        border = androidx.compose.foundation.BorderStroke(
-                                            1.dp,
-                                            if (isChecked) Color(0xFFD32F2F).copy(alpha = 0.6f) else Color(0xFF005FAF).copy(alpha = 0.6f)
-                                        )
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isChecked) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = if (isChecked) "Hapus" else "Kunjungan",
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            maxLines = 1
-                                        )
-                                    }
+                                val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+                                val uniqueKey = rencanaCustomerKey(customer)
+                                val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
+                                androidx.compose.material3.OutlinedButton(
+                                    onClick = {
+                                        viewModel.toggleKunjungan(customer)
+                                        val toastMsg = if (isChecked) {
+                                            "Dihapus dari daftar kunjungan"
+                                        } else {
+                                            "Ditambahkan ke daftar kunjungan"
+                                        }
+                                        android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("detail_kunjungan_button"),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isChecked) Color(0xFFFEF2F2) else Color(0xFFF0F9FF),
+                                        contentColor = if (isChecked) Color(0xFFD32F2F) else Color(0xFF005FAF)
+                                    ),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isChecked) Color(0xFFD32F2F).copy(alpha = 0.6f) else Color(0xFF005FAF).copy(alpha = 0.65f)
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = if (isChecked) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isChecked) "Hapus" else "Kunjungan",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        maxLines = 1
+                                    )
                                 }
 
                                 androidx.compose.material3.Button(
@@ -6178,6 +6194,7 @@ fun DashboardScreen(
                                         contentColor = Color.White
                                     ),
                                     shape = RoundedCornerShape(50),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -6188,12 +6205,13 @@ fun DashboardScreen(
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Spacer(modifier = Modifier.width(7.dp))
                                     Text(
                                         text = "Hubungi Nasabah",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        maxLines = 1
+                                        fontSize = 13.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -6477,6 +6495,272 @@ fun DashboardScreen(
                                     text = "Tutup",
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showDialNumberDialog) {
+            val dialCoroutineScope = rememberCoroutineScope()
+            var dialPopupVisible by remember { mutableStateOf(false) }
+            val dismissDialPopup: () -> Unit = {
+                dialCoroutineScope.launch {
+                    dialPopupVisible = false
+                    delay(170)
+                    showDialNumberDialog = false
+                }
+            }
+            LaunchedEffect(Unit) {
+                dialPopupVisible = true
+            }
+
+            val resolvedHp1 = noHp1.ifBlank {
+                if (noHp2.isBlank()) contactPhoneNumbers.getOrNull(0).orEmpty() else ""
+            }
+            val resolvedHp2 = noHp2.ifBlank {
+                if (resolvedHp1.isNotBlank()) contactPhoneNumbers.firstOrNull { it != resolvedHp1 }.orEmpty() else ""
+            }
+            val dialEntries = remember(resolvedHp1, resolvedHp2) {
+                listOf(
+                    "No HP 1" to resolvedHp1,
+                    "No HP 2" to resolvedHp2
+                )
+            }
+
+            androidx.compose.ui.window.Dialog(
+                onDismissRequest = dismissDialPopup,
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = dismissDialPopup
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AnimatedVisibility(
+                        visible = dialPopupVisible,
+                        enter = fadeIn(animationSpec = tween(durationMillis = 220)) +
+                            scaleIn(
+                                initialScale = 0.84f,
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMedium
+                                )
+                            ) +
+                            slideInVertically(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            ) { it / 6 },
+                        exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
+                            scaleOut(targetScale = 0.88f, animationSpec = tween(durationMillis = 160))
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 380.dp)
+                                .padding(horizontal = 24.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {}
+                                )
+                                .testTag("dial_number_dialog"),
+                            shape = RoundedCornerShape(24.dp),
+                            color = Color.White,
+                            shadowElevation = 16.dp
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // BRI Wave Header
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    BriWaveHeaderBackground(
+                                        modifier = Modifier.matchParentSize(),
+                                        seamlessTopBlend = true,
+                                        bottomCurveColor = Color(0xFF38BDF8).copy(alpha = 0.25f)
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                                .background(Color.White.copy(alpha = 0.18f))
+                                                .border(1.dp, Color.White.copy(alpha = 0.35f), androidx.compose.foundation.shape.CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Call,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Telepon Nasabah",
+                                                style = MaterialTheme.typography.titleMedium.copy(
+                                                    fontSize = 16.5.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                ),
+                                                color = Color.White
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                text = customer.namaNasabah.uppercase(),
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = Color.White.copy(alpha = 0.88f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = dismissDialPopup,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("dial_close_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = "Tutup",
+                                                tint = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Options Body: No HP 1 / No HP 2
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Text(
+                                        text = "Pilih nomor telepon tujuan:",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                        color = Color(0xFF64748B)
+                                    )
+
+                                    dialEntries.forEachIndexed { idx, (label, rawPhone) ->
+                                        val hasPhone = rawPhone.isNotBlank()
+                                        val formattedPhone = if (hasPhone) formatStringValueClean(rawPhone) else "Tidak tersedia"
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 58.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .then(
+                                                    if (hasPhone) {
+                                                        Modifier.clickable {
+                                                            dialCoroutineScope.launch {
+                                                                dialPopupVisible = false
+                                                                delay(140)
+                                                                showDialNumberDialog = false
+                                                                val cleanDial = rawPhone.replace(Regex("[^0-9+]"), "")
+                                                                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanDial"))
+                                                                try {
+                                                                    context.startActivity(dialIntent)
+                                                                } catch (_: Exception) {
+                                                                    android.widget.Toast.makeText(context, "Tidak dapat membuka aplikasi telepon", android.widget.Toast.LENGTH_SHORT).show()
+                                                                }
+                                                            }
+                                                        }
+                                                    } else {
+                                                        Modifier
+                                                    }
+                                                )
+                                                .testTag("dial_option_hp_${idx + 1}"),
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (hasPhone) Color(0xFFF0F9FF) else Color(0xFFF8FAFC),
+                                            border = androidx.compose.foundation.BorderStroke(
+                                                1.dp,
+                                                if (hasPhone) Color(0xFF005FAF).copy(alpha = 0.25f) else Color(0xFFE2E8F0)
+                                            )
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .clip(androidx.compose.foundation.shape.CircleShape)
+                                                        .background(if (hasPhone) Color(0xFF005FAF) else Color(0xFFE2E8F0)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Call,
+                                                        contentDescription = null,
+                                                        tint = if (hasPhone) Color.White else Color(0xFF94A3B8),
+                                                        modifier = Modifier.size(19.dp)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontSize = 11.sp,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        ),
+                                                        color = if (hasPhone) Color(0xFF005FAF) else Color(0xFF94A3B8)
+                                                    )
+                                                    Text(
+                                                        text = formattedPhone,
+                                                        style = MaterialTheme.typography.titleSmall.copy(
+                                                            fontSize = 14.5.sp,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        ),
+                                                        color = if (hasPhone) Color(0xFF0F172A) else Color(0xFF94A3B8),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                if (hasPhone) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                                        contentDescription = "Telepon $label",
+                                                        tint = Color(0xFF005FAF),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    androidx.compose.material3.OutlinedButton(
+                                        onClick = dismissDialPopup,
+                                        shape = RoundedCornerShape(50),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF475569)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                    ) {
+                                        Text(
+                                            text = "Batal",
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

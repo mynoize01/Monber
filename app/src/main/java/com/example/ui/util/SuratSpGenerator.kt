@@ -1,19 +1,32 @@
 package com.example.ui.util
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.Base64
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import com.example.data.model.CustomerEntity
 import com.example.data.model.desa
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.URLEncoder
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -88,7 +101,7 @@ object SuratSpGenerator {
 
     fun getLogoBase64(context: Context): String {
         return try {
-            val bitmap = BitmapFactory.decodeResource(context.resources, com.example.R.drawable.monber8)
+            val bitmap = BitmapFactory.decodeResource(context.resources, com.example.R.drawable.logobri2)
             val stream = ByteArrayOutputStream()
             bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
             Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
@@ -540,6 +553,473 @@ Demikian, atas perhatian dan kerjasamanya Saudara kami sampaikan terima kasih.
 *$kaunitName*
 Kepala Unit
         """.trimIndent()
+    }
+
+    fun generatePdfFile(
+        context: Context,
+        customer: CustomerEntity,
+        spType: SpType,
+        customDate: Date = Date(),
+        unitName: String = "KATAPANG",
+        branchName: String = "SOREANG",
+        city: String = "Kab Bandung",
+        kaunitName: String = "Atep Dani Nugraha"
+    ): File? {
+        val pdfDocument = PdfDocument()
+        return try {
+            val cal = Calendar.getInstance().apply { time = customDate }
+            val day = cal.get(Calendar.DAY_OF_MONTH)
+            val monthStr = SimpleDateFormat("MMMM", idLocale).format(customDate)
+            val monthShort = getMonthShort(cal.get(Calendar.MONTH))
+            val year = cal.get(Calendar.YEAR)
+            val fullDateStr = "$day $monthStr $year"
+
+            val deadlineCal = Calendar.getInstance().apply {
+                time = customDate
+                val daysToAdd = when (spType) {
+                    SpType.SP1 -> 13
+                    SpType.SP2 -> 7
+                    SpType.SP3 -> 3
+                    SpType.PANGGILAN -> 3
+                }
+                add(Calendar.DAY_OF_MONTH, daysToAdd)
+            }
+            val deadlineDateStr = SimpleDateFormat("d MMMM yyyy", idLocale).format(deadlineCal.time)
+            val deadlineDayName = SimpleDateFormat("EEEE", idLocale).format(deadlineCal.time)
+
+            val rek = if (customer.noRekening.isNotBlank()) customer.noRekening else customer.cif
+            val rekPrefix = if (rek.length >= 4) rek.take(4) else "3289"
+            val noSurat = "316/${spType.code}/$rekPrefix/$monthShort/$year"
+            val sphNomor = "$rek/$rekPrefix/${year.toString().takeLast(2)}"
+
+            val plafondFormatted = formatRupiah(customer.plafond)
+            val osFormatted = formatRupiah(customer.osPinjaman)
+            val tgkPokokVal = if (customer.tunggakanPokok > 0) customer.tunggakanPokok else customer.osPinjaman
+            val tgkPokokFormatted = formatRupiah(tgkPokokVal)
+            val tgkBungaFormatted = formatRupiah(customer.tunggakanBunga)
+            val penaltyFormatted = formatRupiah(customer.pinalty)
+
+            val calcTotal = if (customer.totalTunggakan > 0) {
+                customer.totalTunggakan
+            } else {
+                tgkPokokVal + customer.tunggakanBunga + customer.pinalty
+            }
+            val totalFormatted = formatRupiah(calcTotal)
+
+            val desaStr = customer.desa.ifBlank { "Sukamukti" }
+            val alamatStr = customer.alamat.ifBlank { "Kp Pasung Rt 2 Rw 5" }
+
+            val bodyParagraph2 = when (spType) {
+                SpType.SP1 -> {
+                    "Sehubungan dengan hal tersebut diatas, apabila Saudara tidak memenuhi panggilan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr maka untuk selanjutnya BRI akan melakukan langkah hukum berupa penyelesaian melalui saluran hukum sesuai dengan ketentuan yang berlaku."
+                }
+                SpType.SP2 -> {
+                    "Sehubungan dengan Surat Peringatan Pertama yang telah kami sampaikan sebelumnya dan Saudara belum menyelesaikan kewajiban tersebut, maka kami sampaikan Surat Peringatan Kedua. Apabila Saudara tidak menyelesaikan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr, maka BRI akan melanjutkan proses penyelesaian sesuai ketentuan hukum yang berlaku."
+                }
+                SpType.SP3 -> {
+                    "Sehubungan dengan Surat Peringatan sebelumnya dan belum adanya penyelesaian kewajiban kredit Saudara, maka dengan ini kami sampaikan Surat Peringatan Ketiga (Terakhir). Apabila Saudara tidak menyelesaikan kewajiban tersebut selambat - lambatnya tanggal $deadlineDateStr, maka BRI akan segera melakukan tindakan hukum berupa penyerahan penagihan dan eksekusi agunan sesuai ketentuan perundang-undangan yang berlaku."
+                }
+                SpType.PANGGILAN -> {
+                    "Sehubungan dengan penyelesaian kewajiban kredit Saudara pada BRI, dengan ini kami mengharapkan kehadiran Saudara di Kantor BRI Unit $unitName pada hari $deadlineDayName, tanggal $deadlineDateStr pukul 09.00 WIB untuk bermusyawarah mencari solusi penyelesaian kewajiban kredit Saudara."
+                }
+            }
+
+            val pageWidth = 595
+            val pageHeight = 842
+            val marginLeft = 46f
+            val marginRight = 46f
+            val contentWidth = pageWidth - marginLeft - marginRight
+
+            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+            val page = pdfDocument.startPage(pageInfo)
+            val canvas = page.canvas
+            canvas.drawColor(Color.WHITE)
+
+            val regularTypeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            val boldTypeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+
+            val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                strokeWidth = 1f
+                style = Paint.Style.STROKE
+            }
+            val boldLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                strokeWidth = 1.6f
+                style = Paint.Style.STROKE
+            }
+            val fillBlackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                style = Paint.Style.FILL
+            }
+            val tableHeaderFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(241, 245, 249)
+                style = Paint.Style.FILL
+            }
+
+            fun makePaint(size: Float, bold: Boolean = false, color: Int = Color.BLACK): TextPaint {
+                return TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = size
+                    typeface = if (bold) boldTypeface else regularTypeface
+                    this.color = color
+                }
+            }
+
+            fun buildLayout(text: CharSequence, paint: TextPaint, width: Int, align: Layout.Alignment = Layout.Alignment.ALIGN_NORMAL): StaticLayout {
+                return StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
+                    .setAlignment(align)
+                    .setLineSpacing(2f, 1.15f)
+                    .setIncludePad(false)
+                    .build()
+            }
+
+            var y = 44f
+
+            // 1. KOP SURAT: Logo BRI + Header Text
+            val logoBitmap = try {
+                BitmapFactory.decodeResource(context.resources, com.example.R.drawable.logobri2)
+            } catch (_: Exception) {
+                null
+            }
+            val logoSize = 54f
+            if (logoBitmap != null) {
+                val aspect = logoBitmap.width.toFloat() / logoBitmap.height.coerceAtLeast(1).toFloat()
+                val drawH = logoSize
+                val drawW = drawH * aspect
+                val dst = RectF(marginLeft, y, marginLeft + drawW, y + drawH)
+                canvas.drawBitmap(logoBitmap, null, dst, null)
+            }
+
+            val kopTitlePaint = makePaint(13f, bold = true)
+            val kopSubPaint = makePaint(11.5f, bold = true)
+            val kopCenterX = pageWidth / 2f
+            kopTitlePaint.textAlign = Paint.Align.CENTER
+            kopSubPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText("PT. BANK RAKYAT INDONESIA (PERSERO) TBK.", kopCenterX, y + 18f, kopTitlePaint)
+            canvas.drawText("KC $branchName", kopCenterX, y + 34f, kopSubPaint)
+            canvas.drawText("UNIT $unitName", kopCenterX, y + 50f, kopSubPaint)
+
+            y += 74f
+
+            // 2. NOMOR, PERIHAL & TUJUAN
+            val metaPaint = makePaint(10f, bold = false)
+            val metaBoldPaint = makePaint(10f, bold = true)
+            val rightBlockX = marginLeft + contentWidth * 0.56f
+            val rightBlockW = (pageWidth - marginRight - rightBlockX).toInt()
+
+            canvas.drawText("Nomor   : $noSurat", marginLeft, y, metaPaint)
+            canvas.drawText("$city, $fullDateStr", rightBlockX, y, metaPaint)
+
+            canvas.drawText("Perihal : ${spType.perihal}", marginLeft, y + 16f, metaBoldPaint)
+
+            val recipientY = y + 18f
+            canvas.drawText("Kepada Yth,", rightBlockX, recipientY, metaPaint)
+            val nameLayout = buildLayout(customer.namaNasabah.uppercase(), metaBoldPaint, rightBlockW)
+            canvas.save()
+            canvas.translate(rightBlockX, recipientY + 5f)
+            nameLayout.draw(canvas)
+            canvas.restore()
+
+            val addrText = "$alamatStr\n$desaStr\nKec. $unitName"
+            val addrLayout = buildLayout(addrText, metaPaint, rightBlockW)
+            canvas.save()
+            canvas.translate(rightBlockX, recipientY + 5f + nameLayout.height + 2f)
+            addrLayout.draw(canvas)
+            canvas.restore()
+
+            val rightTotalBottom = recipientY + 5f + nameLayout.height + 2f + addrLayout.height
+            y = maxOf(y + 40f, rightTotalBottom) + 18f
+
+            // 3. SPH + DIVIDER
+            val sphPaint = makePaint(10f, bold = true)
+            canvas.drawText("Surat Pengakuan Hutang Nomor $sphNomor", marginLeft, y, sphPaint)
+            y += 7f
+            canvas.drawLine(marginLeft, y, pageWidth - marginRight, y, boldLinePaint)
+            y += 16f
+
+            // 4. PARAGRAF PEMBUKA
+            val bodyPaint = makePaint(10f, bold = false)
+            val openingText = "Menunjuk Surat Pengakuan Hutang tersebut diatas dengan ini kami sampaikan bahwa berdasarkan catatan administrasi yang ada pada BRI, berikut kami sampaikan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut :"
+            val openingLayout = buildLayout(openingText, bodyPaint, contentWidth.toInt())
+            canvas.save()
+            canvas.translate(marginLeft, y)
+            openingLayout.draw(canvas)
+            canvas.restore()
+            y += openingLayout.height + 14f
+
+            // 5. TABEL RINCIAN (7 kolom matching HTML)
+            val colFractions = floatArrayOf(0.20f, 0.13f, 0.13f, 0.13f, 0.13f, 0.11f, 0.17f)
+            val colWidths = colFractions.map { it * contentWidth }
+            val colXs = FloatArray(colWidths.size + 1)
+            colXs[0] = marginLeft
+            for (i in colWidths.indices) {
+                colXs[i + 1] = colXs[i] + colWidths[i]
+            }
+
+            val row1H = 22f
+            val row2H = 18f
+            val rowSubH = 15f
+            val rowDataH = 26f
+            val tableTop = y
+            val headerBottom = tableTop + row1H + row2H + rowSubH
+            val tableBottom = headerBottom + rowDataH
+
+            // Header shaded background
+            canvas.drawRect(colXs[0], tableTop, colXs[7], tableTop + row1H + row2H, tableHeaderFillPaint)
+            // Outer border
+            canvas.drawRect(colXs[0], tableTop, colXs[7], tableBottom, linePaint)
+
+            // Vertical dividers
+            for (i in 1..6) {
+                val startY = if (i == 4) tableTop + row1H else tableTop
+                canvas.drawLine(colXs[i], startY, colXs[i], tableBottom, linePaint)
+            }
+            // Horizontal dividers
+            canvas.drawLine(colXs[3], tableTop + row1H, colXs[5], tableTop + row1H, linePaint)
+            canvas.drawLine(colXs[0], tableTop + row1H + row2H, colXs[7], tableTop + row1H + row2H, linePaint)
+            canvas.drawLine(colXs[0], headerBottom, colXs[7], headerBottom, linePaint)
+
+            val thPaint = makePaint(8f, bold = true)
+            val thSmallPaint = makePaint(7.5f, bold = false)
+            val tdPaint = makePaint(8f, bold = false)
+            val tdBoldPaint = makePaint(8f, bold = true, color = Color.rgb(185, 28, 28))
+
+            fun drawCenteredInCell(text: String, left: Float, top: Float, right: Float, bottom: Float, paint: TextPaint) {
+                val w = ((right - left) - 4f).toInt().coerceAtLeast(1)
+                val layout = buildLayout(text, paint, w, Layout.Alignment.ALIGN_CENTER)
+                val dy = top + ((bottom - top) - layout.height) / 2f
+                canvas.save()
+                canvas.translate(left + 2f, dy)
+                layout.draw(canvas)
+                canvas.restore()
+            }
+
+            val h1Bottom = tableTop + row1H + row2H
+            drawCenteredInCell("Nomor\nRekening", colXs[0], tableTop, colXs[1], h1Bottom, thPaint)
+            drawCenteredInCell("Plafond", colXs[1], tableTop, colXs[2], h1Bottom, thPaint)
+            drawCenteredInCell("Sisa\nPokok", colXs[2], tableTop, colXs[3], h1Bottom, thPaint)
+            drawCenteredInCell("Tunggakan", colXs[3], tableTop, colXs[5], tableTop + row1H, thPaint)
+            drawCenteredInCell("Pokok", colXs[3], tableTop + row1H, colXs[4], h1Bottom, thPaint)
+            drawCenteredInCell("Bunga", colXs[4], tableTop + row1H, colXs[5], h1Bottom, thPaint)
+            drawCenteredInCell("Penalty", colXs[5], tableTop, colXs[6], h1Bottom, thPaint)
+            drawCenteredInCell("Total Kewajiban\nTunggakan", colXs[6], tableTop, colXs[7], h1Bottom, thPaint)
+
+            val subLabels = listOf("(1)", "(2)", "(3)", "(4)", "(5)", "(6)", "")
+            for (i in subLabels.indices) {
+                drawCenteredInCell(subLabels[i], colXs[i], h1Bottom, colXs[i + 1], headerBottom, thSmallPaint)
+            }
+
+            val rowValues = listOf(
+                rek,
+                plafondFormatted,
+                osFormatted,
+                tgkPokokFormatted,
+                tgkBungaFormatted,
+                penaltyFormatted,
+                totalFormatted
+            )
+            for (i in rowValues.indices) {
+                drawCenteredInCell(
+                    rowValues[i],
+                    colXs[i],
+                    headerBottom,
+                    colXs[i + 1],
+                    tableBottom,
+                    if (i == rowValues.lastIndex) tdBoldPaint else tdPaint
+                )
+            }
+
+            y = tableBottom + 16f
+
+            // 6. PARAGRAF PERINGATAN + PENUTUP
+            val warningLayout = buildLayout(bodyParagraph2, bodyPaint, contentWidth.toInt())
+            canvas.save()
+            canvas.translate(marginLeft, y)
+            warningLayout.draw(canvas)
+            canvas.restore()
+            y += warningLayout.height + 12f
+
+            val closingText = "Demikian, atas perhatian dan kerjasamanya Saudara kami sampaikan terima kasih."
+            val closingLayout = buildLayout(closingText, bodyPaint, contentWidth.toInt())
+            canvas.save()
+            canvas.translate(marginLeft, y)
+            closingLayout.draw(canvas)
+            canvas.restore()
+            y += closingLayout.height + 24f
+
+            // 7. BLOK TANDA TANGAN + QR VALIDASI
+            val sigCenterX = marginLeft + contentWidth * 0.75f
+            val sigPaint = makePaint(9.5f, bold = true).apply { textAlign = Paint.Align.CENTER }
+            val sigSubPaint = makePaint(9.5f, bold = false).apply { textAlign = Paint.Align.CENTER }
+            val sigUnderlinePaint = makePaint(9.5f, bold = true).apply {
+                textAlign = Paint.Align.CENTER
+                isUnderlineText = true
+            }
+
+            canvas.drawText("PT. BANK RAKYAT INDONESIA (Persero) Tbk.", sigCenterX, y, sigPaint)
+            canvas.drawText("BRI UNIT $unitName", sigCenterX, y + 14f, sigPaint)
+
+            val qrTop = y + 24f
+            val qrSize = 64f
+            val qrLeft = sigCenterX - qrSize / 2f
+            val scale = qrSize / 76f
+
+            fun drawQrRect(rx: Float, ry: Float, rw: Float, rh: Float, strokeOnly: Boolean = false) {
+                val r = RectF(
+                    qrLeft + rx * scale,
+                    qrTop + ry * scale,
+                    qrLeft + (rx + rw) * scale,
+                    qrTop + (ry + rh) * scale
+                )
+                if (strokeOnly) {
+                    val qrStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.BLACK
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.5f * scale
+                    }
+                    canvas.drawRect(r, qrStroke)
+                } else {
+                    canvas.drawRect(r, fillBlackPaint)
+                }
+            }
+
+            drawQrRect(4f, 4f, 22f, 22f, strokeOnly = true)
+            drawQrRect(9f, 9f, 12f, 12f)
+            drawQrRect(50f, 4f, 22f, 22f, strokeOnly = true)
+            drawQrRect(55f, 9f, 12f, 12f)
+            drawQrRect(4f, 50f, 22f, 22f, strokeOnly = true)
+            drawQrRect(9f, 55f, 12f, 12f)
+            drawQrRect(32f, 6f, 4f, 4f)
+            drawQrRect(40f, 6f, 4f, 4f)
+            drawQrRect(36f, 14f, 4f, 4f)
+            drawQrRect(32f, 22f, 8f, 4f)
+            drawQrRect(8f, 32f, 4f, 8f)
+            drawQrRect(18f, 36f, 6f, 4f)
+            drawQrRect(28f, 30f, 6f, 6f)
+            drawQrRect(40f, 32f, 6f, 6f)
+            drawQrRect(52f, 30f, 8f, 4f)
+            drawQrRect(64f, 34f, 6f, 6f)
+            drawQrRect(32f, 42f, 6f, 6f)
+            drawQrRect(42f, 44f, 8f, 4f)
+            drawQrRect(54f, 42f, 4f, 8f)
+            drawQrRect(62f, 50f, 6f, 4f)
+            drawQrRect(32f, 54f, 4f, 8f)
+            drawQrRect(40f, 56f, 6f, 6f)
+            drawQrRect(50f, 56f, 6f, 4f)
+            drawQrRect(60f, 62f, 8f, 6f)
+            drawQrRect(34f, 66f, 8f, 4f)
+            drawQrRect(46f, 64f, 6f, 6f)
+
+            val kaunitY = qrTop + qrSize + 16f
+            canvas.drawText(kaunitName, sigCenterX, kaunitY, sigUnderlinePaint)
+            canvas.drawText("Kepala Unit", sigCenterX, kaunitY + 14f, sigSubPaint)
+
+            // 8. TINDASAN
+            val tindasanPaint = makePaint(8.5f, bold = false)
+            val tindasanY = maxOf(kaunitY + 34f, pageHeight - 62f)
+            canvas.drawText("Tindasan :", marginLeft, tindasanY, tindasanPaint)
+            canvas.drawText("- Arsip", marginLeft, tindasanY + 12f, tindasanPaint)
+
+            pdfDocument.finishPage(page)
+
+            val outputDir = File(context.cacheDir, "sp_letters").apply { mkdirs() }
+            val safeName = customer.namaNasabah
+                .replace(Regex("[^A-Za-z0-9_-]+"), "_")
+                .trim('_')
+                .ifBlank { "Nasabah" }
+            val pdfFile = File(outputDir, "${spType.code}_${safeName}.pdf")
+            FileOutputStream(pdfFile).use { fos ->
+                pdfDocument.writeTo(fos)
+            }
+            pdfFile
+        } catch (e: Exception) {
+            null
+        } finally {
+            pdfDocument.close()
+        }
+    }
+
+    fun sendPdfToWhatsApp(
+        context: Context,
+        targetPhone: String,
+        pdfFile: File,
+        caption: String = ""
+    ) {
+        try {
+            val pdfUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+
+            var cleanPhone = targetPhone.replace(Regex("[^0-9]"), "")
+            if (cleanPhone.startsWith("8")) {
+                cleanPhone = "0$cleanPhone"
+            }
+            val formattedPhone = if (cleanPhone.startsWith("0")) {
+                "62${cleanPhone.substring(1)}"
+            } else {
+                cleanPhone
+            }
+
+            val pm = context.packageManager
+            val waPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageInfo(pkg, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageInfo(pkg, 0)
+                    }
+                    true
+                } catch (_: Exception) {
+                    false
+                }
+            }
+
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, pdfUri)
+                if (caption.isNotBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, caption)
+                }
+                clipData = ClipData.newRawUri("Surat Peringatan", pdfUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (waPackage != null) {
+                    setPackage(waPackage)
+                    if (formattedPhone.length >= 9) {
+                        putExtra("jid", "$formattedPhone@s.whatsapp.net")
+                    }
+                }
+            }
+
+            if (waPackage != null) {
+                try {
+                    context.startActivity(shareIntent)
+                    return
+                } catch (_: Exception) {
+                    // Fall through to generic chooser
+                }
+            }
+
+            val fallbackIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, pdfUri)
+                if (caption.isNotBlank()) {
+                    putExtra(Intent.EXTRA_TEXT, caption)
+                }
+                clipData = ClipData.newRawUri("Surat Peringatan", pdfUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(fallbackIntent, "Kirim Surat PDF ke WhatsApp").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        } catch (e: Exception) {
+            Toast.makeText(context, "Gagal mengirim PDF ke WhatsApp: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun sendToWhatsApp(context: Context, targetPhone: String, message: String) {

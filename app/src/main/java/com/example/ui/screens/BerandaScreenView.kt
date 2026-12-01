@@ -5674,7 +5674,7 @@ private fun HealthMetricSummaryHeader(
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
-                                text = "${if (deltaPct > 0) "+" else ""}${String.format(Locale.US, "%.1f", deltaPct)}%",
+                                text = "${String.format(Locale.US, "%.1f", abs(deltaPct))}%",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = deltaColor,
@@ -5685,24 +5685,36 @@ private fun HealthMetricSummaryHeader(
                 }
             }
 
-            if (deltaOs != null && abs(deltaOs) >= 1.0) {
-                val isOsDown = deltaOs < 0.0
-                val deltaOsColor = if (isOsDown) Color(0xFF059669) else Color(0xFFE11D48)
-                val signPrefix = if (isOsDown) "-" else "+"
-                val deltaOsText = "${signPrefix}Rp ${formatDoubleClean(abs(deltaOs), formatter)}"
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("health_metric_delta_os_${label.lowercase(Locale.US)}"),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            Spacer(modifier = Modifier.weight(1f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = osText,
+                    fontSize = adaptiveOsFontSize(osText, maxSp = 9.8f, minSp = 7.4f),
+                    letterSpacing = (-0.25).sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF334155),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+
+                if (deltaOs != null && abs(deltaOs) >= 1.0) {
+                    val isOsDown = deltaOs < 0.0
+                    val deltaOsColor = if (isOsDown) Color(0xFF059669) else Color(0xFFE11D48)
+                    val deltaOsText = "Rp ${formatDoubleClean(abs(deltaOs), formatter)}"
+                    Spacer(modifier = Modifier.width(4.dp))
                     Surface(
+                        modifier = Modifier.testTag("health_metric_delta_os_${label.lowercase(Locale.US)}"),
                         shape = RoundedCornerShape(999.dp),
                         color = deltaOsColor.copy(alpha = 0.10f)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
@@ -5714,33 +5726,21 @@ private fun HealthMetricSummaryHeader(
                                 },
                                 contentDescription = if (isOsDown) "Selisih turun" else "Selisih naik",
                                 tint = deltaOsColor,
-                                modifier = Modifier.size(10.dp)
+                                modifier = Modifier.size(9.5.dp)
                             )
                             Text(
                                 text = deltaOsText,
-                                fontSize = adaptiveOsFontSize(deltaOsText, maxSp = 9.0f, minSp = 7.6f),
-                                letterSpacing = (-0.2).sp,
+                                fontSize = adaptiveOsFontSize(deltaOsText, maxSp = 8.8f, minSp = 7.0f),
+                                letterSpacing = (-0.25).sp,
                                 fontWeight = FontWeight.Bold,
                                 color = deltaOsColor,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.weight(1f))
-
-            Text(
-                text = osText,
-                fontSize = adaptiveOsFontSize(osText, maxSp = 10.5f),
-                letterSpacing = (-0.25).sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF334155),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

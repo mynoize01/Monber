@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
-import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -11,12 +12,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Print
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +32,9 @@ import com.example.data.model.CustomerEntity
 import com.example.data.model.desa
 import com.example.ui.util.SpType
 import com.example.ui.util.SuratSpGenerator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
@@ -66,12 +70,21 @@ fun SpLetterDialog(
         SimpleDateFormat("d MMMM yyyy", idLocale).format(cal.time)
     }
 
+    val coroutineScope = rememberCoroutineScope()
+    var isGeneratingWaPdf by remember { mutableStateOf(false) }
+
     // Extract debtor phone number if available in extraColumns
     val phone = remember(customer.extraColumns) {
-        val raw = customer.extraColumns.split("||")
-            .firstOrNull { it.startsWith("HP::") || it.startsWith("TELP::") || it.startsWith("NO_HP::") }
-            ?.substringAfter("::")?.trim() ?: ""
-        if (raw.isNotBlank()) raw else ""
+        val entries = customer.extraColumns.split("||").mapNotNull { entry ->
+            val parts = entry.split("::")
+            if (parts.size >= 2) parts[0].trim() to parts[1].trim() else null
+        }
+        val preferred = entries.firstOrNull { (k, v) ->
+            val lower = k.lowercase()
+            v.replace(Regex("[^0-9]"), "").length >= 6 &&
+                (lower == "no hp 1" || lower == "no hp 2" || lower == "hp" || lower == "telp" || lower == "no_hp" || lower.contains("hp") || lower.contains("telp"))
+        }?.second ?: ""
+        preferred
     }
 
     val rek = if (customer.noRekening.isNotBlank()) customer.noRekening else customer.cif
@@ -161,11 +174,11 @@ fun SpLetterDialog(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.monber8),
+                            Image(
+                                painter = painterResource(id = R.drawable.logobri2),
                                 contentDescription = "BRI Logo",
-                                tint = Color.Unspecified,
-                                modifier = Modifier.size(40.dp)
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.size(44.dp)
                             )
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -354,33 +367,62 @@ fun SpLetterDialog(
                         )
                     }
 
-                    // Tombol Kirim ke WA
+                    // Tombol Kirim ke WA (File PDF)
                     Button(
+                        enabled = !isGeneratingWaPdf,
                         onClick = {
-                            val message = SuratSpGenerator.generateWhatsAppText(
-                                customer = customer,
-                                spType = spType,
-                                customDate = currentDate
-                            )
-                            SuratSpGenerator.sendToWhatsApp(context, phone, message)
+                            if (isGeneratingWaPdf) return@Button
+                            isGeneratingWaPdf = true
+                            coroutineScope.launch {
+                                val pdfFile = withContext(Dispatchers.IO) {
+                                    SuratSpGenerator.generatePdfFile(
+                                        context = context,
+                                        customer = customer,
+                                        spType = spType,
+                                        customDate = currentDate
+                                    )
+                                }
+                                isGeneratingWaPdf = false
+                                if (pdfFile != null) {
+                                    val caption = "Yth. Bapak/Ibu ${customer.namaNasabah.uppercase()}, terlampir kami sampaikan ${spType.title} (${spType.code}) BRI Unit Katapang."
+                                    SuratSpGenerator.sendPdfToWhatsApp(
+                                        context = context,
+                                        targetPhone = phone,
+                                        pdfFile = pdfFile,
+                                        caption = caption
+                                    )
+                                } else {
+                                    Toast.makeText(context, "Gagal membuat file PDF surat", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32)),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).height(42.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_whatsapp),
-                            contentDescription = "Kirim WA",
-                            modifier = Modifier.size(16.dp),
-                            tint = Color.White
-                        )
+                        if (isGeneratingWaPdf) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_whatsapp),
+                                contentDescription = "Kirim WA PDF",
+                                modifier = Modifier.size(16.dp),
+                                tint = Color.White
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Kirim ke WA",
+                            text = if (isGeneratingWaPdf) "Menyiapkan PDF..." else "Kirim ke WA",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
