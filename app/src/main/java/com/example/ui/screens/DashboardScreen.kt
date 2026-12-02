@@ -4107,41 +4107,49 @@ fun DashboardScreen(
         val infoScrollState = rememberScrollState()
         val historyScrollState = rememberScrollState()
 
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { showDetailDialogForCustomer = null },
-            properties = androidx.compose.ui.window.DialogProperties(
-                usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false
-            )
+        LaunchedEffect(customer) {
+            keyboardController?.hide()
+        }
+
+        BackHandler(
+            enabled = !showContactMethodDialog && !showDialNumberDialog && !showSpLetterDialog
         ) {
-            val dialogView = androidx.compose.ui.platform.LocalView.current
-            val dialogWindow = (dialogView.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
-            androidx.compose.runtime.SideEffect {
-                dialogWindow?.let { w ->
-                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(w, false)
-                    w.setLayout(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                    w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS)
-                    @Suppress("DEPRECATION")
-                    w.statusBarColor = android.graphics.Color.TRANSPARENT
-                    @Suppress("DEPRECATION")
-                    w.navigationBarColor = android.graphics.Color.TRANSPARENT
-                    w.setDimAmount(0f)
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-                        val lp = w.attributes
-                        lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        w.attributes = lp
-                    }
-                    androidx.core.view.WindowInsetsControllerCompat(w, dialogView).apply {
-                        isAppearanceLightStatusBars = false
-                        isAppearanceLightNavigationBars = true
-                    }
+            if (showPrintMenu) {
+                showPrintMenu = false
+            } else {
+                showDetailDialogForCustomer = null
+            }
+        }
+
+        val activityView = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(activityView) {
+            var ctx: android.content.Context? = activityView.context
+            while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+                ctx = ctx.baseContext
+            }
+            val activityWindow = (ctx as? android.app.Activity)?.window
+            val controller = activityWindow?.let {
+                androidx.core.view.WindowInsetsControllerCompat(it, activityView)
+            }
+            val prevLightStatus = controller?.isAppearanceLightStatusBars
+            controller?.isAppearanceLightStatusBars = false
+            onDispose {
+                if (prevLightStatus != null) {
+                    controller.isAppearanceLightStatusBars = prevLightStatus
                 }
             }
+        }
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(120f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {}
+                )
+        ) {
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
@@ -4149,7 +4157,7 @@ fun DashboardScreen(
                 color = Color(0xFFF3F6FA)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // PINNED HEADER: Top Blue Wave Hero (extends behind status bar) + No HP 1/2 White Strip + Summary Strip + Tabs
+                    // PINNED HEADER: Top Blue Wave Hero (extends behind status bar) + No HP 1/2 + Summary Strip + Tabs
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             BriWaveHeaderBackground(
@@ -4163,7 +4171,7 @@ fun DashboardScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .statusBarsPadding()
+                                        .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                                         .padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -5107,155 +5115,163 @@ fun DashboardScreen(
                                             }
                                         }
 
-                                        // Baris 4 (3 kolom): No Simpanan 2 | Saldo 2 | TL Kunjungan (jika menu KUNJUNGAN)
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                DetailItemCol(label = "No Simpanan 2", value = saving2?.noRekening ?: "-", icon = Icons.Outlined.Savings)
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                DetailItemCol(label = "Saldo 2", value = if (saving2 != null) formatDoubleClean(saving2.saldo, formatter) else "-", icon = Icons.Outlined.AccountBalance)
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                if (selectedMenu == "KUNJUNGAN") {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.TaskAlt,
-                                                            contentDescription = null,
-                                                            tint = Color(0xFF005FAF),
-                                                            modifier = Modifier.size(12.dp)
-                                                        )
-                                                        Text(
-                                                            text = "TL Kunjungan",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
-                                                            color = Color(0xFF64748B),
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
+                                        val hasSaving2 = saving2 != null && saving2.noRekening.trim().let { it.isNotBlank() && it != "-" }
+                                        if (hasSaving2 || selectedMenu == "KUNJUNGAN") {
+                                            // Baris 4 (3 kolom): No Simpanan 2 | Saldo 2 | TL Kunjungan (jika menu KUNJUNGAN)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                if (hasSaving2) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        DetailItemCol(label = "No Simpanan 2", value = saving2!!.noRekening, icon = Icons.Outlined.Savings)
                                                     }
-                                                    Spacer(modifier = Modifier.height(3.dp))
-                                                    val dropdownOptions = listOf(
-                                                        "Bayar Lunas",
-                                                        "Bayar 1x angsuran",
-                                                        "Bayar Sebagian",
-                                                        "Janji Bayar",
-                                                        "Tidak Ditempat",
-                                                        "Pindah Alamat",
-                                                        "Meninggal Dunia"
-                                                    )
-                                                    val dropdownColors = mapOf(
-                                                        "Bayar Lunas" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
-                                                        "Bayar 1x angsuran" to Pair(Color(0xFFE0F2F1), Color(0xFF00695C)),
-                                                        "Bayar Sebagian" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0)),
-                                                        "Janji Bayar" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
-                                                        "Tidak Ditempat" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A)),
-                                                        "Pindah Alamat" to Pair(Color(0xFFE8EAF6), Color(0xFF283593)),
-                                                        "Meninggal Dunia" to Pair(Color(0xFFECEFF1), Color(0xFF37474F))
-                                                    )
-                                                    var dropdownExpanded by remember { mutableStateOf(false) }
-                                                    Box {
-                                                        val (bgOpt, txtOpt) = dropdownColors[kunjunganTindakLanjutVal] ?: Pair(Color(0xFFF1F5F9), Color(0xFF0F172A))
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        DetailItemCol(label = "Saldo 2", value = formatDoubleClean(saving2!!.saldo, formatter), icon = Icons.Outlined.AccountBalance)
+                                                    }
+                                                } else {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    if (selectedMenu == "KUNJUNGAN") {
                                                         Row(
-                                                            modifier = Modifier
-                                                                .fillMaxWidth()
-                                                                .background(bgOpt, shape = RoundedCornerShape(6.dp))
-                                                                .border(0.7.dp, Color(0xFFCBD5E1), shape = RoundedCornerShape(6.dp))
-                                                                .clickable { dropdownExpanded = true }
-                                                                .padding(horizontal = 6.dp, vertical = 4.dp),
                                                             verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.SpaceBetween
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                         ) {
-                                                            Text(
-                                                                text = if (kunjunganTindakLanjutVal.isBlank() || kunjunganTindakLanjutVal == "-") "Pilih..." else kunjunganTindakLanjutVal,
-                                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
-                                                                color = txtOpt,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier.weight(1f, fill = false)
-                                                            )
                                                             Icon(
-                                                                imageVector = if (dropdownExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                                                contentDescription = "Dropdown",
+                                                                imageVector = Icons.Outlined.TaskAlt,
+                                                                contentDescription = null,
                                                                 tint = Color(0xFF005FAF),
-                                                                modifier = Modifier.size(14.dp)
+                                                                modifier = Modifier.size(12.dp)
+                                                            )
+                                                            Text(
+                                                                text = "TL Kunjungan",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium),
+                                                                color = Color(0xFF64748B),
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
-
-                                                        androidx.compose.material3.DropdownMenu(
-                                                            expanded = dropdownExpanded,
-                                                            onDismissRequest = { dropdownExpanded = false },
-                                                            modifier = Modifier
-                                                                .width(150.dp)
-                                                                .background(Color.White)
-                                                        ) {
-                                                            Column(
+                                                        Spacer(modifier = Modifier.height(3.dp))
+                                                        val dropdownOptions = listOf(
+                                                            "Bayar Lunas",
+                                                            "Bayar 1x angsuran",
+                                                            "Bayar Sebagian",
+                                                            "Janji Bayar",
+                                                            "Tidak Ditempat",
+                                                            "Pindah Alamat",
+                                                            "Meninggal Dunia"
+                                                        )
+                                                        val dropdownColors = mapOf(
+                                                            "Bayar Lunas" to Pair(Color(0xFFE8F5E9), Color(0xFF2E7D32)),
+                                                            "Bayar 1x angsuran" to Pair(Color(0xFFE0F2F1), Color(0xFF00695C)),
+                                                            "Bayar Sebagian" to Pair(Color(0xFFE3F2FD), Color(0xFF1565C0)),
+                                                            "Janji Bayar" to Pair(Color(0xFFFFF3E0), Color(0xFFE65100)),
+                                                            "Tidak Ditempat" to Pair(Color(0xFFF3E5F5), Color(0xFF6A1B9A)),
+                                                            "Pindah Alamat" to Pair(Color(0xFFE8EAF6), Color(0xFF283593)),
+                                                            "Meninggal Dunia" to Pair(Color(0xFFECEFF1), Color(0xFF37474F))
+                                                        )
+                                                        var dropdownExpanded by remember { mutableStateOf(false) }
+                                                        Box {
+                                                            val (bgOpt, txtOpt) = dropdownColors[kunjunganTindakLanjutVal] ?: Pair(Color(0xFFF1F5F9), Color(0xFF0F172A))
+                                                            Row(
                                                                 modifier = Modifier
                                                                     .fillMaxWidth()
-                                                                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                                    .background(bgOpt, shape = RoundedCornerShape(6.dp))
+                                                                    .border(0.7.dp, Color(0xFFCBD5E1), shape = RoundedCornerShape(6.dp))
+                                                                    .clickable { dropdownExpanded = true }
+                                                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.SpaceBetween
                                                             ) {
-                                                                dropdownOptions.forEach { opt ->
-                                                                    val (_, txt) = dropdownColors[opt] ?: Pair(Color.White, Color.Black)
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .fillMaxWidth()
-                                                                            .height(28.dp)
-                                                                            .clip(RoundedCornerShape(4.dp))
-                                                                            .clickable {
-                                                                                viewModel.saveTindakLanjut(customer, opt, isKunjungan = true)
-                                                                                dropdownExpanded = false
-                                                                            }
-                                                                            .padding(horizontal = 8.dp),
-                                                                        contentAlignment = Alignment.CenterStart
-                                                                    ) {
-                                                                        Text(
-                                                                            text = opt,
-                                                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                                                fontWeight = FontWeight.Bold,
-                                                                                fontSize = 10.5.sp
-                                                                            ),
-                                                                            color = txt,
-                                                                            maxLines = 1,
-                                                                            overflow = TextOverflow.Ellipsis
-                                                                        )
+                                                                Text(
+                                                                    text = if (kunjunganTindakLanjutVal.isBlank() || kunjunganTindakLanjutVal == "-") "Pilih..." else kunjunganTindakLanjutVal,
+                                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold),
+                                                                    color = txtOpt,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                    modifier = Modifier.weight(1f, fill = false)
+                                                                )
+                                                                Icon(
+                                                                    imageVector = if (dropdownExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                                                    contentDescription = "Dropdown",
+                                                                    tint = Color(0xFF005FAF),
+                                                                    modifier = Modifier.size(14.dp)
+                                                                )
+                                                            }
+
+                                                            androidx.compose.material3.DropdownMenu(
+                                                                expanded = dropdownExpanded,
+                                                                onDismissRequest = { dropdownExpanded = false },
+                                                                modifier = Modifier
+                                                                    .width(150.dp)
+                                                                    .background(Color.White)
+                                                            ) {
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .fillMaxWidth()
+                                                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                                ) {
+                                                                    dropdownOptions.forEach { opt ->
+                                                                        val (_, txt) = dropdownColors[opt] ?: Pair(Color.White, Color.Black)
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .height(28.dp)
+                                                                                .clip(RoundedCornerShape(4.dp))
+                                                                                .clickable {
+                                                                                    viewModel.saveTindakLanjut(customer, opt, isKunjungan = true)
+                                                                                    dropdownExpanded = false
+                                                                                }
+                                                                                .padding(horizontal = 8.dp),
+                                                                            contentAlignment = Alignment.CenterStart
+                                                                        ) {
+                                                                            Text(
+                                                                                text = opt,
+                                                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                                                    fontWeight = FontWeight.Bold,
+                                                                                    fontSize = 10.5.sp
+                                                                                ),
+                                                                                color = txt,
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis
+                                                                            )
+                                                                        }
                                                                     }
-                                                                }
-                                                                if (kunjunganTindakLanjutVal.isNotBlank() && kunjunganTindakLanjutVal != "-") {
-                                                                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
-                                                                    Box(
-                                                                        modifier = Modifier
-                                                                            .fillMaxWidth()
-                                                                            .height(28.dp)
-                                                                            .clip(RoundedCornerShape(4.dp))
-                                                                            .clickable {
-                                                                                viewModel.deleteTindakLanjut(customer, isKunjungan = true)
-                                                                                dropdownExpanded = false
-                                                                            }
-                                                                            .padding(horizontal = 8.dp),
-                                                                        contentAlignment = Alignment.CenterStart
-                                                                    ) {
-                                                                        Text(
-                                                                            text = "Bersihkan",
-                                                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                                                fontWeight = FontWeight.Bold,
-                                                                                fontSize = 10.5.sp
-                                                                            ),
-                                                                            color = Color(0xFFC62828),
-                                                                            maxLines = 1,
-                                                                            overflow = TextOverflow.Ellipsis
-                                                                        )
+                                                                    if (kunjunganTindakLanjutVal.isNotBlank() && kunjunganTindakLanjutVal != "-") {
+                                                                        HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.6.dp)
+                                                                        Box(
+                                                                            modifier = Modifier
+                                                                                .fillMaxWidth()
+                                                                                .height(28.dp)
+                                                                                .clip(RoundedCornerShape(4.dp))
+                                                                                .clickable {
+                                                                                    viewModel.deleteTindakLanjut(customer, isKunjungan = true)
+                                                                                    dropdownExpanded = false
+                                                                                }
+                                                                                .padding(horizontal = 8.dp),
+                                                                            contentAlignment = Alignment.CenterStart
+                                                                        ) {
+                                                                            Text(
+                                                                                text = "Bersihkan",
+                                                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                                                    fontWeight = FontWeight.Bold,
+                                                                                    fontSize = 10.5.sp
+                                                                                ),
+                                                                                color = Color(0xFFC62828),
+                                                                                maxLines = 1,
+                                                                                overflow = TextOverflow.Ellipsis
+                                                                            )
+                                                                        }
                                                                     }
                                                                 }
                                                             }
                                                         }
+                                                    } else {
+                                                        Spacer(modifier = Modifier.fillMaxWidth())
                                                     }
-                                                } else {
-                                                    Spacer(modifier = Modifier.fillMaxWidth())
                                                 }
                                             }
                                         }
@@ -6132,12 +6148,15 @@ fun DashboardScreen(
                         color = Color.White,
                         shadowElevation = 8.dp
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                        ) {
                             HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .navigationBarsPadding()
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -6217,6 +6236,11 @@ fun DashboardScreen(
                                     )
                                 }
                             }
+                            Spacer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                            )
                         }
                     }
                 }
