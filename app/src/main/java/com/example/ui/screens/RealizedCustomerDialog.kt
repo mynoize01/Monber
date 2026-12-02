@@ -12,21 +12,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomerEntity
-import com.example.ui.components.AnimatedFadeSlideDialog
+import com.example.ui.components.AnimatedFullScreenOverlay
 import com.example.ui.components.LazyLoadingFooterRow
 import com.example.ui.components.rememberLazyPagedItems
 import java.text.NumberFormat
@@ -45,7 +46,8 @@ fun RealizedCustomersPopupDialog(
     items: List<RealizedCustomerItem>,
     onDismiss: () -> Unit,
     formatter: NumberFormat,
-    onCustomerClick: ((CustomerEntity) -> Unit)? = null
+    onCustomerClick: ((CustomerEntity) -> Unit)? = null,
+    backHandlerEnabled: Boolean = true
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filterStatus by remember { mutableStateOf("ALL") } // "ALL", "BARU", "SUPLESI"
@@ -90,32 +92,69 @@ fun RealizedCustomersPopupDialog(
 
     val horizontalScrollState = rememberScrollState()
 
-    AnimatedFadeSlideDialog(onDismiss = onDismiss) { requestDismiss ->
-        Card(
+    val activityView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(activityView) {
+        var ctx: android.content.Context? = activityView.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+            ctx = ctx.baseContext
+        }
+        val activityWindow = (ctx as? android.app.Activity)?.window
+        val controller = activityWindow?.let {
+            androidx.core.view.WindowInsetsControllerCompat(it, activityView)
+        }
+        val prevLightStatus = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            if (prevLightStatus != null) {
+                controller.isAppearanceLightStatusBars = prevLightStatus
+            }
+        }
+    }
+
+    AnimatedFullScreenOverlay(
+        onDismiss = onDismiss,
+        backHandlerEnabled = backHandlerEnabled
+    ) { requestDismiss ->
+        Surface(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.90f),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                .fillMaxSize()
+                .testTag("realized_customers_fullscreen"),
+            color = Color(0xFFF3F6FA)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header Bar Dialog (identical to Tucil / CustomerTablePopupDialog)
+                // Header Bar Full Screen (status bar edge-to-edge)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF00386B))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                    IconButton(
+                        onClick = requestDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("realized_table_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = Color.White
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
+                    ) {
                         Text(
                             text = "Nasabah Realisasi: ${cleanMantriNameOnly(mantriName)}",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
-                                fontSize = 13.5.sp
+                                fontSize = 14.5.sp
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -127,28 +166,19 @@ fun RealizedCustomersPopupDialog(
                                 color = Color(0xFFBBF7D0),
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp
-                            )
-                        )
-                    }
-
-                    IconButton(
-                        onClick = requestDismiss,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Tutup",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                // Search & Filter Status Chips (matching CustomerTablePopupDialog searchbar)
+                // Search & Filter Status Chips
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     BasicTextField(
@@ -238,7 +268,9 @@ fun RealizedCustomersPopupDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .imePadding()
+                        .padding(start = 10.dp, end = 10.dp, bottom = 10.dp)
                 ) {
                     if (filteredList.isEmpty()) {
                         Box(

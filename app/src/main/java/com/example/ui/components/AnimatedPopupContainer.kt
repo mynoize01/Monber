@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -120,5 +121,91 @@ fun AnimatedFadeSlideDialog(
                 content(requestDismiss)
             }
         }
+    }
+}
+
+/**
+ * Overlay layar penuh di dalam window Activity yang sama (bukan Dialog window terpisah),
+ * sehingga layer di atasnya (seperti Info Detail Debitur) tetap tampil di atas tabel.
+ */
+@Composable
+fun AnimatedFullScreenOverlay(
+    onDismiss: () -> Unit,
+    backHandlerEnabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable (requestDismiss: () -> Unit) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val initialSlidePx = remember(density) { with(density) { 40.dp.toPx() } }
+    val exitSlidePx = remember(density) { with(density) { 48.dp.toPx() } }
+
+    val contentAlpha = remember { Animatable(0f) }
+    val contentOffsetY = remember { Animatable(initialSlidePx) }
+    var isDismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        launch {
+            contentAlpha.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+            )
+        }
+        launch {
+            contentOffsetY.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val requestDismiss: () -> Unit = {
+        if (!isDismissing) {
+            isDismissing = true
+            coroutineScope.launch {
+                val fadeJob = launch {
+                    contentAlpha.animateTo(
+                        targetValue = 0f,
+                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                    )
+                }
+                val slideJob = launch {
+                    contentOffsetY.animateTo(
+                        targetValue = exitSlidePx,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+                    )
+                }
+                try {
+                    fadeJob.join()
+                    slideJob.join()
+                    onDismiss()
+                } catch (_: CancellationException) {
+                    // Overlay disposed externally
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = backHandlerEnabled && !isDismissing) {
+        requestDismiss()
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = contentAlpha.value
+                translationY = contentOffsetY.value
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {}
+            )
+    ) {
+        content(requestDismiss)
     }
 }

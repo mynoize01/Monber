@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -32,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomerEntity
 import com.example.data.model.desa
-import com.example.ui.components.AnimatedFadeSlideDialog
+import com.example.ui.components.AnimatedFullScreenOverlay
 import com.example.ui.viewmodel.CustomerViewModel
 import com.example.ui.viewmodel.MantriDetailData
 import com.example.ui.viewmodel.SortColumn
@@ -76,11 +77,23 @@ fun getMonthsBetweenDates(startDateStr: String, endDateStr: String): Int? {
     }
 }
 
+data class DashboardCustomerTableRequest(
+    val title: String,
+    val customers: List<CustomerEntity>
+)
+
+data class DashboardRealizedTableRequest(
+    val mantriName: String,
+    val items: List<RealizedCustomerItem>
+)
+
 @Composable
 fun DashboardUnitView(
     viewModel: CustomerViewModel,
     formatter: NumberFormat,
     onCustomerClick: (CustomerEntity) -> Unit,
+    onOpenCustomerTable: ((DashboardCustomerTableRequest) -> Unit)? = null,
+    onOpenRealizedTable: ((DashboardRealizedTableRequest) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dashboardPeriodSource by viewModel.dashboardPeriodSource.collectAsState()
@@ -114,7 +127,7 @@ fun DashboardUnitView(
     val collectionReportMap by viewModel.collectionReportMap.collectAsState()
     val allIntraAndEkstraCustomers by viewModel.allIntraAndEkstraCustomers.collectAsState()
 
-    // State untuk Popup Tabel Nasabah
+    // State untuk Popup Tabel Nasabah (fallback bila dipanggil tanpa host full-screen eksternal)
     var showCustomerPopup by remember { mutableStateOf(false) }
     var popupDialogTitle by remember { mutableStateOf("") }
     var popupDialogCustomers by remember { mutableStateOf<List<CustomerEntity>>(emptyList()) }
@@ -123,6 +136,16 @@ fun DashboardUnitView(
     var showRealizedPopup by remember { mutableStateOf(false) }
     var realizedPopupMantriName by remember { mutableStateOf("") }
     var realizedPopupItems by remember { mutableStateOf<List<RealizedCustomerItem>>(emptyList()) }
+
+    val openCustomerTable: (String, List<CustomerEntity>) -> Unit = { title, customers ->
+        if (onOpenCustomerTable != null) {
+            onOpenCustomerTable(DashboardCustomerTableRequest(title = title, customers = customers))
+        } else {
+            popupDialogTitle = title
+            popupDialogCustomers = customers
+            showCustomerPopup = true
+        }
+    }
 
     // State untuk Hide / Show bagian Segmen, Downgrade, Upgrade
     var isSegmenExpanded by remember { mutableStateOf(false) }
@@ -1003,9 +1026,7 @@ fun DashboardUnitView(
                         formatter = formatter,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            popupDialogTitle = "Daftar Nasabah Kolektabilitas SML 1"
-                            popupDialogCustomers = sml1List
-                            showCustomerPopup = true
+                            openCustomerTable("Daftar Nasabah Kolektabilitas SML 1", sml1List)
                         }
                     )
                     KolekDetailMiniCard(
@@ -1017,9 +1038,7 @@ fun DashboardUnitView(
                         formatter = formatter,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            popupDialogTitle = "Daftar Nasabah Kolektabilitas SML 2"
-                            popupDialogCustomers = sml2List
-                            showCustomerPopup = true
+                            openCustomerTable("Daftar Nasabah Kolektabilitas SML 2", sml2List)
                         }
                     )
                     KolekDetailMiniCard(
@@ -1031,9 +1050,7 @@ fun DashboardUnitView(
                         formatter = formatter,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            popupDialogTitle = "Daftar Nasabah Kolektabilitas SML 3"
-                            popupDialogCustomers = sml3List
-                            showCustomerPopup = true
+                            openCustomerTable("Daftar Nasabah Kolektabilitas SML 3", sml3List)
                         }
                     )
                 }
@@ -1052,9 +1069,7 @@ fun DashboardUnitView(
                         formatter = formatter,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            popupDialogTitle = "Daftar Nasabah Kolektabilitas Kurang Lancar"
-                            popupDialogCustomers = klList
-                            showCustomerPopup = true
+                            openCustomerTable("Daftar Nasabah Kolektabilitas Kurang Lancar", klList)
                         }
                     )
                     KolekDetailMiniCard(
@@ -1066,9 +1081,7 @@ fun DashboardUnitView(
                         formatter = formatter,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            popupDialogTitle = "Daftar Nasabah Kolektabilitas Diragukan"
-                            popupDialogCustomers = dList
-                            showCustomerPopup = true
+                            openCustomerTable("Daftar Nasabah Kolektabilitas Diragukan", dList)
                         }
                     )
                     KolekDetailMiniCard(
@@ -1080,9 +1093,7 @@ fun DashboardUnitView(
                         formatter = formatter,
                         modifier = Modifier.weight(1f),
                         onClick = {
-                            popupDialogTitle = "Daftar Nasabah Kolektabilitas Macet"
-                            popupDialogCustomers = mList
-                            showCustomerPopup = true
+                            openCustomerTable("Daftar Nasabah Kolektabilitas Macet", mList)
                         }
                     )
                 }
@@ -1175,9 +1186,7 @@ fun DashboardUnitView(
                                                 formatter = formatter,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
-                                                    popupDialogTitle = "Daftar Nasabah Segmen $segName"
-                                                    popupDialogCustomers = segList
-                                                    showCustomerPopup = true
+                                                    openCustomerTable("Daftar Nasabah Segmen $segName", segList)
                                                 }
                                             )
                                         }
@@ -1311,9 +1320,7 @@ fun DashboardUnitView(
                                                 formatter = formatter,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
-                                                    popupDialogTitle = "Daftar Nasabah Downgrade: $key"
-                                                    popupDialogCustomers = list
-                                                    showCustomerPopup = true
+                                                    openCustomerTable("Daftar Nasabah Downgrade: $key", list)
                                                 }
                                             )
                                         }
@@ -1346,9 +1353,7 @@ fun DashboardUnitView(
                                                 .weight(1f)
                                                 .testTag("card_nasabah_lunas"),
                                             onClick = {
-                                                popupDialogTitle = "Daftar Nasabah Lunas (${lunasData.size} Deb)"
-                                                popupDialogCustomers = lunasData
-                                                showCustomerPopup = true
+                                                openCustomerTable("Daftar Nasabah Lunas (${lunasData.size} Deb)", lunasData)
                                             }
                                         )
                                         KolekDetailMiniCard(
@@ -1362,9 +1367,7 @@ fun DashboardUnitView(
                                                 .weight(1f)
                                                 .testTag("card_nasabah_npl_lunas"),
                                             onClick = {
-                                                popupDialogTitle = "Daftar Nasabah NPL Lunas (${nplLunasData.size} Deb)"
-                                                popupDialogCustomers = nplLunasData
-                                                showCustomerPopup = true
+                                                openCustomerTable("Daftar Nasabah NPL Lunas (${nplLunasData.size} Deb)", nplLunasData)
                                             }
                                         )
                                         KolekDetailMiniCard(
@@ -1378,9 +1381,7 @@ fun DashboardUnitView(
                                                 .weight(1f)
                                                 .testTag("card_tunggakan_kurang_6bln"),
                                             onClick = {
-                                                popupDialogTitle = "Daftar Tunggakan < 6 Bulan (${tunggakanKurang6BlnData.size} Deb)"
-                                                popupDialogCustomers = tunggakanKurang6BlnData
-                                                showCustomerPopup = true
+                                                openCustomerTable("Daftar Tunggakan < 6 Bulan (${tunggakanKurang6BlnData.size} Deb)", tunggakanKurang6BlnData)
                                             }
                                         )
                                     }
@@ -1401,9 +1402,7 @@ fun DashboardUnitView(
                                                 .weight(1f)
                                                 .testTag("card_tukcil"),
                                             onClick = {
-                                                popupDialogTitle = "Daftar Nasabah Tukcil <100 rb (${tukcilData.size} Deb)"
-                                                popupDialogCustomers = tukcilData
-                                                showCustomerPopup = true
+                                                openCustomerTable("Daftar Nasabah Tukcil <100 rb (${tukcilData.size} Deb)", tukcilData)
                                             }
                                         )
                                         KolekDetailMiniCard(
@@ -1417,9 +1416,7 @@ fun DashboardUnitView(
                                                 .weight(1f)
                                                 .testTag("card_nasabah_dh_new"),
                                             onClick = {
-                                                popupDialogTitle = "Daftar Nasabah DH New (${dhNewData.size} Deb)"
-                                                popupDialogCustomers = dhNewData
-                                                showCustomerPopup = true
+                                                openCustomerTable("Daftar Nasabah DH New (${dhNewData.size} Deb)", dhNewData)
                                             }
                                         )
                                         Spacer(modifier = Modifier.weight(1f))
@@ -1551,9 +1548,7 @@ fun DashboardUnitView(
                                                 formatter = formatter,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
-                                                    popupDialogTitle = "Daftar Nasabah Upgrade: $key"
-                                                    popupDialogCustomers = list
-                                                    showCustomerPopup = true
+                                                    openCustomerTable("Daftar Nasabah Upgrade: $key", list)
                                                 }
                                             )
                                         }
@@ -1635,9 +1630,7 @@ fun DashboardUnitView(
                                                 formatter = formatter,
                                                 modifier = Modifier.weight(1f),
                                                 onClick = {
-                                                    popupDialogTitle = "Daftar Nasabah $label (${custList.size} Deb)"
-                                                    popupDialogCustomers = custList
-                                                    showCustomerPopup = true
+                                                    openCustomerTable("Daftar Nasabah $label (${custList.size} Deb)", custList)
                                                 }
                                             )
                                         }
@@ -1665,9 +1658,7 @@ fun DashboardUnitView(
                                             .weight(1f)
                                             .testTag("card_activity_today"),
                                         onClick = {
-                                            popupDialogTitle = "Daftar Nasabah Activity Today (${activityTodayData.size} Deb)"
-                                            popupDialogCustomers = activityTodayData
-                                            showCustomerPopup = true
+                                            openCustomerTable("Daftar Nasabah Activity Today (${activityTodayData.size} Deb)", activityTodayData)
                                         }
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
@@ -1909,9 +1900,13 @@ fun DashboardUnitView(
                             realisasiDeb = realisasiPair.second,
                             realizedItems = realizedItems,
                             onShowRealizedDialog = { name, items ->
-                                realizedPopupMantriName = name
-                                realizedPopupItems = items
-                                showRealizedPopup = true
+                                if (onOpenRealizedTable != null) {
+                                    onOpenRealizedTable(DashboardRealizedTableRequest(mantriName = name, items = items))
+                                } else {
+                                    realizedPopupMantriName = name
+                                    realizedPopupItems = items
+                                    showRealizedPopup = true
+                                }
                             },
                             dateBlnLalu = dateBln,
                             dateAkhirBulan = dateAkhir,
@@ -1927,7 +1922,7 @@ fun DashboardUnitView(
     }
     }
 
-    // Popup Tabel Nasabah (Tabel sama seperti pada Menu Monitoring)
+    // Fallback overlay lokal bila dipanggil tanpa host full-screen eksternal
     if (showCustomerPopup) {
         CustomerTablePopupDialog(
             title = popupDialogTitle,
@@ -1940,7 +1935,6 @@ fun DashboardUnitView(
         )
     }
 
-    // Popup Tabel Nasabah Realisasi (Net Disburs)
     if (showRealizedPopup) {
         RealizedCustomersPopupDialog(
             mantriName = realizedPopupMantriName,
@@ -3121,13 +3115,13 @@ fun CustomerTablePopupDialog(
     onCustomerClick: (CustomerEntity) -> Unit = {},
     formatter: NumberFormat,
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
-    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap(),
+    backHandlerEnabled: Boolean = true
 ) {
     val isActivityTodayPopup = title.contains("Activity Today", ignoreCase = true)
     var searchQuery by remember { mutableStateOf("") }
     var sortCol by remember { mutableStateOf(SortColumn.NAMA_NASABAH) }
     var sortDir by remember { mutableStateOf(SortDirection.ASC) }
-    var selectedCustomerForDetail by remember { mutableStateOf<CustomerEntity?>(null) }
 
     val targetMenuType = remember(customers) { customers.firstOrNull { it.menuType.isNotBlank() }?.menuType ?: "INTRAKOMP" }
 
@@ -3243,32 +3237,69 @@ fun CustomerTablePopupDialog(
         }
     }
 
-    AnimatedFadeSlideDialog(onDismiss = onDismiss) { requestDismiss ->
-        Card(
+    val activityView = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(activityView) {
+        var ctx: android.content.Context? = activityView.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) {
+            ctx = ctx.baseContext
+        }
+        val activityWindow = (ctx as? android.app.Activity)?.window
+        val controller = activityWindow?.let {
+            androidx.core.view.WindowInsetsControllerCompat(it, activityView)
+        }
+        val prevLightStatus = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = false
+        onDispose {
+            if (prevLightStatus != null) {
+                controller.isAppearanceLightStatusBars = prevLightStatus
+            }
+        }
+    }
+
+    AnimatedFullScreenOverlay(
+        onDismiss = onDismiss,
+        backHandlerEnabled = backHandlerEnabled
+    ) { requestDismiss ->
+        Surface(
             modifier = Modifier
-                .fillMaxWidth(0.96f)
-                .fillMaxHeight(0.90f),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+                .fillMaxSize()
+                .testTag("dashboard_customer_table_fullscreen"),
+            color = Color(0xFFF3F6FA)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header Bar Dialog
+                // Header Bar Full Screen (status bar edge-to-edge)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF00386B))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                        .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f, fill = false)) {
+                    IconButton(
+                        onClick = requestDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("customer_table_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali",
+                            tint = Color.White
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
+                    ) {
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White,
-                                fontSize = 13.5.sp
+                                fontSize = 14.5.sp
                             ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3281,21 +3312,11 @@ fun CustomerTablePopupDialog(
                                 "Total OS: Rp ${formatDouble(totalOs, formatter)} | $totalDeb Debitur"
                             },
                             style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.White.copy(alpha = 0.85f),
+                                color = Color.White.copy(alpha = 0.88f),
                                 fontSize = 11.sp
-                            )
-                        )
-                    }
-
-                    IconButton(
-                        onClick = requestDismiss,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Tutup",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -3304,7 +3325,8 @@ fun CustomerTablePopupDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     BasicTextField(
                         value = searchQuery,
@@ -3317,12 +3339,12 @@ fun CustomerTablePopupDialog(
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(33.dp),
+                            .height(34.dp),
                         decorationBox = { innerTextField ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color(0xFFEEF4FC), shape = RoundedCornerShape(16.dp))
+                                    .background(Color.White, shape = RoundedCornerShape(16.dp))
                                     .border(0.8.dp, Color(0xFFFFCCB0), shape = RoundedCornerShape(16.dp))
                                     .padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -3349,13 +3371,13 @@ fun CustomerTablePopupDialog(
                                 if (searchQuery.isNotEmpty()) {
                                     IconButton(
                                         onClick = { searchQuery = "" },
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.Clear,
                                             contentDescription = "Hapus",
                                             tint = Color(0xFF43474E),
-                                            modifier = Modifier.size(12.dp)
+                                            modifier = Modifier.size(14.dp)
                                         )
                                     }
                                 }
@@ -3369,6 +3391,8 @@ fun CustomerTablePopupDialog(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .imePadding()
                 ) {
                     if (filteredCustomers.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -3410,47 +3434,6 @@ fun CustomerTablePopupDialog(
             }
         }
     }
-
-    if (selectedCustomerForDetail != null) {
-        CustomerQuickDetailDialog(
-            customer = selectedCustomerForDetail!!,
-            onDismiss = { selectedCustomerForDetail = null },
-            formatter = formatter
-        )
-    }
-}
-
-@Composable
-fun CustomerQuickDetailDialog(
-    customer: CustomerEntity,
-    onDismiss: () -> Unit,
-    formatter: NumberFormat
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(customer.namaNasabah, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("No Rekening: ${customer.noRekening}", fontSize = 12.sp)
-                Text("CIF: ${customer.cif}", fontSize = 12.sp)
-                Text("Plafond: Rp ${formatDouble(customer.plafond, formatter)}", fontSize = 12.sp)
-                Text("OS Pinjaman: Rp ${formatDouble(customer.osPinjaman, formatter)}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text("Kolektabilitas: ${customer.kolek}", fontSize = 12.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
-                Text("Mantri: ${customer.namaMantri}", fontSize = 12.sp)
-                Text("Segmen: ${customer.segmen}", fontSize = 12.sp)
-                if (customer.alamat.isNotBlank()) {
-                    Text("Alamat: ${customer.alamat}", fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Tutup")
-            }
-        }
-    )
 }
 
 fun formatMomMtd(amount: Double): String {

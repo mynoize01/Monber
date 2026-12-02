@@ -651,8 +651,12 @@ fun DashboardScreen(
     if (activeBerandaListPage != null) {
         displayedBerandaListPage = activeBerandaListPage
     }
+    var activeDashboardCustomerTable by remember { mutableStateOf<DashboardCustomerTableRequest?>(null) }
+    var activeDashboardRealizedTable by remember { mutableStateOf<DashboardRealizedTableRequest?>(null) }
     BackHandler(
         enabled = activeBerandaListPage != null &&
+            activeDashboardCustomerTable == null &&
+            activeDashboardRealizedTable == null &&
             !showGlobalSearchPopup &&
             showDetailDialogForCustomer == null &&
             !showSettingsDialog &&
@@ -663,6 +667,8 @@ fun DashboardScreen(
     BackHandler(
         enabled = selectedBottomNav == "RENCANA" &&
             activeBerandaListPage == null &&
+            activeDashboardCustomerTable == null &&
+            activeDashboardRealizedTable == null &&
             !showGlobalSearchPopup &&
             showDetailDialogForCustomer == null &&
             !showSettingsDialog &&
@@ -1172,6 +1178,8 @@ fun DashboardScreen(
                                                         viewModel = viewModel,
                                                         formatter = formatter,
                                                         onCustomerClick = { showDetailDialogForCustomer = it },
+                                                        onOpenCustomerTable = { activeDashboardCustomerTable = it },
+                                                        onOpenRealizedTable = { activeDashboardRealizedTable = it },
                                                         modifier = Modifier.fillMaxSize()
                                                     )
                                                 } else {
@@ -2445,6 +2453,48 @@ fun DashboardScreen(
         }
     }
 
+    activeDashboardCustomerTable?.let { tableReq ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(60f)
+        ) {
+            CustomerTablePopupDialog(
+                title = tableReq.title,
+                customers = tableReq.customers,
+                onDismiss = { activeDashboardCustomerTable = null },
+                onCustomerClick = { showDetailDialogForCustomer = it },
+                formatter = formatter,
+                dailyDataMap = dailyDataMap,
+                collectionReportMap = collectionReportMap,
+                backHandlerEnabled = showDetailDialogForCustomer == null &&
+                    !showGlobalSearchPopup &&
+                    !showSettingsDialog &&
+                    !showLoginDialog
+            )
+        }
+    }
+
+    activeDashboardRealizedTable?.let { realizedReq ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(65f)
+        ) {
+            RealizedCustomersPopupDialog(
+                mantriName = realizedReq.mantriName,
+                items = realizedReq.items,
+                onDismiss = { activeDashboardRealizedTable = null },
+                formatter = formatter,
+                onCustomerClick = { showDetailDialogForCustomer = it },
+                backHandlerEnabled = showDetailDialogForCustomer == null &&
+                    !showGlobalSearchPopup &&
+                    !showSettingsDialog &&
+                    !showLoginDialog
+            )
+        }
+    }
+
     if (showSimpananFilterBottomSheet) {
         val simpananSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val simpananSheetScope = rememberCoroutineScope()
@@ -2881,8 +2931,9 @@ fun DashboardScreen(
                 onDismissRequest = onDismiss,
                 properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
             ) {
-                Surface(modifier = Modifier.fillMaxSize().padding(8.dp), color = MaterialTheme.colorScheme.surface) {
-                    Column(modifier = Modifier.padding(8.dp).verticalScroll(rememberScrollState())) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                    Column(modifier = Modifier.fillMaxSize().padding(12.dp).verticalScroll(rememberScrollState())) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Dashboard INTRAKOMP", style = MaterialTheme.typography.titleMedium, fontSize = 14.sp)
                             IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) { Icon(Icons.Default.Close, "Tutup", modifier = Modifier.size(16.dp)) }
@@ -3668,16 +3719,17 @@ fun DashboardScreen(
                             }
                         }
                     }
-                }
-            }
 
-            showDetailRealizedPopup?.let { (mName, items) ->
-                RealizedCustomersPopupDialog(
-                    mantriName = mName,
-                    items = items,
-                    onDismiss = { showDetailRealizedPopup = null },
-                    formatter = formatter
-                )
+                    showDetailRealizedPopup?.let { (mName, items) ->
+                        RealizedCustomersPopupDialog(
+                            mantriName = mName,
+                            items = items,
+                            onDismiss = { showDetailRealizedPopup = null },
+                            formatter = formatter
+                        )
+                    }
+                    }
+                }
             }
         }
         DetailUnitDashboard(
