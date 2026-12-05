@@ -806,7 +806,7 @@ object AppUpdateManager {
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Pembaruan MonBer Tersedia (${release.tagName})")
+            .setContentTitle("Pembaruan MonBer Tersedia ${release.tagName}")
             .setContentText("Versi baru ${release.versionName} siap diunduh dan diinstal.")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
@@ -868,7 +868,7 @@ object AppUpdateManager {
             )
             val updatedNotif = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("MonBer Diperbarui (v${BuildConfig.VERSION_NAME})")
+                .setContentTitle("MonBer Diperbarui v${BuildConfig.VERSION_NAME}")
                 .setContentText(
                     if (started) "Pembaruan selesai. Ketuk untuk membuka aplikasi."
                     else "Pembaruan berhasil dipasang. Ketuk untuk membuka MonBer."

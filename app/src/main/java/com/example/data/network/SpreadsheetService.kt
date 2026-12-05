@@ -870,16 +870,22 @@ object SpreadsheetService {
         url: String?,
         offlineContent: String? = null
     ): Map<String, String> {
-        return fetchLw321MonthlyKolekAndTunggakanMaps(url, offlineContent).first
+        return fetchLw321MonthlyKolekAndTunggakanMaps(url, offlineContent).kolekMap
     }
 
+    data class MonthlyLw321Maps(
+        val kolekMap: Map<String, String> = emptyMap(),
+        val tunggakanMap: Map<String, Double> = emptyMap(),
+        val osMap: Map<String, Double> = emptyMap()
+    )
+
     /**
-     * Stream multiple months (1..12) of LW321 Kolek & Tunggakan maps concurrently via Flow + Semaphore-bounded Deferred tasks.
+     * Stream multiple months (1..12) of LW321 Kolek, Tunggakan, and OS (Bakidebet) maps concurrently via Flow + Semaphore-bounded Deferred tasks.
      */
     fun fetchMonthlyKolekStream(
         monthSources: Map<Int, Pair<String?, String?>>,
         concurrency: Int = 4
-    ): Flow<Pair<Int, Pair<Map<String, String>, Map<String, Double>>>> = channelFlow {
+    ): Flow<Pair<Int, MonthlyLw321Maps>> = channelFlow {
         val semaphore = Semaphore(concurrency)
         monthSources.entries.sortedBy { it.key }.forEach { (month, source) ->
             val (url, offlineContent) = source
@@ -895,26 +901,27 @@ object SpreadsheetService {
     }.flowOn(Dispatchers.IO)
 
     /**
-     * Fetch both Kolek map and Total Tunggakan map per customer (NoRekening and CIF) from LW321 spreadsheet.
+     * Fetch Kolek, Total Tunggakan, and OS (Bakidebet) maps per customer (NoRekening and CIF) from LW321 spreadsheet.
      */
     suspend fun fetchLw321MonthlyKolekAndTunggakanMaps(
         url: String?,
         offlineContent: String? = null
-    ): Pair<Map<String, String>, Map<String, Double>> {
-        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return emptyMap<String, String>() to emptyMap()
+    ): MonthlyLw321Maps {
+        if (offlineContent.isNullOrBlank() && url.isNullOrBlank()) return MonthlyLw321Maps()
         return try {
             val bodyString = if (!offlineContent.isNullOrBlank()) {
                 offlineContent
             } else {
                 downloadSpreadsheetCsv(url!!)
             }
-            if (bodyString.isBlank()) return emptyMap<String, String>() to emptyMap()
+            if (bodyString.isBlank()) return MonthlyLw321Maps()
 
             withContext(Dispatchers.Default) {
                 val kolekResult = mutableMapOf<String, String>()
                 val tunggakanResult = mutableMapOf<String, Double>()
+                val osResult = mutableMapOf<String, Double>()
                 val lines = bodyString.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.isEmpty()) return@withContext kolekResult to tunggakanResult
+                if (lines.isEmpty()) return@withContext MonthlyLw321Maps(kolekResult, tunggakanResult, osResult)
 
             var lineDelim = ","
             val sample = lines.take(20)
@@ -924,6 +931,7 @@ object SpreadsheetService {
 
             var kIdx = -1
             var cifIdx = -1
+            var osIdx = -1
             var wIdx = -1
             var xIdx = -1
             var yIdx = -1
@@ -955,11 +963,15 @@ object SpreadsheetService {
                     if (directKolekIdx == -1 && (col == "kolek" || col == "kol" || col.contains("kolektibilitas") || col.contains("dpk123"))) {
                         directKolekIdx = ci
                     }
-                    if (wIdx == -1 && col == "lancar") wIdx = ci
-                    if (xIdx == -1 && (col == "dpk" || col == "sml")) xIdx = ci
-                    if (yIdx == -1 && (col == "kl" || col.contains("kurang"))) yIdx = ci
-                    if (zIdx == -1 && (col == "d" || col.contains("diragukan"))) zIdx = ci
-                    if (aaIdx == -1 && (col == "m" || col.contains("macet"))) aaIdx = ci
+                    if (osIdx == -1 && !combined.contains("awal pokok") && !combined.contains("setor") &&
+                        (combined.contains("sisa pokok") || combined.contains("sisa_pokok") || combined.contains("baki debet") || combined.contains("bakidebet") || col == "os" || combined.contains("os pinjaman") || combined.contains("outstanding") || combined.contains("baki"))) {
+                        osIdx = ci
+                    }
+                    if (wIdx == -1 && (col == "lancar" || combined.contains("kolektibilitas lancar") || col.contains("w4"))) wIdx = ci
+                    if (xIdx == -1 && (col == "dpk" || col == "sml" || combined.contains("kolektibilitas dpk") || col.contains("x4"))) xIdx = ci
+                    if (yIdx == -1 && (col == "kl" || col.contains("kurang") || combined.contains("kolektibilitas kurang lancar") || col.contains("y4"))) yIdx = ci
+                    if (zIdx == -1 && (col == "d" || col.contains("diragukan") || combined.contains("kolektibilitas diragukan") || col.contains("z4"))) zIdx = ci
+                    if (aaIdx == -1 && (col == "m" || col.contains("macet") || combined.contains("kolektibilitas macet") || col.contains("aa4"))) aaIdx = ci
 
                     if (tgkPokokIdx == -1 && (combined.contains("tunggakan pokok") || combined.contains("tgk pokok") || combined.contains("tunggakan_pokok") || combined.contains("tgk. pokok"))) {
                         tgkPokokIdx = ci
@@ -976,7 +988,7 @@ object SpreadsheetService {
                     }
                 }
                 if (kIdx != -1) {
-                    // Check immediate sub-header row if tunggakan sub-columns were split across two rows
+                    // Check immediate sub-header row if tunggakan/OS sub-columns were split across two rows
                     if (tgkPokokIdx == -1 && tgkBungaIdx == -1 && pinaltyIdx == -1 && totalTgkIdx == -1 && i + 1 < lines.size) {
                         val nextCols = splitCsvLine(lines[i + 1], lineDelim).map { it.trim().lowercase() }
                         var matchedSubHeader = false
@@ -984,6 +996,16 @@ object SpreadsheetService {
                             val sub = nextCols[ci]
                             val parent = cols.getOrNull(ci).orEmpty()
                             val combined = if (parent.isNotBlank()) "$parent $sub" else sub
+                            if (osIdx == -1 && !combined.contains("awal pokok") && !combined.contains("setor") &&
+                                (combined.contains("sisa pokok") || combined.contains("sisa_pokok") || combined.contains("baki debet") || combined.contains("bakidebet") || sub == "os" || combined.contains("os pinjaman") || combined.contains("outstanding") || combined.contains("baki"))) {
+                                osIdx = ci
+                                matchedSubHeader = true
+                            }
+                            if (wIdx == -1 && (sub == "lancar" || combined.contains("kolektibilitas lancar") || sub.contains("w4"))) { wIdx = ci; matchedSubHeader = true }
+                            if (xIdx == -1 && (sub == "dpk" || sub == "sml" || combined.contains("kolektibilitas dpk") || sub.contains("x4"))) { xIdx = ci; matchedSubHeader = true }
+                            if (yIdx == -1 && (sub == "kl" || sub.contains("kurang") || combined.contains("kolektibilitas kurang lancar") || sub.contains("y4"))) { yIdx = ci; matchedSubHeader = true }
+                            if (zIdx == -1 && (sub == "d" || sub.contains("diragukan") || combined.contains("kolektibilitas diragukan") || sub.contains("z4"))) { zIdx = ci; matchedSubHeader = true }
+                            if (aaIdx == -1 && (sub == "m" || sub.contains("macet") || combined.contains("kolektibilitas macet") || sub.contains("aa4"))) { aaIdx = ci; matchedSubHeader = true }
                             if (tgkPokokIdx == -1 && (combined.contains("tunggakan pokok") || combined.contains("tgk pokok") || combined.contains("tunggakan_pokok"))) {
                                 tgkPokokIdx = ci
                                 matchedSubHeader = true
@@ -1029,17 +1051,21 @@ object SpreadsheetService {
                 val rawCif = if (cifIdx >= 0 && cifIdx < cols.size) cols[cifIdx].trim() else ""
                 if (rawRek.isBlank() && rawCif.isBlank()) continue
 
+                val wVal = if (wIdx in cols.indices) parseFormattedDouble(cols[wIdx]) else 0.0
+                val xVal = if (xIdx in cols.indices) parseFormattedDouble(cols[xIdx]) else 0.0
+                val yVal = if (yIdx in cols.indices) parseFormattedDouble(cols[yIdx]) else 0.0
+                val zVal = if (zIdx in cols.indices) parseFormattedDouble(cols[zIdx]) else 0.0
+                val aaVal = if (aaIdx in cols.indices) parseFormattedDouble(cols[aaIdx]) else 0.0
+                val bucketOs = wVal + xVal + yVal + zVal + aaVal
+                val explicitOs = if (osIdx != -1 && osIdx < cols.size) parseFormattedDouble(cols[osIdx]) else 0.0
+                val rowOs = if (bucketOs > 0.0) bucketOs else explicitOs
+                val hasOsData = (osIdx != -1 && osIdx < cols.size) || wIdx < cols.size || xIdx < cols.size || yIdx < cols.size || zIdx < cols.size || aaIdx < cols.size
+
                 var kol = ""
                 if (directKolekIdx != -1 && directKolekIdx < cols.size) {
                     kol = cols[directKolekIdx].trim()
                 }
                 if (kol.isBlank()) {
-                    val wVal = if (wIdx < cols.size) parseFormattedDouble(cols[wIdx]) else 0.0
-                    val xVal = if (xIdx < cols.size) parseFormattedDouble(cols[xIdx]) else 0.0
-                    val yVal = if (yIdx < cols.size) parseFormattedDouble(cols[yIdx]) else 0.0
-                    val zVal = if (zIdx < cols.size) parseFormattedDouble(cols[zIdx]) else 0.0
-                    val aaVal = if (aaIdx < cols.size) parseFormattedDouble(cols[aaIdx]) else 0.0
-
                     kol = when {
                         aaVal > 1.0 -> "5"
                         zVal > 1.0 -> "4"
@@ -1059,6 +1085,7 @@ object SpreadsheetService {
                 }
 
                 val cleanRek = rawRek.filter { it.isDigit() }
+                val noZeroRek = cleanRek.trimStart('0')
                 val cleanCif = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
                 val formattedRek = formatRekening15(rawRek)
 
@@ -1066,10 +1093,23 @@ object SpreadsheetService {
                     if (cleanRek.isNotBlank()) {
                         kolekResult[cleanRek] = kol
                         kolekResult[formattedRek] = kol
+                        if (noZeroRek.isNotBlank()) kolekResult.putIfAbsent(noZeroRek, kol)
                     }
                     if (cleanCif.isNotBlank()) {
                         kolekResult[cleanCif] = kol
                         kolekResult["CIF-$cleanCif"] = kol
+                    }
+                }
+
+                if (hasOsData && (cleanRek.isNotBlank() || cleanCif.isNotBlank())) {
+                    if (cleanRek.isNotBlank()) {
+                        osResult[cleanRek] = rowOs
+                        osResult[formattedRek] = rowOs
+                        if (noZeroRek.isNotBlank()) osResult.putIfAbsent(noZeroRek, rowOs)
+                    }
+                    if (cleanCif.isNotBlank()) {
+                        osResult[cleanCif] = rowOs
+                        osResult["CIF-$cleanCif"] = rowOs
                     }
                 }
 
@@ -1084,6 +1124,7 @@ object SpreadsheetService {
                     if (cleanRek.isNotBlank()) {
                         tunggakanResult[cleanRek] = totalTgk
                         tunggakanResult[formattedRek] = totalTgk
+                        if (noZeroRek.isNotBlank()) tunggakanResult.putIfAbsent(noZeroRek, totalTgk)
                     }
                     if (cleanCif.isNotBlank()) {
                         tunggakanResult[cleanCif] = totalTgk
@@ -1091,12 +1132,12 @@ object SpreadsheetService {
                     }
                 }
             }
-            kolekResult to tunggakanResult
+            MonthlyLw321Maps(kolekResult, tunggakanResult, osResult)
         }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e(TAG, "Error fetching LW321 monthly kolek & tunggakan maps", e)
-            emptyMap<String, String>() to emptyMap()
+            Log.e(TAG, "Error fetching LW321 monthly kolek, tunggakan & OS maps", e)
+            MonthlyLw321Maps()
         }
     }
 

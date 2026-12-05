@@ -107,6 +107,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -126,7 +127,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -2833,233 +2836,408 @@ private fun RealisasiBarChartContent(
         if (totalRealisasi > 0.0) (totalNetDisburs / totalRealisasi) * 100.0 else 0.0
     }
 
+    val validPoints = remember(points) { points.filter { it.hasData || it.realisasi > 0.0 } }
+    val avgRealisasi = remember(points) {
+        val nonZero = points.filter { it.realisasi > 0.0 }
+        if (nonZero.isNotEmpty()) nonZero.sumOf { it.realisasi } / nonZero.size.toDouble() else 0.0
+    }
+
+    // Active month for highlight & MoM comparison (explicitly tapped or latest valid month)
+    val activeIdx = remember(points, selectedMonthIndex) {
+        if (selectedMonthIndex in points.indices) {
+            selectedMonthIndex
+        } else {
+            points.indexOfLast { it.hasData || it.realisasi > 0.0 }
+        }
+    }
+    val momPct = remember(points, activeIdx) {
+        if (activeIdx <= 0) null
+        else {
+            val curr = points.getOrNull(activeIdx)
+            val prev = (activeIdx - 1 downTo 0).firstNotNullOfOrNull { idx ->
+                points[idx].takeIf { it.realisasi > 0.0 }
+            }
+            if (curr != null && prev != null && prev.realisasi > 0.0) {
+                ((curr.realisasi - prev.realisasi) / prev.realisasi) * 100.0
+            } else null
+        }
+    }
+
+    val positiveMaxRaw = remember(points, avgRealisasi) {
+        maxOf(
+            points.maxOfOrNull { it.realisasi.coerceAtLeast(0.0) } ?: 0.0,
+            points.maxOfOrNull { it.netDisburs.coerceAtLeast(0.0) } ?: 0.0,
+            avgRealisasi
+        )
+    }
+    val negativeMinRaw = remember(points) {
+        points.minOfOrNull { it.netDisburs }?.takeIf { it < -1.0 } ?: 0.0
+    }
+    val hasNegativeNet = negativeMinRaw < -1.0
+    val hasAnyNegativeMonth = remember(points) { points.any { it.netDisburs < -1.0 } }
+
+    val yMax = remember(positiveMaxRaw) {
+        if (positiveMaxRaw <= 0.0) 1.0 else niceChartCeiling(positiveMaxRaw * 1.18)
+    }
+    val yMin = remember(negativeMinRaw, hasNegativeNet) {
+        if (!hasNegativeNet) 0.0 else -niceChartCeiling(abs(negativeMinRaw) * 1.18)
+    }
+    val ySpan = (yMax - yMin).coerceAtLeast(1.0)
+
+    val textMeasurer = rememberTextMeasurer()
+
     var chartAnimationKey by remember { mutableIntStateOf(0) }
     LaunchedEffect(selectedPeriodMonths, scopeLabel, points.size) {
         chartAnimationKey++
     }
-    val barGrowthProgress by animateFloatAsState(
+    val chartProgress by animateFloatAsState(
         targetValue = if (chartAnimationKey >= 0) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "realisasi_bar_growth"
+        label = "realisasi_combo_growth"
     )
+
+    val barTopColor = Color(0xFFE0F2FE)
+    val barBottomColor = Color(0xFF60A5FA)
+    val curveEmerald = Color(0xFF34D399)
+    val curveEmeraldLight = Color(0xFFA7F3D0)
+    val negativeCoral = Color(0xFFFB7185)
+    val negativeCoralLight = Color(0xFFFECDD3)
+    val avgGoldColor = Color(0xFFFDE68A)
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-
-                // Borderless Top Metrics: Realisasi (kiri) & Netdisburse (kanan) sejajar secara horizontal
-                // Info debitur dan % dari Realisasi berada di sebelah kanan info angkanya
+        // Top Metrics: Realisasi (kiri) + Netdisburse (kanan)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("chart_metric_realisasi"),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("chart_metric_realisasi"),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 10.dp, height = 7.dp)
-                                    .background(Color(0xFFBAE6FD).copy(alpha = 0.50f), RoundedCornerShape(999.dp))
-                                    .border(0.8.dp, Color.White.copy(alpha = 0.65f), RoundedCornerShape(999.dp))
-                            )
-                            Text(
-                                text = "Realisasi",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.88f),
-                                maxLines = 1
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val realText = formatFullIdr(totalRealisasi, formatter)
-                            Text(
-                                text = realText,
-                                fontSize = adaptiveOsFontSize(realText, maxSp = 11.4f),
-                                letterSpacing = (-0.3).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color.White.copy(alpha = 0.14f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = "Debitur",
-                                        tint = Color(0xFFBAE6FD),
-                                        modifier = Modifier.size(9.dp)
-                                    )
-                                    Text(
-                                        text = "${formatter.format(totalDeb)} Deb",
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFE0F2FE),
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-
+                    // Mini vertical bar icon matching Combo Bar
                     Box(
                         modifier = Modifier
-                            .width(1.dp)
-                            .height(34.dp)
-                            .background(Color.White.copy(alpha = 0.18f))
+                            .size(width = 8.dp, height = 10.dp)
+                            .background(
+                                Brush.verticalGradient(listOf(barTopColor, barBottomColor)),
+                                RoundedCornerShape(topStart = 2.5.dp, topEnd = 2.5.dp, bottomStart = 1.dp, bottomEnd = 1.dp)
+                            )
                     )
-
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("chart_metric_netdisburs"),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    Text(
+                        text = "Realisasi",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1
+                    )
+                    if (momPct != null) {
+                        val isUp = momPct >= 0.0
+                        val sign = if (isUp) "+" else ""
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isUp) Color(0xFF10B981).copy(alpha = 0.24f) else Color(0xFFFB7185).copy(alpha = 0.26f)
+                        ) {
+                            Text(
+                                text = "$sign${String.format(Locale.US, "%.1f", momPct)}%",
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isUp) curveEmeraldLight else negativeCoralLight,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val realText = formatFullIdr(totalRealisasi, formatter)
+                    Text(
+                        text = realText,
+                        fontSize = adaptiveOsFontSize(realText, maxSp = 11.4f),
+                        letterSpacing = (-0.3).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.White.copy(alpha = 0.14f)
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(width = 10.dp, height = 7.dp)
-                                    .background(Color(0xFF34D399), RoundedCornerShape(999.dp))
+                            Icon(
+                                imageVector = Icons.Default.Person,
+                                contentDescription = "Debitur",
+                                tint = Color(0xFFBAE6FD),
+                                modifier = Modifier.size(9.dp)
                             )
                             Text(
-                                text = "Netdisburse",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.88f),
+                                text = "${formatter.format(totalDeb)} Deb",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFE0F2FE),
                                 maxLines = 1
                             )
                         }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val netText = formatSignedFullIdr(totalNetDisburs, formatter)
-                            Text(
-                                text = netText,
-                                fontSize = adaptiveOsFontSize(netText, maxSp = 11.4f),
-                                letterSpacing = (-0.3).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFA7F3D0),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = Color(0xFF10B981).copy(alpha = 0.22f)
-                            ) {
-                                Text(
-                                    text = "${String.format(Locale.US, "%.1f", netRatioPct)}%",
-                                    fontSize = 8.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFA7F3D0),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
-                                )
-                            }
-                        }
                     }
                 }
+            }
 
-                // Selected Month Inspection Tooltip (on tap)
-                val inspectedPoint = points.getOrNull(selectedMonthIndex)
-                AnimatedVisibility(
-                    visible = inspectedPoint != null,
-                    enter = expandVertically(
-                        expandFrom = Alignment.Top,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                    ),
-                    exit = shrinkVertically(
-                        shrinkTowards = Alignment.Top,
-                        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                    )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(34.dp)
+                    .background(Color.White.copy(alpha = 0.18f))
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("chart_metric_netdisburs"),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    inspectedPoint?.let { pt ->
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.Black.copy(alpha = 0.24f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .then(
-                                    if (pt.hasData) {
-                                        Modifier
-                                            .clickable { onOpenMonthCustomers(pt) }
-                                            .testTag("chart_popup_view_debtors_btn")
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = if (pt.hasData) {
-                                        "${pt.fullLabel} (${formatter.format(pt.debtors)} Debitur): Realisasi ${formatFullIdr(pt.realisasi, formatter)} • Netdisburs ${formatSignedFullIdr(pt.netDisburs, formatter)}"
-                                    } else {
-                                        "${pt.fullLabel}: Belum ada realisasi tercatat"
-                                    },
-                                    fontSize = 9.5.sp,
-                                    lineHeight = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
-                                    textAlign = if (pt.hasData) TextAlign.Start else TextAlign.Center,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                if (pt.hasData) {
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Lihat daftar debitur",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
+                    // Mini curve-node icon matching Combo Line
+                    val netColor = if (totalNetDisburs < -0.5) negativeCoral else curveEmerald
+                    Canvas(modifier = Modifier.size(width = 13.dp, height = 9.dp)) {
+                        val cy = size.height * 0.5f
+                        drawLine(
+                            color = netColor,
+                            start = Offset(0f, cy),
+                            end = Offset(size.width, cy),
+                            strokeWidth = 1.8.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                        drawCircle(
+                            color = netColor,
+                            radius = 2.8.dp.toPx(),
+                            center = Offset(size.width * 0.5f, cy)
+                        )
+                        drawCircle(
+                            color = Color(0xFF0051B0),
+                            radius = 1.2.dp.toPx(),
+                            center = Offset(size.width * 0.5f, cy)
+                        )
+                    }
+                    Text(
+                        text = "Netdisburse",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.88f),
+                        maxLines = 1
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val isTotalNeg = totalNetDisburs < -0.5
+                    val netText = formatSignedFullIdr(totalNetDisburs, formatter)
+                    Text(
+                        text = netText,
+                        fontSize = adaptiveOsFontSize(netText, maxSp = 11.4f),
+                        letterSpacing = (-0.3).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isTotalNeg) negativeCoralLight else curveEmeraldLight,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (isTotalNeg) negativeCoral.copy(alpha = 0.25f) else Color(0xFF10B981).copy(alpha = 0.22f)
+                    ) {
+                        Text(
+                            text = "${String.format(Locale.US, "%.1f", netRatioPct)}%",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isTotalNeg) negativeCoralLight else curveEmeraldLight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                        )
                     }
                 }
+            }
+        }
 
-                // Rounded Layered Bar Chart Canvas:
-                // Realisasi rendered BEHIND (shadow/backdrop) and Netdisburse rendered IN FRONT
-                Box(
+        // Selected Month Inspection Tooltip (on tap)
+        val inspectedPoint = points.getOrNull(selectedMonthIndex)
+        AnimatedVisibility(
+            visible = inspectedPoint != null,
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            )
+        ) {
+            inspectedPoint?.let { pt ->
+                val isPtNeg = pt.netDisburs < -0.5
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.24f),
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (isPtNeg) negativeCoral.copy(alpha = 0.50f) else Color.White.copy(alpha = 0.16f)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(108.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .then(
+                            if (pt.hasData) {
+                                Modifier
+                                    .clickable { onOpenMonthCustomers(pt) }
+                                    .testTag("chart_popup_view_debtors_btn")
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (pt.hasData) {
+                                "${pt.fullLabel} (${formatter.format(pt.debtors)} Deb): Realisasi ${formatFullIdr(pt.realisasi, formatter)} • Netdisburse ${formatSignedFullIdr(pt.netDisburs, formatter)}"
+                            } else {
+                                "${pt.fullLabel}: Belum ada realisasi tercatat"
+                            },
+                            fontSize = 9.5.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            textAlign = if (pt.hasData) TextAlign.Start else TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (pt.hasData) {
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Lihat daftar debitur",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (validPoints.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(126.dp)
+                    .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Belum ada data realisasi tercatat untuk periode ini.",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        } else {
+            val yAxisWidth = 38.dp
+            val yAxisGap = 4.dp
+
+            // Combo Bar (Realisasi) + Smooth Curve Line (Netdisburse) with Y-Axis Scale & Dashed Avg Line
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(132.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Y-Axis Scale Canvas (aligned pixel-for-pixel with horizontal gridlines & zero baseline)
+                Canvas(
+                    modifier = Modifier
+                        .width(yAxisWidth)
+                        .fillMaxHeight()
+                ) {
+                    val topPad = 18.dp.toPx()
+                    val bottomPad = 8.dp.toPx()
+                    val chartH = (size.height - topPad - bottomPad).coerceAtLeast(16f)
+
+                    fun yAt(v: Double): Float {
+                        val ratio = ((yMax - v) / ySpan).toFloat().coerceIn(0f, 1f)
+                        return topPad + ratio * chartH
+                    }
+
+                    val tickStyle = TextStyle(
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.72f)
+                    )
+                    val zeroStyle = TextStyle(
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.90f)
+                    )
+
+                    val ticks = if (hasNegativeNet) {
+                        listOf(yMax to false, 0.0 to true, yMin to false)
+                    } else {
+                        listOf(yMax to false, yMax * 0.5 to false, 0.0 to true)
+                    }
+
+                    ticks.forEach { (tickVal, isZero) ->
+                        val label = if (isZero) "0" else formatCompactIdr(tickVal)
+                        val measured = textMeasurer.measure(
+                            text = label,
+                            style = if (isZero) zeroStyle else tickStyle
+                        )
+                        val ty = (yAt(tickVal) - measured.size.height * 0.5f)
+                            .coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
+                        val tx = (size.width - measured.size.width - 2.dp.toPx()).coerceAtLeast(0f)
+                        drawText(
+                            textLayoutResult = measured,
+                            topLeft = Offset(tx, ty)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(yAxisGap))
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
                         .testTag("beranda_realisasi_bar_chart")
                         .pointerInput(points) {
                             detectTapGestures { offset ->
@@ -3076,148 +3254,429 @@ private fun RealisasiBarChartContent(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = size.width
                         val h = size.height
-                        val topPad = 8.dp.toPx()
-                        val bottomPad = 4.dp.toPx()
-                        val chartH = (h - topPad - bottomPad).coerceAtLeast(12f)
-                        val count = points.size.coerceAtLeast(1)
+                        val topPad = 18.dp.toPx()
+                        val bottomPad = 8.dp.toPx()
                         val leftPad = 4.dp.toPx()
                         val rightPad = 4.dp.toPx()
-                        val plotW = (w - leftPad - rightPad).coerceAtLeast(12f)
+                        val chartH = (h - topPad - bottomPad).coerceAtLeast(16f)
+                        val plotW = (w - leftPad - rightPad).coerceAtLeast(16f)
+                        val count = points.size.coerceAtLeast(1)
                         val slotW = plotW / count.toFloat()
-                        val bottomY = topPad + chartH
 
-                        // Subtle horizontal guide lines
-                        for (g in 0..3) {
-                            val gy = topPad + (chartH / 3f) * g
+                        fun yAt(v: Double): Float {
+                            val ratio = ((yMax - v) / ySpan).toFloat().coerceIn(0f, 1f)
+                            return topPad + ratio * chartH
+                        }
+
+                        val baselineY = yAt(0.0)
+                        val dashGrid = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        val dashAvg = PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f)
+
+                        // Horizontal subtle gridlines
+                        val gridValues = if (hasNegativeNet) listOf(yMax, yMin) else listOf(yMax, yMax * 0.5)
+                        gridValues.forEach { gv ->
+                            val gy = yAt(gv)
                             drawLine(
-                                color = Color.White.copy(alpha = 0.14f),
+                                color = Color.White.copy(alpha = 0.13f),
                                 start = Offset(leftPad, gy),
                                 end = Offset(w - rightPad, gy),
-                                strokeWidth = 1.dp.toPx()
+                                strokeWidth = 0.9.dp.toPx(),
+                                pathEffect = dashGrid
                             )
                         }
 
-                        val maxVal = points.maxOfOrNull {
-                            maxOf(it.realisasi, it.netDisburs.coerceAtLeast(0.0))
-                        }?.takeIf { it > 0.0 } ?: 1.0
+                        // Zero Baseline
+                        drawLine(
+                            color = Color.White.copy(alpha = if (hasNegativeNet) 0.42f else 0.28f),
+                            start = Offset(leftPad, baselineY),
+                            end = Offset(w - rightPad, baselineY),
+                            strokeWidth = 1.dp.toPx()
+                        )
 
-                        val backBarW = (slotW * 0.54f).coerceIn(10.dp.toPx(), 26.dp.toPx())
-                        val frontBarW = (backBarW * 0.72f).coerceIn(7.dp.toPx(), 19.dp.toPx())
-                        val layerOffset = ((backBarW - frontBarW) * 0.45f + 1.5.dp.toPx()).coerceAtMost(slotW * 0.14f)
+                        // Average Realisasi dashed line
+                        if (avgRealisasi > 0.0) {
+                            val avgY = yAt(avgRealisasi)
+                            drawLine(
+                                color = avgGoldColor.copy(alpha = 0.65f),
+                                start = Offset(leftPad, avgY),
+                                end = Offset(w - rightPad, avgY),
+                                strokeWidth = 1.1.dp.toPx(),
+                                pathEffect = dashAvg
+                            )
+                        }
 
+                        val barW = (slotW * 0.44f).coerceIn(8.dp.toPx(), 24.dp.toPx())
+                        val barCorner = (barW * 0.28f).coerceIn(3.dp.toPx(), 6.dp.toPx())
+
+                        // Active column spotlight + crosshair
+                        if (selectedMonthIndex in points.indices) {
+                            val selCx = leftPad + slotW * selectedMonthIndex + slotW * 0.5f
+                            val spotW = (slotW * 0.80f).coerceAtLeast(barW + 8.dp.toPx())
+                            drawRoundRect(
+                                color = Color.White.copy(alpha = 0.11f),
+                                topLeft = Offset(selCx - spotW * 0.5f, topPad * 0.4f),
+                                size = Size(spotW, chartH + topPad * 0.6f + 2.dp.toPx()),
+                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                            )
+                        }
+
+                        // 1. Vertical Bars: Realisasi (proportional from baselineY upward)
+                        val barTopByIdx = HashMap<Int, Float>(points.size)
                         points.forEachIndexed { idx, pt ->
                             val cx = leftPad + slotW * idx + slotW * 0.5f
                             val isSelectedBar = idx == selectedMonthIndex
-                            val dimAlpha = if (selectedMonthIndex == -1 || isSelectedBar) 1f else 0.45f
-
-                            if (isSelectedBar) {
-                                val highlightW = (slotW * 0.84f).coerceAtLeast(backBarW + 6.dp.toPx())
-                                drawRoundRect(
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    topLeft = Offset(cx - highlightW * 0.5f, topPad * 0.5f),
-                                    size = Size(highlightW, chartH + topPad * 0.5f),
-                                    cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
-                                )
-                            }
-
+                            val dimAlpha = if (selectedMonthIndex == -1 || isSelectedBar) 1f else 0.46f
                             val realVal = pt.realisasi.coerceAtLeast(0.0)
-                            val netVal = pt.netDisburs.coerceAtLeast(0.0)
 
-                            if (realVal <= 0.0 && netVal <= 0.0) {
-                                val emptyH = 4.dp.toPx()
+                            if (realVal <= 0.0) {
+                                val emptyH = 2.5.dp.toPx()
                                 drawRoundRect(
                                     color = Color.White.copy(alpha = 0.18f * dimAlpha),
-                                    topLeft = Offset(cx - backBarW * 0.45f, bottomY - emptyH),
-                                    size = Size(backBarW * 0.9f, emptyH),
+                                    topLeft = Offset(cx - barW * 0.42f, baselineY - emptyH),
+                                    size = Size(barW * 0.84f, emptyH),
                                     cornerRadius = CornerRadius(emptyH * 0.5f, emptyH * 0.5f)
                                 )
+                                barTopByIdx[idx] = baselineY
                             } else {
-                                // 1. Back Bar: Realisasi (shadow/backdrop rounded bar behind Netdisburse)
-                                if (realVal > 0.0) {
-                                    val backH = ((realVal / maxVal).toFloat() * chartH * barGrowthProgress)
-                                        .coerceAtLeast(backBarW)
-                                        .coerceAtMost(chartH)
-                                    val backTop = bottomY - backH
-                                    val backLeft = cx - backBarW * 0.5f - layerOffset * 0.55f
-                                    val backRadius = CornerRadius(backBarW * 0.5f, backBarW * 0.5f)
+                                val targetTopY = yAt(realVal)
+                                val rawBarH = (baselineY - targetTopY).coerceAtLeast(0f)
+                                val animatedH = (rawBarH * chartProgress).coerceAtLeast(3.dp.toPx())
+                                val barTop = (baselineY - animatedH).coerceAtLeast(topPad)
+                                val barLeft = cx - barW * 0.5f
+                                barTopByIdx[idx] = barTop
 
-                                    drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color(0xFFE0F2FE).copy(alpha = 0.44f * dimAlpha),
-                                                Color(0xFF93C5FD).copy(alpha = 0.22f * dimAlpha)
-                                            ),
-                                            startY = backTop,
-                                            endY = bottomY
-                                        ),
-                                        topLeft = Offset(backLeft, backTop),
-                                        size = Size(backBarW, backH),
-                                        cornerRadius = backRadius
-                                    )
-                                    drawRoundRect(
-                                        color = Color.White.copy(alpha = 0.42f * dimAlpha),
-                                        topLeft = Offset(backLeft, backTop),
-                                        size = Size(backBarW, backH),
-                                        cornerRadius = backRadius,
-                                        style = Stroke(width = 1.dp.toPx())
+                                val topRadius = CornerRadius(barCorner, barCorner)
+                                val barPath = Path().apply {
+                                    addRoundRect(
+                                        RoundRect(
+                                            left = barLeft,
+                                            top = barTop,
+                                            right = barLeft + barW,
+                                            bottom = baselineY,
+                                            topLeftCornerRadius = topRadius,
+                                            topRightCornerRadius = topRadius,
+                                            bottomLeftCornerRadius = CornerRadius.Zero,
+                                            bottomRightCornerRadius = CornerRadius.Zero
+                                        )
                                     )
                                 }
 
-                                // 2. Front Bar: Netdisburse (vivid emerald rounded bar in front of Realisasi)
-                                if (netVal > 0.0) {
-                                    val frontH = ((netVal / maxVal).toFloat() * chartH * barGrowthProgress)
-                                        .coerceAtLeast(frontBarW)
-                                        .coerceAtMost(chartH)
-                                    val frontTop = bottomY - frontH
-                                    val frontLeft = cx - frontBarW * 0.5f + layerOffset * 0.65f
-                                    val frontRadius = CornerRadius(frontBarW * 0.5f, frontBarW * 0.5f)
-
-                                    drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color(0xFF6EE7B7).copy(alpha = dimAlpha),
-                                                Color(0xFF10B981).copy(alpha = dimAlpha)
-                                            ),
-                                            startY = frontTop,
-                                            endY = bottomY
+                                drawPath(
+                                    path = barPath,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(
+                                            barTopColor.copy(alpha = (if (isSelectedBar) 0.90f else 0.72f) * dimAlpha),
+                                            barBottomColor.copy(alpha = (if (isSelectedBar) 0.55f else 0.34f) * dimAlpha)
                                         ),
-                                        topLeft = Offset(frontLeft, frontTop),
-                                        size = Size(frontBarW, frontH),
-                                        cornerRadius = frontRadius
+                                        startY = barTop,
+                                        endY = baselineY
                                     )
+                                )
+                                drawPath(
+                                    path = barPath,
+                                    color = Color.White.copy(alpha = (if (isSelectedBar) 0.82f else 0.36f) * dimAlpha),
+                                    style = Stroke(width = 0.9.dp.toPx())
+                                )
+                            }
+                        }
+
+                        // 2. Smooth Curve Line + Gradient Fill + Nodes: Netdisburse
+                        data class NetNodeCoord(
+                            val idx: Int,
+                            val offset: Offset,
+                            val netVal: Double
+                        )
+
+                        val netCoords = points.mapIndexedNotNull { idx, pt ->
+                            val hasPoint = pt.hasData || pt.realisasi > 0.0 || abs(pt.netDisburs) > 0.5
+                            if (!hasPoint) return@mapIndexedNotNull null
+                            val cx = leftPad + slotW * idx + slotW * 0.5f
+                            val targetY = yAt(pt.netDisburs)
+                            val animY = baselineY + (targetY - baselineY) * chartProgress
+                            NetNodeCoord(idx = idx, offset = Offset(cx, animY), netVal = pt.netDisburs)
+                        }
+
+                        if (netCoords.size >= 2) {
+                            val linePath = Path()
+                            val fillPath = Path()
+                            linePath.moveTo(netCoords[0].offset.x, netCoords[0].offset.y)
+                            fillPath.moveTo(netCoords[0].offset.x, baselineY)
+                            fillPath.lineTo(netCoords[0].offset.x, netCoords[0].offset.y)
+
+                            for (i in 0 until netCoords.lastIndex) {
+                                val p1 = netCoords[i].offset
+                                val p2 = netCoords[i + 1].offset
+                                val midX = (p1.x + p2.x) * 0.5f
+                                linePath.cubicTo(midX, p1.y, midX, p2.y, p2.x, p2.y)
+                                fillPath.cubicTo(midX, p1.y, midX, p2.y, p2.x, p2.y)
+                            }
+                            fillPath.lineTo(netCoords.last().offset.x, baselineY)
+                            fillPath.close()
+
+                            val areaTop = netCoords.minOf { it.offset.y }.coerceAtMost(baselineY)
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        curveEmerald.copy(alpha = 0.24f),
+                                        curveEmerald.copy(alpha = 0.02f)
+                                    ),
+                                    startY = areaTop,
+                                    endY = baselineY.coerceAtLeast(areaTop + 1f)
+                                )
+                            )
+
+                            // Crisp backdrop halo so the emerald curve pops cleanly over bright bars
+                            drawPath(
+                                path = linePath,
+                                color = Color(0xFF003B85).copy(alpha = 0.55f),
+                                style = Stroke(
+                                    width = 4.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                            drawPath(
+                                path = linePath,
+                                color = curveEmerald,
+                                style = Stroke(
+                                    width = 2.4.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+                        }
+
+                        val defaultDotR = if (points.size <= 6) 3.8.dp.toPx() else 3.dp.toPx()
+                        val nodeYByIdx = HashMap<Int, Float>(netCoords.size)
+                        netCoords.forEach { node ->
+                            nodeYByIdx[node.idx] = node.offset.y
+                            val isNodeSelected = node.idx == activeIdx
+                            val isNegative = node.netVal < -0.5
+                            val nodeColor = if (isNegative) negativeCoral else curveEmerald
+                            val outerR = if (isNodeSelected) defaultDotR + 1.8.dp.toPx() else defaultDotR
+
+                            if (isNodeSelected || isNegative) {
+                                drawCircle(
+                                    color = nodeColor.copy(alpha = if (isNodeSelected) 0.28f else 0.22f),
+                                    radius = outerR + 3.5.dp.toPx(),
+                                    center = node.offset
+                                )
+                            }
+                            drawCircle(
+                                color = Color(0xFF003B85),
+                                radius = outerR + 1.dp.toPx(),
+                                center = node.offset
+                            )
+                            drawCircle(
+                                color = nodeColor,
+                                radius = outerR,
+                                center = node.offset
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = (outerR * 0.42f).coerceAtLeast(1.3.dp.toPx()),
+                                center = node.offset
+                            )
+                        }
+
+                        // 3. Compact Value Labels above bars (all non-zero bars for <= 6 months; active + peak for 9/12 months)
+                        val peakIdx = points.indices.maxByOrNull { points[it].realisasi } ?: -1
+                        val indicesToLabel = if (points.size <= 6) {
+                            points.indices.filter { points[it].realisasi > 0.0 }
+                        } else {
+                            buildList {
+                                if (activeIdx in points.indices && points[activeIdx].realisasi > 0.0) {
+                                    add(activeIdx)
+                                }
+                                if (peakIdx in points.indices &&
+                                    points[peakIdx].realisasi > 0.0 &&
+                                    peakIdx != activeIdx &&
+                                    abs(peakIdx - activeIdx) >= 2
+                                ) {
+                                    add(peakIdx)
                                 }
                             }
                         }
+
+                        indicesToLabel.forEach { idx ->
+                            val pt = points[idx]
+                            val cx = leftPad + slotW * idx + slotW * 0.5f
+                            val isAct = idx == activeIdx
+                            val barTopY = barTopByIdx[idx] ?: baselineY
+                            val nodeY = nodeYByIdx[idx] ?: barTopY
+                            val anchorTopY = minOf(barTopY, nodeY)
+                            val labelText = formatCompactIdr(pt.realisasi)
+                            val measured = textMeasurer.measure(
+                                text = labelText,
+                                style = TextStyle(
+                                    fontSize = if (points.size <= 6) 8.5.sp else 8.sp,
+                                    fontWeight = if (isAct) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    color = if (isAct) Color.White else Color(0xFFE0F2FE).copy(alpha = 0.90f)
+                                )
+                            )
+                            val tx = (cx - measured.size.width * 0.5f)
+                                .coerceIn(0f, (w - measured.size.width).coerceAtLeast(0f))
+                            val ty = (anchorTopY - measured.size.height - 4.dp.toPx())
+                                .coerceAtLeast(0f)
+                            drawText(
+                                textLayoutResult = measured,
+                                topLeft = Offset(tx, ty)
+                            )
+                        }
                     }
                 }
+            }
 
-                // Month X-Axis Labels
+            // Month X-Axis Labels aligned directly below the plot area
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.width(yAxisWidth + yAxisGap))
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.weight(1f),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     points.forEachIndexed { idx, pt ->
-                        val isActive = idx == selectedMonthIndex || (selectedMonthIndex == -1 && idx == points.lastIndex)
+                        val isActive = idx == activeIdx
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 26.dp)
+                                .heightIn(min = 24.dp)
                                 .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isActive && selectedMonthIndex != -1) {
+                                        Color.White.copy(alpha = 0.18f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                )
                                 .clickable { onSelectMonthIndex(idx) }
                                 .testTag("beranda_realisasi_month_label_$idx")
                         ) {
                             Text(
                                 text = pt.shortLabel,
-                                fontSize = if (points.size <= 6) 10.sp else 8.5.sp,
+                                fontSize = if (points.size <= 6) 9.5.sp else 8.sp,
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
-                                color = if (isActive) Color.White else if (pt.hasData) Color.White.copy(alpha = 0.80f) else Color.White.copy(alpha = 0.42f),
+                                color = when {
+                                    isActive -> Color.White
+                                    pt.hasData -> Color.White.copy(alpha = 0.80f)
+                                    else -> Color.White.copy(alpha = 0.42f)
+                                },
                                 textAlign = TextAlign.Center,
                                 maxLines = 1
                             )
                         }
                     }
                 }
+            }
+
+            // Compact Legend & Average Info Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 1.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(width = 6.dp, height = 8.dp)
+                                .background(
+                                    Brush.verticalGradient(listOf(barTopColor, barBottomColor)),
+                                    RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp)
+                                )
+                        )
+                        Text(
+                            text = "Realisasi",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.80f),
+                            maxLines = 1
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(curveEmerald, CircleShape)
+                        )
+                        Text(
+                            text = "Netdisburse",
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = curveEmeraldLight.copy(alpha = 0.90f),
+                            maxLines = 1
+                        )
+                    }
+
+                    if (avgRealisasi > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(10.dp)
+                                    .height(1.5.dp)
+                                    .background(avgGoldColor.copy(alpha = 0.80f))
+                            )
+                            Text(
+                                text = "Rata² ${formatCompactIdr(avgRealisasi)}",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = avgGoldColor.copy(alpha = 0.92f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (hasAnyNegativeMonth) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(negativeCoral, CircleShape)
+                            )
+                            Text(
+                                text = "<0",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = negativeCoralLight,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = if (selectedMonthIndex == -1) "Tap bulan" else "Tap info ↑",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.62f),
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -6002,6 +6461,54 @@ private fun formatSignedFullIdr(value: Double, formatter: NumberFormat): String 
     if (abs(value) < 0.5) return "Rp 0"
     val formatted = formatDoubleClean(abs(value), formatter)
     return if (value < 0.0) "-Rp $formatted" else "Rp $formatted"
+}
+
+private fun formatCompactIdr(value: Double): String {
+    val absVal = abs(value)
+    if (absVal < 0.5) return "0"
+    val sign = if (value < -0.5) "-" else ""
+    return when {
+        absVal >= 1_000_000_000.0 -> {
+            val v = absVal / 1_000_000_000.0
+            val rounded = kotlin.math.round(v * 10.0) / 10.0
+            if (abs(rounded - rounded.toInt()) < 0.05) {
+                "$sign${rounded.toInt()}M"
+            } else {
+                "$sign${String.format(Locale.US, "%.1f", rounded).replace('.', ',')}M"
+            }
+        }
+        absVal >= 1_000_000.0 -> {
+            val v = absVal / 1_000_000.0
+            val rounded = kotlin.math.round(v * 10.0) / 10.0
+            if (rounded >= 100.0 || abs(rounded - rounded.toInt()) < 0.05) {
+                "$sign${kotlin.math.round(rounded).toInt()}jt"
+            } else {
+                "$sign${String.format(Locale.US, "%.1f", rounded).replace('.', ',')}jt"
+            }
+        }
+        absVal >= 1_000.0 -> "$sign${kotlin.math.round(absVal / 1_000.0).toInt()}rb"
+        else -> "$sign${absVal.toInt()}"
+    }
+}
+
+private fun niceChartCeiling(value: Double): Double {
+    if (value <= 0.0) return 1.0
+    val exp = kotlin.math.floor(kotlin.math.log10(value))
+    val base = Math.pow(10.0, exp)
+    val frac = value / base
+    val niceFrac = when {
+        frac <= 1.0 -> 1.0
+        frac <= 1.5 -> 1.5
+        frac <= 2.0 -> 2.0
+        frac <= 2.5 -> 2.5
+        frac <= 3.0 -> 3.0
+        frac <= 4.0 -> 4.0
+        frac <= 5.0 -> 5.0
+        frac <= 6.0 -> 6.0
+        frac <= 8.0 -> 8.0
+        else -> 10.0
+    }
+    return niceFrac * base
 }
 
 private fun adaptiveOsFontSize(text: String, maxSp: Float = 10f, minSp: Float = 8.2f): TextUnit {

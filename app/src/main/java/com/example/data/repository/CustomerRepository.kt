@@ -142,18 +142,26 @@ class CustomerRepository(
         return cachedSummaryDao?.observeSummary(cacheKey)?.map { it?.payloadJson } ?: emptyFlow()
     }
 
+    data class CustomerMonthlyHistoryResult(
+        val kolek: Map<Int, String> = emptyMap(),
+        val tunggakan: Map<Int, Double?> = emptyMap(),
+        val os: Map<Int, Double?> = emptyMap()
+    )
+
     suspend fun saveMonthlyHistory(
         month: Int,
         kolekMap: Map<String, String>,
-        tunggakanMap: Map<String, Double>
+        tunggakanMap: Map<String, Double>,
+        osMap: Map<String, Double> = emptyMap()
     ) {
         val dao = monthlyHistoryDao ?: return
-        if (month !in 1..12 || (kolekMap.isEmpty() && tunggakanMap.isEmpty())) return
+        if (month !in 1..24 || (kolekMap.isEmpty() && tunggakanMap.isEmpty() && osMap.isEmpty())) return
 
         val entities = withContext(Dispatchers.Default) {
-            val allKeys = LinkedHashSet<String>(kolekMap.size + tunggakanMap.size)
+            val allKeys = LinkedHashSet<String>(kolekMap.size + tunggakanMap.size + osMap.size)
             allKeys.addAll(kolekMap.keys)
             allKeys.addAll(tunggakanMap.keys)
+            allKeys.addAll(osMap.keys)
 
             allKeys.mapNotNull { key ->
                 if (key.isBlank()) return@mapNotNull null
@@ -161,7 +169,8 @@ class CustomerRepository(
                     month = month,
                     accountKey = key,
                     kolek = kolekMap[key].orEmpty(),
-                    tunggakan = tunggakanMap[key]
+                    tunggakan = tunggakanMap[key],
+                    osPinjaman = osMap[key]
                 )
             }
         }
@@ -180,14 +189,15 @@ class CustomerRepository(
         }
     }
 
-    suspend fun getMonthlyHistoryMapsOnce(month: Int): Pair<Map<String, String>, Map<String, Double>> =
+    suspend fun getMonthlyHistoryMapsOnce(month: Int): SpreadsheetService.MonthlyLw321Maps =
         withContext(Dispatchers.IO) {
-            val dao = monthlyHistoryDao ?: return@withContext (emptyMap<String, String>() to emptyMap<String, Double>())
-            if (month !in 1..12) return@withContext (emptyMap<String, String>() to emptyMap<String, Double>())
+            val dao = monthlyHistoryDao ?: return@withContext SpreadsheetService.MonthlyLw321Maps()
+            if (month !in 1..24) return@withContext SpreadsheetService.MonthlyLw321Maps()
             val rows = dao.getHistoryByMonthOnce(month)
-            if (rows.isEmpty()) return@withContext (emptyMap<String, String>() to emptyMap<String, Double>())
+            if (rows.isEmpty()) return@withContext SpreadsheetService.MonthlyLw321Maps()
             val kolekMap = HashMap<String, String>(rows.size)
             val tgkMap = HashMap<String, Double>(rows.size)
+            val osMap = HashMap<String, Double>(rows.size)
             rows.forEach { row ->
                 if (row.kolek.isNotBlank()) {
                     kolekMap[row.accountKey] = row.kolek
@@ -195,23 +205,27 @@ class CustomerRepository(
                 if (row.tunggakan != null) {
                     tgkMap[row.accountKey] = row.tunggakan
                 }
+                if (row.osPinjaman != null) {
+                    osMap[row.accountKey] = row.osPinjaman
+                }
             }
-            kolekMap to tgkMap
+            SpreadsheetService.MonthlyLw321Maps(kolekMap, tgkMap, osMap)
         }
 
     suspend fun getCustomerMonthlyHistoryOnce(
         keys: List<String>
-    ): Pair<Map<Int, String>, Map<Int, Double?>> = withContext(Dispatchers.IO) {
-        val dao = monthlyHistoryDao ?: return@withContext (emptyMap<Int, String>() to emptyMap<Int, Double?>())
+    ): CustomerMonthlyHistoryResult = withContext(Dispatchers.IO) {
+        val dao = monthlyHistoryDao ?: return@withContext CustomerMonthlyHistoryResult()
         val cleanedKeys = keys.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (cleanedKeys.isEmpty()) return@withContext (emptyMap<Int, String>() to emptyMap<Int, Double?>())
+        if (cleanedKeys.isEmpty()) return@withContext CustomerMonthlyHistoryResult()
 
         val rows = dao.getHistoryForAccountKeysOnce(cleanedKeys)
-        if (rows.isEmpty()) return@withContext (emptyMap<Int, String>() to emptyMap<Int, Double?>())
+        if (rows.isEmpty()) return@withContext CustomerMonthlyHistoryResult()
 
         val byMonth = rows.groupBy { it.month }
         val kolekResult = HashMap<Int, String>()
         val tgkResult = HashMap<Int, Double?>()
+        val osResult = HashMap<Int, Double?>()
 
         byMonth.forEach { (month, monthRows) ->
             for (k in cleanedKeys) {
@@ -223,14 +237,21 @@ class CustomerRepository(
                     if (match.tunggakan != null && !tgkResult.containsKey(month)) {
                         tgkResult[month] = match.tunggakan
                     }
+                    if (match.osPinjaman != null && !osResult.containsKey(month)) {
+                        osResult[month] = match.osPinjaman
+                    }
                 }
             }
         }
-        kolekResult to tgkResult
+        CustomerMonthlyHistoryResult(kolekResult, tgkResult, osResult)
     }
 
     suspend fun getCachedHistoryMonthsOnce(): Set<Int> = withContext(Dispatchers.IO) {
         monthlyHistoryDao?.getCachedMonthsOnce()?.toSet() ?: emptySet()
+    }
+
+    suspend fun getCachedHistoryMonthsWithOsOnce(): Set<Int> = withContext(Dispatchers.IO) {
+        monthlyHistoryDao?.getCachedMonthsWithOsOnce()?.toSet() ?: emptySet()
     }
 
     suspend fun getCustomersCount(menuType: String): Int = withContext(Dispatchers.IO) {
@@ -604,19 +625,19 @@ class CustomerRepository(
     suspend fun getLw321MonthlyKolekAndTunggakanMaps(
         url: String?,
         offlineContent: String? = null
-    ): Pair<Map<String, String>, Map<String, Double>> {
+    ): SpreadsheetService.MonthlyLw321Maps {
         return try {
             SpreadsheetService.fetchLw321MonthlyKolekAndTunggakanMaps(url, offlineContent)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            emptyMap<String, String>() to emptyMap()
+            SpreadsheetService.MonthlyLw321Maps()
         }
     }
 
     fun fetchMonthlyKolekStream(
         monthSources: Map<Int, Pair<String?, String?>>,
         concurrency: Int = 4
-    ): Flow<Pair<Int, Pair<Map<String, String>, Map<String, Double>>>> {
+    ): Flow<Pair<Int, SpreadsheetService.MonthlyLw321Maps>> {
         return SpreadsheetService.fetchMonthlyKolekStream(monthSources, concurrency)
     }
 

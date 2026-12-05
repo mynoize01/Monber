@@ -25,6 +25,9 @@ interface MonthlyHistoryDao {
     @Query("SELECT DISTINCT month FROM monthly_history")
     suspend fun getCachedMonthsOnce(): List<Int>
 
+    @Query("SELECT DISTINCT month FROM monthly_history WHERE osPinjaman IS NOT NULL")
+    suspend fun getCachedMonthsWithOsOnce(): List<Int>
+
     @Query("DELETE FROM monthly_history WHERE month = :month")
     suspend fun deleteMonth(month: Int)
 

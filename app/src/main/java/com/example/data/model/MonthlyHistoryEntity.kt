@@ -16,5 +16,6 @@ data class MonthlyHistoryEntity(
     val month: Int,
     val accountKey: String,
     val kolek: String,
-    val tunggakan: Double? = null
+    val tunggakan: Double? = null,
+    val osPinjaman: Double? = null
 )

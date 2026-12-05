@@ -22,6 +22,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -31,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.example.data.model.CustomerEntity
 import com.example.data.model.desa
 import com.example.ui.components.AnimatedFullScreenOverlay
@@ -43,6 +47,7 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -473,11 +478,12 @@ fun DashboardUnitView(
         val tunggakanKurang6BlnList: List<CustomerEntity> = emptyList(),
         val tukcilList: List<CustomerEntity> = emptyList(),
         val dhNewList: List<CustomerEntity> = emptyList(),
-        val activityTodayList: List<CustomerEntity> = emptyList()
+        val activityTodayList: List<CustomerEntity> = emptyList(),
+        val restrukLancarList: List<CustomerEntity> = emptyList()
     )
 
     val transitionResult by produceState(
-        initialValue = TransitionGroupResult(emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        initialValue = TransitionGroupResult(emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
         dashboardPeriodSource,
         bulanLaluCustomers,
         akhirBulanCustomers,
@@ -831,7 +837,31 @@ fun DashboardUnitView(
             matched
         }
 
-        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList, activityTodayList)
+        val restrukLancarList = activeList.filter { cust ->
+            if (cust.osPinjaman <= 0.0) return@filter false
+            val k = cust.kolek.trim().uppercase()
+            val isSml1Cust = k == "SML1" || k == "SML 1" || k == "SML-1" || k == "2.1" || k.contains("DPK1") || (k.contains("SML") && cust.umurTgk in 1..30)
+            if (!isSml1Cust) return@filter false
+
+            val checkCust = if (dashboardPeriodSource == "DAILY" && dailyDataMap.isNotEmpty()) {
+                val cr = cust.noRekening.filter { it.isDigit() }
+                val cc = cust.cif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                dailyDataMap[cust.noRekening.trim()]
+                    ?: (if (cr.isNotBlank()) dailyDataMap[cr] else null)
+                    ?: (if (cc.isNotBlank()) dailyDataMap[cc] ?: dailyDataMap["CIF-$cc"] else null)
+                    ?: cust
+            } else {
+                cust
+            }
+            val effectiveTagihan = if (checkCust.totalTunggakan > 0.0) {
+                checkCust.totalTunggakan
+            } else {
+                checkCust.tunggakanPokok + checkCust.tunggakanBunga + checkCust.pinalty
+            }
+            effectiveTagihan <= 0.0
+        }
+
+        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList, activityTodayList, restrukLancarList)
         }
     }
 
@@ -843,6 +873,7 @@ fun DashboardUnitView(
     val tukcilData = transitionResult.tukcilList
     val dhNewData = transitionResult.dhNewList
     val activityTodayData = transitionResult.activityTodayList
+    val restrukLancarData = transitionResult.restrukLancarList
 
     val totalDowngradeOs = remember(downgradeData) {
         downgradeData.values.flatten().sumOf { it.osPinjaman }
@@ -1338,88 +1369,92 @@ fun DashboardUnitView(
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = Color(0xFFB71C1C)
                                     )
-                                    Row(
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        KolekDetailMiniCard(
-                                            title = "Nasabah Lunas",
-                                            osValue = lunasData.sumOf { it.osPinjaman },
-                                            debtorCount = lunasData.size,
-                                            accentColor = Color(0xFF00796B),
-                                            bgColor = Color(0xFFE0F2F1),
-                                            formatter = formatter,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("card_nasabah_lunas"),
-                                            onClick = {
-                                                openCustomerTable("Daftar Nasabah Lunas (${lunasData.size} Deb)", lunasData)
-                                            }
-                                        )
-                                        KolekDetailMiniCard(
-                                            title = "Nasabah NPL Lunas",
-                                            osValue = nplLunasData.sumOf { it.osPinjaman },
-                                            debtorCount = nplLunasData.size,
-                                            accentColor = Color(0xFF6A1B9A),
-                                            bgColor = Color(0xFFF3E5F5),
-                                            formatter = formatter,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("card_nasabah_npl_lunas"),
-                                            onClick = {
-                                                openCustomerTable("Daftar Nasabah NPL Lunas (${nplLunasData.size} Deb)", nplLunasData)
-                                            }
-                                        )
-                                        KolekDetailMiniCard(
-                                            title = "Tunggakan < 6 bln",
-                                            osValue = tunggakanKurang6BlnData.sumOf { it.osPinjaman },
-                                            debtorCount = tunggakanKurang6BlnData.size,
-                                            accentColor = Color(0xFFE65100),
-                                            bgColor = Color(0xFFFFF3E0),
-                                            formatter = formatter,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("card_tunggakan_kurang_6bln"),
-                                            onClick = {
-                                                openCustomerTable("Daftar Tunggakan < 6 Bulan (${tunggakanKurang6BlnData.size} Deb)", tunggakanKurang6BlnData)
-                                            }
-                                        )
-                                    }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            KolekDetailMiniCard(
+                                                title = "Nasabah Lunas",
+                                                osValue = lunasData.sumOf { it.osPinjaman },
+                                                debtorCount = lunasData.size,
+                                                accentColor = Color(0xFF00796B),
+                                                bgColor = Color(0xFFE0F2F1),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_nasabah_lunas"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah Lunas (${lunasData.size} Deb)", lunasData)
+                                                }
+                                            )
+                                            KolekDetailMiniCard(
+                                                title = "Nasabah NPL Lunas",
+                                                osValue = nplLunasData.sumOf { it.osPinjaman },
+                                                debtorCount = nplLunasData.size,
+                                                accentColor = Color(0xFF6A1B9A),
+                                                bgColor = Color(0xFFF3E5F5),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_nasabah_npl_lunas"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah NPL Lunas (${nplLunasData.size} Deb)", nplLunasData)
+                                                }
+                                            )
+                                            KolekDetailMiniCard(
+                                                title = "Tunggakan < 6 bln",
+                                                osValue = tunggakanKurang6BlnData.sumOf { it.osPinjaman },
+                                                debtorCount = tunggakanKurang6BlnData.size,
+                                                accentColor = Color(0xFFE65100),
+                                                bgColor = Color(0xFFFFF3E0),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_tunggakan_kurang_6bln"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Tunggakan < 6 Bulan (${tunggakanKurang6BlnData.size} Deb)", tunggakanKurang6BlnData)
+                                                }
+                                            )
+                                        }
 
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        KolekDetailMiniCard(
-                                            title = "Tukcil <100 rb",
-                                            osValue = tukcilData.sumOf { it.osPinjaman },
-                                            debtorCount = tukcilData.size,
-                                            accentColor = Color(0xFF0288D1),
-                                            bgColor = Color(0xFFE1F5FE),
-                                            formatter = formatter,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("card_tukcil"),
-                                            onClick = {
-                                                openCustomerTable("Daftar Nasabah Tukcil <100 rb (${tukcilData.size} Deb)", tukcilData)
-                                            }
-                                        )
-                                        KolekDetailMiniCard(
-                                            title = "Nasabah DH New",
-                                            osValue = dhNewData.sumOf { it.osPinjaman },
-                                            debtorCount = dhNewData.size,
-                                            accentColor = Color(0xFFB71C1C),
-                                            bgColor = Color(0xFFFFEBEE),
-                                            formatter = formatter,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("card_nasabah_dh_new"),
-                                            onClick = {
-                                                openCustomerTable("Daftar Nasabah DH New (${dhNewData.size} Deb)", dhNewData)
-                                            }
-                                        )
-                                        Spacer(modifier = Modifier.weight(1f))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            KolekDetailMiniCard(
+                                                title = "Tukcil <100 rb",
+                                                osValue = tukcilData.sumOf { it.osPinjaman },
+                                                debtorCount = tukcilData.size,
+                                                accentColor = Color(0xFF0288D1),
+                                                bgColor = Color(0xFFE1F5FE),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_tukcil"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah Tukcil <100 rb (${tukcilData.size} Deb)", tukcilData)
+                                                }
+                                            )
+                                            KolekDetailMiniCard(
+                                                title = "Nasabah DH New",
+                                                osValue = dhNewData.sumOf { it.osPinjaman },
+                                                debtorCount = dhNewData.size,
+                                                accentColor = Color(0xFFB71C1C),
+                                                bgColor = Color(0xFFFFEBEE),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_nasabah_dh_new"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah DH New (${dhNewData.size} Deb)", dhNewData)
+                                                }
+                                            )
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -1608,61 +1643,83 @@ fun DashboardUnitView(
                                     list
                                 }
 
-                                if (recapUpgradeItems.isNotEmpty()) {
+                                val showActivityRow = activityTodayData.isNotEmpty() || collectionReportMap.isNotEmpty() || restrukLancarData.isNotEmpty()
+                                if (recapUpgradeItems.isNotEmpty() || showActivityRow) {
                                     Spacer(modifier = Modifier.height(2.dp))
                                     HorizontalDivider(color = Color(0xFFC8E6C9), thickness = 0.8.dp)
-                                    Text(
-                                        text = "Rekapan Total Perpindahan:",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Color(0xFF1B5E20)
-                                    )
-                                    Row(
+                                    if (recapUpgradeItems.isNotEmpty()) {
+                                        Text(
+                                            text = "Rekapan Total Perpindahan:",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color(0xFF1B5E20)
+                                        )
+                                    }
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        recapUpgradeItems.forEach { (label, os, custList) ->
-                                            KolekDetailMiniCard(
-                                                title = label,
-                                                osValue = os,
-                                                debtorCount = custList.size,
-                                                accentColor = Color(0xFF1565C0),
-                                                bgColor = Color(0xFFE3F2FD),
-                                                formatter = formatter,
-                                                modifier = Modifier.weight(1f),
-                                                onClick = {
-                                                    openCustomerTable("Daftar Nasabah $label (${custList.size} Deb)", custList)
+                                        if (recapUpgradeItems.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                recapUpgradeItems.forEach { (label, os, custList) ->
+                                                    KolekDetailMiniCard(
+                                                        title = label,
+                                                        osValue = os,
+                                                        debtorCount = custList.size,
+                                                        accentColor = Color(0xFF1565C0),
+                                                        bgColor = Color(0xFFE3F2FD),
+                                                        formatter = formatter,
+                                                        modifier = Modifier.weight(1f),
+                                                        onClick = {
+                                                            openCustomerTable("Daftar Nasabah $label (${custList.size} Deb)", custList)
+                                                        }
+                                                    )
                                                 }
-                                            )
+                                                repeat(3 - recapUpgradeItems.size) {
+                                                    Spacer(modifier = Modifier.weight(1f))
+                                                }
+                                            }
                                         }
-                                        repeat(3 - recapUpgradeItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
+
+                                        if (showActivityRow) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                KolekDetailMiniCard(
+                                                    title = "Activity Today",
+                                                    osValue = activityTodayData.sumOf { it.osPinjaman },
+                                                    debtorCount = activityTodayData.size,
+                                                    accentColor = Color(0xFF00796B),
+                                                    bgColor = Color(0xFFE0F2F1),
+                                                    formatter = formatter,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("card_activity_today"),
+                                                    onClick = {
+                                                        openCustomerTable("Daftar Nasabah Activity Today (${activityTodayData.size} Deb)", activityTodayData)
+                                                    }
+                                                )
+                                                KolekDetailMiniCard(
+                                                    title = "Restruk Lancar",
+                                                    osValue = restrukLancarData.sumOf { it.osPinjaman },
+                                                    debtorCount = restrukLancarData.size,
+                                                    accentColor = Color(0xFF0277BD),
+                                                    bgColor = Color(0xFFE1F5FE),
+                                                    formatter = formatter,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .testTag("card_restruk_lancar"),
+                                                    onClick = {
+                                                        openCustomerTable("Daftar Nasabah Restruk Lancar (${restrukLancarData.size} Deb)", restrukLancarData)
+                                                    }
+                                                )
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
-                                }
-                            }
-
-                            if (activityTodayData.isNotEmpty() || collectionReportMap.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    KolekDetailMiniCard(
-                                        title = "Activity Today",
-                                        osValue = activityTodayData.sumOf { it.osPinjaman },
-                                        debtorCount = activityTodayData.size,
-                                        accentColor = Color(0xFF00796B),
-                                        bgColor = Color(0xFFE0F2F1),
-                                        formatter = formatter,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("card_activity_today"),
-                                        onClick = {
-                                            openCustomerTable("Daftar Nasabah Activity Today (${activityTodayData.size} Deb)", activityTodayData)
-                                        }
-                                    )
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -3120,10 +3177,23 @@ fun CustomerTablePopupDialog(
 ) {
     val isActivityTodayPopup = title.contains("Activity Today", ignoreCase = true)
     var searchQuery by remember { mutableStateOf("") }
+    var selectedMantriFilter by remember(customers) { mutableStateOf("SEMUA") }
+    var showMantriDropdown by remember { mutableStateOf(false) }
+    var mantriButtonCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var popupContainerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var sortCol by remember { mutableStateOf(SortColumn.NAMA_NASABAH) }
     var sortDir by remember { mutableStateOf(SortDirection.ASC) }
 
     val targetMenuType = remember(customers) { customers.firstOrNull { it.menuType.isNotBlank() }?.menuType ?: "INTRAKOMP" }
+    val availableMantriOptions = remember(customers) {
+        val names = customers.map { cust ->
+            val clean = cleanMantriNameOnly(cust.namaMantri)
+            if (clean.isBlank() || clean == "TANPA NAMA") "Blank PN" else clean
+        }.distinct()
+        val nonBlank = names.filter { it != "Blank PN" }.sorted()
+        val hasBlank = names.any { it == "Blank PN" }
+        listOf("SEMUA") + nonBlank + (if (hasBlank) listOf("Blank PN") else emptyList())
+    }
 
     val sortedList = remember(customers, sortCol, sortDir) {
         when (sortCol) {
@@ -3210,11 +3280,20 @@ fun CustomerTablePopupDialog(
         }
     }
 
-    val filteredCustomers = remember(sortedList, searchQuery) {
-        if (searchQuery.isBlank()) sortedList
+    val filteredCustomers = remember(sortedList, searchQuery, selectedMantriFilter) {
+        val mantriFiltered = if (selectedMantriFilter == "SEMUA") {
+            sortedList
+        } else {
+            sortedList.filter { cust ->
+                val clean = cleanMantriNameOnly(cust.namaMantri)
+                val resolved = if (clean.isBlank() || clean == "TANPA NAMA") "Blank PN" else clean
+                resolved.equals(selectedMantriFilter, ignoreCase = true)
+            }
+        }
+        if (searchQuery.isBlank()) mantriFiltered
         else {
             val q = searchQuery.trim().lowercase()
-            sortedList.filter {
+            mantriFiltered.filter {
                 it.namaNasabah.lowercase().contains(q) ||
                 it.noRekening.lowercase().contains(q) ||
                 it.cif.lowercase().contains(q) ||
@@ -3256,179 +3335,357 @@ fun CustomerTablePopupDialog(
         }
     }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val dropdownGapPx = with(density) { 6.dp.roundToPx() }
+    val dropdownMarginPx = with(density) { 8.dp.roundToPx() }
+
     AnimatedFullScreenOverlay(
         onDismiss = onDismiss,
-        backHandlerEnabled = backHandlerEnabled
+        backHandlerEnabled = backHandlerEnabled && !showMantriDropdown
     ) { requestDismiss ->
+        androidx.activity.compose.BackHandler(enabled = backHandlerEnabled && showMantriDropdown) {
+            showMantriDropdown = false
+        }
         Surface(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("dashboard_customer_table_fullscreen"),
             color = Color(0xFFF3F6FA)
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header Bar Full Screen (status bar edge-to-edge)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF00386B))
-                        .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = requestDismiss,
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { popupContainerCoords = it }
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Header Bar Full Screen (status bar edge-to-edge)
+                    Row(
                         modifier = Modifier
-                            .size(48.dp)
-                            .testTag("customer_table_back_button")
+                            .fillMaxWidth()
+                            .background(Color(0xFF00386B))
+                            .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Kembali",
-                            tint = Color.White
+                        IconButton(
+                            onClick = requestDismiss,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("customer_table_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Kembali",
+                                tint = Color.White
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    fontSize = 14.5.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = if (isActivityTodayPopup) {
+                                    "Total OS: Rp ${formatDouble(totalOs, formatter)} | Masuk: Rp ${formatDouble(totalMasuk, formatter)} | $totalDeb Debitur"
+                                } else {
+                                    "Total OS: Rp ${formatDouble(totalOs, formatter)} | $totalDeb Debitur"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    fontSize = 11.sp
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    // Kolom Pencarian Cepat - Ukuran dan desain identik dengan searchbar menu monitoring
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            textStyle = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = 12.sp,
+                                color = Color(0xFF001C3B),
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(34.dp),
+                            decorationBox = { innerTextField ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.White, shape = RoundedCornerShape(16.dp))
+                                        .border(0.8.dp, Color(0xFFFFCCB0), shape = RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Search,
+                                        contentDescription = "Cari",
+                                        tint = Color(0xFF005FAF),
+                                        modifier = Modifier.size(15.dp).padding(end = 4.dp)
+                                    )
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = "Cari nama, rekening, CIF, mantri...",
+                                                color = Color(0xFF64748B),
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                        Box(modifier = Modifier.fillMaxWidth()) {
+                                            innerTextField()
+                                        }
+                                    }
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { searchQuery = "" },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Clear,
+                                                contentDescription = "Hapus",
+                                                tint = Color(0xFF43474E),
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
 
+                    // Table + Separated Footer Card (identik Rencana Kunjungan)
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 6.dp)
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                            .imePadding()
+                            .padding(bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                                fontSize = 14.5.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (isActivityTodayPopup) {
-                                "Total OS: Rp ${formatDouble(totalOs, formatter)} | Masuk: Rp ${formatDouble(totalMasuk, formatter)} | $totalDeb Debitur"
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            if (filteredCustomers.isEmpty()) {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Tidak ada nasabah yang cocok",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = Color.Gray
+                                    )
+                                }
                             } else {
-                                "Total OS: Rp ${formatDouble(totalOs, formatter)} | $totalDeb Debitur"
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = Color.White.copy(alpha = 0.88f),
-                                fontSize = 11.sp
-                            ),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                                CustomerTable(
+                                    customersList = filteredCustomers,
+                                    selectedMenu = targetMenuType,
+                                    sortCol = sortCol,
+                                    sortDir = sortDir,
+                                    onHeaderClick = { clickedCol ->
+                                        if (sortCol == clickedCol) {
+                                            sortDir = if (sortDir == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC
+                                        } else {
+                                            sortCol = clickedCol
+                                            sortDir = when (clickedCol) {
+                                                SortColumn.NAMA_NASABAH, SortColumn.NAMA_MANTRI, SortColumn.SEGMEN, SortColumn.ALAMAT, SortColumn.DESA -> SortDirection.ASC
+                                                else -> SortDirection.DESC
+                                            }
+                                        }
+                                    },
+                                    onCustomerClick = { customer ->
+                                        onCustomerClick(customer)
+                                    },
+                                    formatter = formatter,
+                                    showJatuhTempoFilter = false,
+                                    dailyDataMap = dailyDataMap,
+                                    showTunggakanColumn = isActivityTodayPopup || title.contains("Tukcil", ignoreCase = true) || title.contains("Restruk Lancar", ignoreCase = true) || targetMenuType == "KELOLAAN" || targetMenuType == "KUNJUNGAN",
+                                    showActivityTodayColumns = isActivityTodayPopup,
+                                    collectionReportMap = collectionReportMap,
+                                    showNpdColumn = true,
+                                    hideFooterOsInfo = true,
+                                    bottomPadding = 0.dp
+                                )
+                            }
+                        }
+
+                        // Separated Footer Card below Table: Deb count & Filter Nama Mantri button (matching Rencana Kunjungan)
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFF8FAFC)),
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, Color(0xFFE2E8F0))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$totalDeb Debitur",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF00386B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+
+                                val isMantriActive = selectedMantriFilter != "SEMUA"
+                                Row(
+                                    modifier = Modifier
+                                        .onGloballyPositioned { mantriButtonCoords = it }
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(if (isMantriActive) Color(0xFF005FAF) else Color(0xFFE2E8F0))
+                                        .clickable {
+                                            showMantriDropdown = !showMantriDropdown
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                        .testTag("dashboard_table_mantri_filter_button"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FilterAlt,
+                                        contentDescription = "Filter Nama Mantri",
+                                        tint = if (isMantriActive) Color.White else Color(0xFF334155),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = if (isMantriActive) selectedMantriFilter else "Nama Mantri",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isMantriActive) Color.White else Color(0xFF334155),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "Pilih Nama Mantri",
+                                        tint = if (isMantriActive) Color.White else Color(0xFF334155),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
-                // Kolom Pencarian Cepat - Ukuran dan desain identik dengan searchbar menu monitoring
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                ) {
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.sp,
-                            color = Color(0xFF001C3B),
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        singleLine = true,
+                // In-window overlay dropdown for Nama Mantri filter (matching Rencana Kunjungan Sort By menu)
+                if (showMantriDropdown) {
+                    val cc = popupContainerCoords
+                    val mbc = mantriButtonCoords
+                    val mantriAnchor = if (cc != null && cc.isAttached && mbc != null && mbc.isAttached) {
+                        cc.localBoundingBoxOf(mbc, clipBounds = false)
+                    } else {
+                        null
+                    }
+
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(34.dp),
-                        decorationBox = { innerTextField ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(Color.White, shape = RoundedCornerShape(16.dp))
-                                    .border(0.8.dp, Color(0xFFFFCCB0), shape = RoundedCornerShape(16.dp))
-                                    .padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Cari",
-                                    tint = Color(0xFF005FAF),
-                                    modifier = Modifier.size(15.dp).padding(end = 4.dp)
-                                )
-                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Cari nama, rekening, CIF, mantri...",
-                                            color = Color(0xFF64748B),
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        innerTextField()
-                                    }
+                            .fillMaxSize()
+                            .zIndex(20f)
+                            .clickable(
+                                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                indication = null
+                            ) { showMantriDropdown = false }
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                val maxX = (constraints.maxWidth - placeable.width - dropdownMarginPx).coerceAtLeast(dropdownMarginPx)
+                                val maxY = (constraints.maxHeight - placeable.height - dropdownMarginPx).coerceAtLeast(dropdownMarginPx)
+                                val targetX = if (mantriAnchor != null) mantriAnchor.right.roundToInt() - placeable.width else maxX
+                                val targetY = if (mantriAnchor != null) mantriAnchor.top.roundToInt() - placeable.height - dropdownGapPx else maxY
+                                val x = targetX.coerceIn(dropdownMarginPx, maxX)
+                                val y = targetY.coerceIn(dropdownMarginPx, maxY)
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    placeable.placeRelative(x, y)
                                 }
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { searchQuery = "" },
-                                        modifier = Modifier.size(24.dp)
+                            }
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White,
+                            shadowElevation = 8.dp,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                            modifier = Modifier
+                                .widthIn(min = 165.dp, max = 230.dp)
+                                .heightIn(max = 280.dp)
+                                .clickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null
+                                ) {}
+                                .testTag("dashboard_table_mantri_filter_menu")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                availableMantriOptions.forEach { mantriOpt ->
+                                    val isSelected = selectedMantriFilter.equals(mantriOpt, ignoreCase = true)
+                                    val label = if (mantriOpt == "SEMUA") "Semua Mantri" else mantriOpt
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                selectedMantriFilter = mantriOpt
+                                                showMantriDropdown = false
+                                            }
+                                            .background(if (isSelected) Color(0xFFEBF5FF) else Color.Transparent)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Clear,
-                                            contentDescription = "Hapus",
-                                            tint = Color(0xFF43474E),
-                                            modifier = Modifier.size(14.dp)
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) Color(0xFF005FAF) else Color(0xFF1E293B),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
                                         )
+                                        if (isSelected) {
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = Color(0xFF005FAF),
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    )
-                }
-
-                // Render CustomerTable (Tabel Menu Monitoring)
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                        .imePadding()
-                ) {
-                    if (filteredCustomers.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "Tidak ada nasabah yang cocok",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.Gray
-                            )
-                        }
-                    } else {
-                        CustomerTable(
-                            customersList = filteredCustomers,
-                            selectedMenu = targetMenuType,
-                            sortCol = sortCol,
-                            sortDir = sortDir,
-                            onHeaderClick = { clickedCol ->
-                                if (sortCol == clickedCol) {
-                                    sortDir = if (sortDir == SortDirection.ASC) SortDirection.DESC else SortDirection.ASC
-                                } else {
-                                    sortCol = clickedCol
-                                    sortDir = when (clickedCol) {
-                                        SortColumn.NAMA_NASABAH, SortColumn.NAMA_MANTRI, SortColumn.SEGMEN, SortColumn.ALAMAT, SortColumn.DESA -> SortDirection.ASC
-                                        else -> SortDirection.DESC
-                                    }
-                                }
-                            },
-                            onCustomerClick = { customer ->
-                                onCustomerClick(customer)
-                            },
-                            formatter = formatter,
-                            showJatuhTempoFilter = false,
-                            dailyDataMap = dailyDataMap,
-                            showTunggakanColumn = isActivityTodayPopup || title.contains("Tukcil", ignoreCase = true) || targetMenuType == "KELOLAAN" || targetMenuType == "KUNJUNGAN",
-                            showActivityTodayColumns = isActivityTodayPopup,
-                            collectionReportMap = collectionReportMap
-                        )
                     }
                 }
             }

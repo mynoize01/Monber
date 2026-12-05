@@ -97,6 +97,7 @@ import com.example.ui.components.CurvedAnimatedBottomBar
 import com.example.ui.components.HeaderPocketSearchBar
 import com.example.ui.components.HeaderPocketSearchButton
 import com.example.ui.components.LazyLoadingFooterRow
+import com.example.ui.components.LoanCalculatorPage
 import com.example.ui.components.PnLoginPopupDialog
 import com.example.ui.components.rememberLazyPagedItems
 import com.example.ui.components.TableLiquidSearchBar
@@ -653,8 +654,36 @@ fun DashboardScreen(
     }
     var activeDashboardCustomerTable by remember { mutableStateOf<DashboardCustomerTableRequest?>(null) }
     var activeDashboardRealizedTable by remember { mutableStateOf<DashboardRealizedTableRequest?>(null) }
+    var showLoanCalculatorPage by remember { mutableStateOf(false) }
+    var showInputLinksPage by remember { mutableStateOf(false) }
+    BackHandler(
+        enabled = showInputLinksPage &&
+            !showLoanCalculatorPage &&
+            activeDashboardCustomerTable == null &&
+            activeDashboardRealizedTable == null &&
+            !showGlobalSearchPopup &&
+            showDetailDialogForCustomer == null &&
+            !showSettingsDialog &&
+            !showLoginDialog
+    ) {
+        showInputLinksPage = false
+    }
+    BackHandler(
+        enabled = showLoanCalculatorPage &&
+            !showInputLinksPage &&
+            activeDashboardCustomerTable == null &&
+            activeDashboardRealizedTable == null &&
+            !showGlobalSearchPopup &&
+            showDetailDialogForCustomer == null &&
+            !showSettingsDialog &&
+            !showLoginDialog
+    ) {
+        showLoanCalculatorPage = false
+    }
     BackHandler(
         enabled = activeBerandaListPage != null &&
+            !showInputLinksPage &&
+            !showLoanCalculatorPage &&
             activeDashboardCustomerTable == null &&
             activeDashboardRealizedTable == null &&
             !showGlobalSearchPopup &&
@@ -666,6 +695,8 @@ fun DashboardScreen(
     }
     BackHandler(
         enabled = selectedBottomNav == "RENCANA" &&
+            !showInputLinksPage &&
+            !showLoanCalculatorPage &&
             activeBerandaListPage == null &&
             activeDashboardCustomerTable == null &&
             activeDashboardRealizedTable == null &&
@@ -1085,6 +1116,8 @@ fun DashboardScreen(
                                     SettingsScreenView(
                                         viewModel = viewModel,
                                         onOpenAnalytics = { showDetailUnitDialog = true },
+                                        onOpenLoanCalculator = { showLoanCalculatorPage = true },
+                                        onOpenInputLinks = { showInputLinksPage = true },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Box(
@@ -2453,6 +2486,63 @@ fun DashboardScreen(
         }
     }
 
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showLoanCalculatorPage,
+        enter = slideInHorizontally(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = IntOffset.VisibilityThreshold
+            ),
+            initialOffsetX = { fullWidth -> fullWidth }
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+        ),
+        exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> fullWidth }
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+    ) {
+        LoanCalculatorPage(
+            onBack = { showLoanCalculatorPage = false },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showInputLinksPage,
+        enter = slideInHorizontally(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = IntOffset.VisibilityThreshold
+            ),
+            initialOffsetX = { fullWidth -> fullWidth }
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+        ),
+        exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> fullWidth }
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+    ) {
+        SpreadsheetLinksPage(
+            viewModel = viewModel,
+            onBack = { showInputLinksPage = false },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+
     activeDashboardCustomerTable?.let { tableReq ->
         Box(
             modifier = Modifier
@@ -3743,6 +3833,7 @@ fun DashboardScreen(
 
         val monthlyKolekHistory by viewModel.monthlyKolekHistory.collectAsState()
         val monthlyTunggakanHistory by viewModel.monthlyTunggakanHistory.collectAsState()
+        val monthlyOsHistory by viewModel.monthlyOsHistory.collectAsState()
         val isMonthlyKolekLoading by viewModel.isMonthlyKolekLoading.collectAsState()
 
         LaunchedEffect(customer.noRekening, customer.cif) {
@@ -4568,7 +4659,7 @@ fun DashboardScreen(
                                         color = Color(0xFFE2E8F0)
                                     )
 
-                                    // Col 3: Jumlah Angsuran (or Alih Tagih for Ekstrakomp)
+                                    // Col 3: Jumlah Angsuran (or Sisa PH = Sisa Pokok + Alih Tagih for Ekstrakomp)
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -4579,13 +4670,13 @@ fun DashboardScreen(
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             Icon(
-                                                imageVector = if (isEkstrakomp) Icons.Outlined.ReceiptLong else Icons.Outlined.Payments,
+                                                imageVector = if (isEkstrakomp) Icons.Outlined.AccountBalanceWallet else Icons.Outlined.Payments,
                                                 contentDescription = null,
                                                 tint = Color(0xFF005FAF),
                                                 modifier = Modifier.size(12.dp)
                                             )
                                             Text(
-                                                text = if (isEkstrakomp) "Alih Tagih" else "Jumlah Angsuran",
+                                                text = if (isEkstrakomp) "Sisa PH" else "Jumlah Angsuran",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Medium),
                                                 color = Color(0xFF64748B),
                                                 maxLines = 1,
@@ -4595,7 +4686,7 @@ fun DashboardScreen(
                                         }
                                         if (isEkstrakomp) {
                                             Text(
-                                                text = formatDoubleClean(customer.pinalty, formatter),
+                                                text = formatDoubleClean(customer.osPinjaman + customer.pinalty, formatter),
                                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.Bold),
                                                 color = Color(0xFF0F172A),
                                                 maxLines = 1,
@@ -4741,6 +4832,20 @@ fun DashboardScreen(
                             "Juli", "Agustus", "September", "Oktober", "November", "Desember"
                         )
                     }
+                    val hasCurrentMonthSnapshot = remember(latestClosedYm, currentYear, currentMonth) {
+                        latestClosedYm != null &&
+                            (latestClosedYm.first > currentYear ||
+                                (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
+                    }
+                    val resolveRecentSlotYear: (Int) -> Int = remember(currentYear, currentMonth, hasCurrentMonthSnapshot) {
+                        { monthNum ->
+                            when {
+                                monthNum < currentMonth -> currentYear
+                                monthNum > currentMonth -> currentYear - 1
+                                else -> if (hasCurrentMonthSnapshot) currentYear else currentYear - 1
+                            }
+                        }
+                    }
                     val normalizeShortKolek: (String) -> String = remember {
                         { rawKol ->
                             val rawClean = rawKol.trim().uppercase().replace(" ", "").replace("-", "")
@@ -4758,40 +4863,16 @@ fun DashboardScreen(
                             }
                         }
                     }
-                    val isRealizationHistoryMonth: (Int) -> Boolean = remember(realDateTriple, currentYear, currentMonth, latestClosedYm) {
-                        { monthNum ->
+                    val isRealizationHistoryMonth: (Int, Int) -> Boolean = remember(realDateTriple) {
+                        { monthNum, slotYear ->
                             val triple = realDateTriple
-                            if (triple == null) {
-                                false
-                            } else {
-                                val realYear = triple.first
-                                val realMonth = triple.second
-                                if (realMonth != monthNum) {
-                                    false
-                                } else {
-                                    when {
-                                        monthNum < currentMonth -> realYear == currentYear
-                                        monthNum > currentMonth -> realYear == currentYear - 1
-                                        else -> {
-                                            val hasCurrentMonthSnapshot = latestClosedYm != null &&
-                                                (latestClosedYm.first > currentYear ||
-                                                    (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
-                                            val expectedSlotYear = if (realYear == currentYear || hasCurrentMonthSnapshot) {
-                                                currentYear
-                                            } else {
-                                                currentYear - 1
-                                            }
-                                            realYear == expectedSlotYear
-                                        }
-                                    }
-                                }
-                            }
+                            triple != null && triple.first == slotYear && triple.second == monthNum
                         }
                     }
-                    val resolveDisplayShortKolek: (Int, String) -> String = remember(normalizeShortKolek, isRealizationHistoryMonth) {
-                        { monthNum, rawKol ->
+                    val resolveDisplayShortKolek: (Int, Int, String) -> String = remember(normalizeShortKolek, isRealizationHistoryMonth) {
+                        { monthNum, slotYear, rawKol ->
                             val normalized = normalizeShortKolek(rawKol)
-                            if (normalized == "1" && isRealizationHistoryMonth(monthNum)) "-" else normalized
+                            if (normalized == "1" && isRealizationHistoryMonth(monthNum, slotYear)) "-" else normalized
                         }
                     }
 
@@ -4980,14 +5061,14 @@ fun DashboardScreen(
                                             }
                                         }
 
-                                        // Baris Ekstrakomp (3 kolom): Tenor | Update Pokok | Setor Pokok
+                                        // Baris Ekstrakomp (3 kolom): Alih Tagih | Update Pokok | Setor Pokok
                                         if (isEkstrakomp) {
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    DetailItemCol(label = "Tenor", value = "$resolvedTenor Bulan", icon = Icons.Outlined.Schedule)
+                                                    DetailItemCol(label = "Alih Tagih", value = formatDoubleClean(customer.pinalty, formatter), icon = Icons.Outlined.ReceiptLong)
                                                 }
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     DetailItemColWithChange(
@@ -5426,7 +5507,7 @@ fun DashboardScreen(
                                             if (selMonth != null) {
                                                 val monthLabel = monthNamesShort.getOrElse(selMonth - 1) { "Bln $selMonth" }
                                                 val selTgk = monthlyTunggakanHistory[selMonth]
-                                                val selKol = resolveDisplayShortKolek(selMonth, monthlyKolekHistory[selMonth] ?: "-")
+                                                val selKol = resolveDisplayShortKolek(selMonth, resolveRecentSlotYear(selMonth), monthlyKolekHistory[selMonth] ?: "-")
 
                                                 Box(
                                                     modifier = Modifier
@@ -5503,7 +5584,7 @@ fun DashboardScreen(
                                             ) {
                                                 monthsOrder.forEachIndexed { index, monthNum ->
                                                     val rawKol = monthlyKolekHistory[monthNum] ?: "-"
-                                                    val shortKol = resolveDisplayShortKolek(monthNum, rawKol)
+                                                    val shortKol = resolveDisplayShortKolek(monthNum, resolveRecentSlotYear(monthNum), rawKol)
                                                     val (bgColor, textColor, borderColor) = when {
                                                         shortKol == "1" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Color(0xFFA5D6A7))
                                                         shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), Color(0xFFFFEE58))
@@ -5896,7 +5977,7 @@ fun DashboardScreen(
                                         it.first != "SetorPokok"
                                     }
                                 }
-                                if (listPairs.isNotEmpty() && customer.menuType != "EKSTRAKOMP" && customer.menuType != "INTRAKOMP") {
+                                if (listPairs.isNotEmpty() && selectedBottomNav != "DASHBOARD" && activeDashboardCustomerTable == null && activeDashboardRealizedTable == null && customer.menuType != "EKSTRAKOMP" && customer.menuType != "INTRAKOMP") {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(14.dp),
@@ -5946,20 +6027,20 @@ fun DashboardScreen(
                                 }
                             }
                         } else {
-                            // TAB 1: RIWAYAT (Timeline Riwayat Kolektibilitas)
-                            val timelineEntries = remember(monthsOrder, currentYear, currentMonth, latestClosedYm) {
-                                val hasCurrentMonthSnapshot = latestClosedYm != null &&
-                                    (latestClosedYm.first > currentYear ||
-                                        (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
-                                monthsOrder.map { monthNum ->
-                                    val slotYear = when {
-                                        monthNum < currentMonth -> currentYear
-                                        monthNum > currentMonth -> currentYear - 1
-                                        else -> if (hasCurrentMonthSnapshot) currentYear else currentYear - 1
-                                    }
-                                    monthNum to slotYear
-                                }.sortedByDescending { (m, y) -> y * 100 + m }
+                            // TAB 1: RIWAYAT (Histori Kolek 24 Bulan + Timeline Riwayat Kolektibilitas 24 Bulan)
+                            val timelineEntries24 = remember(monthsOrder, currentYear, currentMonth, latestClosedYm) {
+                                val recent = monthsOrder.map { monthNum ->
+                                    val slotYear = resolveRecentSlotYear(monthNum)
+                                    Triple(monthNum, slotYear, monthNum)
+                                }
+                                val older = monthsOrder.map { monthNum ->
+                                    val slotYear = resolveRecentSlotYear(monthNum) - 1
+                                    Triple(monthNum, slotYear, monthNum + 12)
+                                }
+                                (recent + older).sortedByDescending { (m, y, _) -> y * 100 + m }
                             }
+                            var selectedRiwayatBox by remember(customer) { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+                            var selectedRiwayatBoxIdx by remember(customer) { mutableStateOf(0) }
 
                             Column(
                                 modifier = Modifier
@@ -5967,6 +6048,224 @@ fun DashboardScreen(
                                     .padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                // Card 1: Histori Kolek (24 Bulan) — 2 baris kotak dengan header tetap 1..12 mengikuti bulan berjalan
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("detail_riwayat_kolek_24_card"),
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Timeline,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF005FAF),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Histori Kolek (24 Bulan)",
+                                                    style = MaterialTheme.typography.titleSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 13.5.sp
+                                                    ),
+                                                    color = Color(0xFF0F172A)
+                                                )
+                                            }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                if (isMonthlyKolekLoading) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(15.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = Color(0xFF005FAF)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        viewModel.loadMonthlyKolekForCustomer(customer.noRekening, customer.cif, forceRefresh = true)
+                                                    },
+                                                    modifier = Modifier.size(28.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Refresh,
+                                                        contentDescription = "Refresh Riwayat Kolek 24 Bulan",
+                                                        tint = Color(0xFF005FAF),
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 1.dp)
+
+                                        val selBox = selectedRiwayatBox
+                                        if (selBox != null) {
+                                            val (selHistoryKey, selMonth, selYear) = selBox
+                                            val monthLabel = monthNamesShort.getOrElse(selMonth - 1) { "Bln $selMonth" }
+                                            val selTgk = monthlyTunggakanHistory[selHistoryKey]
+                                            val selKol = resolveDisplayShortKolek(selMonth, selYear, monthlyKolekHistory[selHistoryKey] ?: "-")
+
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .layout { measurable, constraints ->
+                                                        val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                                        val slotCenterX = ((selectedRiwayatBoxIdx + 0.5f) / 12f * constraints.maxWidth).toInt()
+                                                        val maxX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
+                                                        val x = (slotCenterX - placeable.width / 2).coerceIn(0, maxX)
+                                                        layout(constraints.maxWidth, placeable.height) {
+                                                            placeable.placeRelative(x, 0)
+                                                        }
+                                                    }
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = Color.White,
+                                                    shadowElevation = 4.dp,
+                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF005FAF)),
+                                                    modifier = Modifier
+                                                        .clickable { selectedRiwayatBox = null }
+                                                        .testTag("kolek_history_24_tunggakan_popup")
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                    ) {
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "$monthLabel $selYear (Bln $selMonth)",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 9.5.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = Color(0xFF005FAF)
+                                                            )
+                                                            if (selKol != "-") {
+                                                                Text(
+                                                                    text = "• Kol $selKol",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                                        fontSize = 9.5.sp,
+                                                                        fontWeight = FontWeight.SemiBold
+                                                                    ),
+                                                                    color = Color(0xFF475569)
+                                                                )
+                                                            }
+                                                        }
+                                                        val valueText = when {
+                                                            isMonthlyKolekLoading && selTgk == null && !monthlyTunggakanHistory.containsKey(selHistoryKey) -> "Memuat..."
+                                                            selTgk != null -> formatDoubleClean(selTgk, formatter)
+                                                            else -> "-"
+                                                        }
+                                                        Text(
+                                                            text = "Tunggakan: $valueText",
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontSize = 11.sp,
+                                                                fontWeight = FontWeight.Bold
+                                                            ),
+                                                            color = if (selTgk != null && selTgk > 0.0) Color(0xFFD32F2F) else Color(0xFF0F172A)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        listOf(
+                                            12 to "prev",
+                                            0 to "recent"
+                                        ).forEach { (keyOffset, tagPrefix) ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                monthsOrder.forEachIndexed { index, monthNum ->
+                                                    val historyKey = monthNum + keyOffset
+                                                    val slotYear = resolveRecentSlotYear(monthNum) - (if (keyOffset == 0) 0 else 1)
+                                                    val rawKol = monthlyKolekHistory[historyKey] ?: "-"
+                                                    val shortKol = resolveDisplayShortKolek(monthNum, slotYear, rawKol)
+                                                    val (bgColor, textColor, borderColor) = when {
+                                                        shortKol == "1" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Color(0xFFA5D6A7))
+                                                        shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), Color(0xFFFFEE58))
+                                                        shortKol == "3" -> Triple(Color(0xFFFFE0B2), Color(0xFFE65100), Color(0xFFFFB74D))
+                                                        shortKol == "4" -> Triple(Color(0xFFFFCCBC), Color(0xFFD84315), Color(0xFFFF8A65))
+                                                        shortKol == "5" -> Triple(Color(0xFFFFEBEE), Color(0xFFC62828), Color(0xFFEF9A9A))
+                                                        else -> Triple(Color(0xFFF8FAFC), Color(0xFF94A3B8), Color(0xFFE2E8F0))
+                                                    }
+                                                    val isSelected = selectedRiwayatBox?.first == historyKey
+
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(5.dp))
+                                                            .clickable {
+                                                                if (isSelected) {
+                                                                    selectedRiwayatBox = null
+                                                                } else {
+                                                                    selectedRiwayatBox = Triple(historyKey, monthNum, slotYear)
+                                                                    selectedRiwayatBoxIdx = index
+                                                                }
+                                                            }
+                                                            .padding(vertical = 2.dp)
+                                                            .testTag("kolek_history_24_${tagPrefix}_$monthNum"),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "$monthNum",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                                            color = if (isSelected) Color(0xFF005FAF) else Color(0xFF475569)
+                                                        )
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .height(24.dp)
+                                                                .clip(RoundedCornerShape(4.dp))
+                                                                .background(bgColor)
+                                                                .border(
+                                                                    width = if (isSelected) 1.5.dp else 0.7.dp,
+                                                                    color = if (isSelected) Color(0xFF005FAF) else borderColor,
+                                                                    shape = RoundedCornerShape(4.dp)
+                                                                ),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(
+                                                                text = shortKol,
+                                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                                    fontSize = if (shortKol.length > 2) 8.sp else 9.5.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = textColor
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -5997,7 +6296,7 @@ fun DashboardScreen(
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Text(
-                                                    text = "Riwayat Kolektibilitas",
+                                                    text = "Riwayat Kolektibilitas (24 Bulan)",
                                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 13.5.sp),
                                                     color = Color(0xFF0F172A)
                                                 )
@@ -6030,12 +6329,13 @@ fun DashboardScreen(
                                         Spacer(modifier = Modifier.height(2.dp))
 
                                         Column(modifier = Modifier.fillMaxWidth()) {
-                                            timelineEntries.forEachIndexed { idx, (monthNum, slotYear) ->
-                                                val rawKol = monthlyKolekHistory[monthNum] ?: "-"
-                                                val shortKol = resolveDisplayShortKolek(monthNum, rawKol)
-                                                val tgk = monthlyTunggakanHistory[monthNum]
+                                            timelineEntries24.forEachIndexed { idx, (monthNum, slotYear, historyKey) ->
+                                                val rawKol = monthlyKolekHistory[historyKey] ?: "-"
+                                                val shortKol = resolveDisplayShortKolek(monthNum, slotYear, rawKol)
+                                                val tgk = monthlyTunggakanHistory[historyKey]
+                                                val monthlyOs = monthlyOsHistory[historyKey]
                                                 val isFirst = idx == 0
-                                                val isLast = idx == timelineEntries.lastIndex
+                                                val isLast = idx == timelineEntries24.lastIndex
 
                                                 val statusLabel = when (shortKol) {
                                                     "1" -> "Lancar"
@@ -6060,6 +6360,15 @@ fun DashboardScreen(
                                                     else -> listOf(Color(0xFF94A3B8), Color(0xFFF1F5F9), Color(0xFFF1F5F9), Color(0xFF64748B))
                                                 }
 
+                                                val bakidebetDesc = when {
+                                                    isMonthlyKolekLoading && monthlyOs == null && !monthlyOsHistory.containsKey(monthNum) ->
+                                                        "Bakidebet : Memuat..."
+                                                    monthlyOs != null ->
+                                                        "Bakidebet : Rp. ${formatDoubleClean(monthlyOs, formatter)}"
+                                                    else ->
+                                                        "Bakidebet : -"
+                                                }
+
                                                 val detailDesc = when {
                                                     isMonthlyKolekLoading && tgk == null && !monthlyTunggakanHistory.containsKey(monthNum) ->
                                                         "Memuat riwayat tunggakan..."
@@ -6082,7 +6391,7 @@ fun DashboardScreen(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
                                                         .height(IntrinsicSize.Min)
-                                                        .testTag("riwayat_timeline_item_$monthNum")
+                                                        .testTag("riwayat_timeline_item_$historyKey")
                                                 ) {
                                                     // Left Timeline Node + Connector Line
                                                     Box(
@@ -6129,7 +6438,7 @@ fun DashboardScreen(
 
                                                     Spacer(modifier = Modifier.width(8.dp))
 
-                                                    // Right Content: Period + Status Pill & Subtitle
+                                                    // Right Content: Period + Kolek Pill (Left) | Bakidebet + Tunggakan (Right)
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Row(
                                                             modifier = Modifier
@@ -6137,24 +6446,21 @@ fun DashboardScreen(
                                                                 .padding(top = 8.dp, bottom = if (isLast) 4.dp else 12.dp),
                                                             verticalAlignment = Alignment.Top
                                                         ) {
-                                                            Text(
-                                                                text = periodText,
-                                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                                    fontSize = 12.5.sp,
-                                                                    fontWeight = FontWeight.Bold
-                                                                ),
-                                                                color = Color(0xFF0F172A),
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis,
-                                                                modifier = Modifier
-                                                                    .widthIn(min = 82.dp)
-                                                                    .padding(top = 4.dp)
-                                                            )
-                                                            Spacer(modifier = Modifier.width(10.dp))
                                                             Column(
-                                                                modifier = Modifier.weight(1f),
-                                                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                                                                modifier = Modifier.widthIn(min = 96.dp),
+                                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                                horizontalAlignment = Alignment.Start
                                                             ) {
+                                                                Text(
+                                                                    text = periodText,
+                                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                                        fontSize = 12.5.sp,
+                                                                        fontWeight = FontWeight.Bold
+                                                                    ),
+                                                                    color = Color(0xFF0F172A),
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
                                                                 Surface(
                                                                     color = pillBgColor,
                                                                     shape = RoundedCornerShape(50)
@@ -6162,15 +6468,31 @@ fun DashboardScreen(
                                                                     Text(
                                                                         text = statusLabel,
                                                                         style = MaterialTheme.typography.labelMedium.copy(
-                                                                            fontSize = 11.5.sp,
+                                                                            fontSize = 11.sp,
                                                                             fontWeight = FontWeight.Bold
                                                                         ),
                                                                         color = pillTextColor,
                                                                         maxLines = 1,
                                                                         overflow = TextOverflow.Ellipsis,
-                                                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                                                                     )
                                                                 }
+                                                            }
+                                                            Spacer(modifier = Modifier.width(10.dp))
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = bakidebetDesc,
+                                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                                        fontSize = 11.5.sp,
+                                                                        fontWeight = FontWeight.Bold
+                                                                    ),
+                                                                    color = Color(0xFF0F172A),
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
                                                                 Text(
                                                                     text = detailDesc,
                                                                     style = MaterialTheme.typography.bodySmall.copy(
@@ -8954,7 +9276,7 @@ fun DashboardScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = "Tersedia versi aplikasi yang lebih baru (${release.tagName}).",
+                                        text = "Tersedia versi aplikasi yang lebih baru ${release.tagName}.",
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF92400E)
@@ -9634,7 +9956,10 @@ fun CustomerTable(
     savingsMap: Map<String, List<com.example.data.model.SavingsAccount>> = emptyMap(),
     showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN"),
     showActivityTodayColumns: Boolean = false,
-    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap(),
+    showNpdColumn: Boolean = false,
+    hideFooterOsInfo: Boolean = false,
+    bottomPadding: Dp = if (selectedMenu == "KELOLAAN") 6.dp else 16.dp
 ) {
     val context = LocalContext.current
     val tableScrollState = rememberScrollState()
@@ -9905,7 +10230,7 @@ fun CustomerTable(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 16.dp, end = 16.dp, bottom = if (selectedMenu == "KELOLAAN") 6.dp else 16.dp)
+                .padding(start = 16.dp, end = 16.dp, bottom = bottomPadding)
         ) {
         Card(
             modifier = Modifier
@@ -9928,7 +10253,8 @@ fun CustomerTable(
                 onHeaderClick = onHeaderClick,
                 loggedInPN = loggedInPN,
                 showTunggakanColumn = showTunggakanColumn,
-                showActivityTodayColumns = showActivityTodayColumns
+                showActivityTodayColumns = showActivityTodayColumns,
+                showNpdColumn = showNpdColumn
             )
 
             HorizontalDivider(color = Color(0xFFFFCCB0))
@@ -9991,7 +10317,8 @@ fun CustomerTable(
                             dailyDataMap = dailyDataMap,
                             showTunggakanColumn = showTunggakanColumn,
                             showActivityTodayColumns = showActivityTodayColumns,
-                            collectionReportMap = collectionReportMap
+                            collectionReportMap = collectionReportMap,
+                            showNpdColumn = showNpdColumn
                         )
                         HorizontalDivider(color = Color(0xFFFFCCB0))
                     }
@@ -10009,6 +10336,9 @@ fun CustomerTable(
             }
             
             // Premium Bento table footer indicator matching HTML spec
+            val showInnerTableFooter = !hideFooterOsInfo || tableMetrics.checkedCount > 0 ||
+                selectedMenu == "EKSTRAKOMP" || selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN" || showJatuhTempoFilter
+            if (showInnerTableFooter) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -10110,7 +10440,7 @@ fun CustomerTable(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (selectedMenu != "KELOLAAN") {
+                    if (selectedMenu != "KELOLAAN" && !hideFooterOsInfo) {
                         Text(
                             text = "OS ${formatDoubleClean(sumOs, formatter)} Deb $totalData",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
@@ -10351,6 +10681,7 @@ fun CustomerTable(
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -11475,7 +11806,8 @@ fun TableHeader(
     onHeaderClick: (SortColumn) -> Unit,
     loggedInPN: String = "",
     showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN"),
-    showActivityTodayColumns: Boolean = false
+    showActivityTodayColumns: Boolean = false,
+    showNpdColumn: Boolean = false
 ) {
     val headerBgColor = if (selectedMenu == "EKSTRAKOMP") Color(0xFFD32F2F) else Color(0xFF005FAF)
     Row(
@@ -11676,7 +12008,7 @@ fun TableHeader(
                         sortDir = sortDir,
                         onClick = { onHeaderClick(SortColumn.KOLEK) }
                     )
-                    if (selectedMenu == "INTRAKOMP") {
+                    if (selectedMenu == "INTRAKOMP" || showNpdColumn) {
                         HeaderCell(
                             title = "NPD",
                             width = 45.dp,
@@ -11763,7 +12095,8 @@ fun TableRow(
     dailyDataMap: Map<String, CustomerEntity> = emptyMap(),
     showTunggakanColumn: Boolean = (selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN"),
     showActivityTodayColumns: Boolean = false,
-    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap(),
+    showNpdColumn: Boolean = false
 ) {
     val rawUniqueKey = remember(customer.noRekening, customer.cif, customer.namaNasabah) {
         if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
@@ -12158,7 +12491,7 @@ fun TableRow(
                     ) {
                         KolekBadge(kolek = customer.kolek, compact = true)
                     }
-                    if (selectedMenu == "INTRAKOMP") {
+                    if (selectedMenu == "INTRAKOMP" || showNpdColumn) {
                         // NPD
                         Text(
                             text = customer.npd,

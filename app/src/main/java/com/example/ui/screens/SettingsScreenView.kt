@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -24,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -42,7 +45,6 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import com.example.BuildConfig
-import com.example.ui.components.LoanAnnuityCalculatorSection
 import com.example.ui.components.PnLoginPopupDialog
 import com.example.ui.components.SettingsMenuPopupDialog
 import com.example.ui.components.SettingsWaveProfileHeader
@@ -54,7 +56,9 @@ import com.example.update.AppUpdateState
 fun SettingsScreenView(
     viewModel: CustomerViewModel,
     modifier: Modifier = Modifier,
-    onOpenAnalytics: () -> Unit = { viewModel.setBottomNav("DASHBOARD") }
+    onOpenAnalytics: () -> Unit = { viewModel.setBottomNav("DASHBOARD") },
+    onOpenInputLinks: () -> Unit = {},
+    onOpenLoanCalculator: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -79,7 +83,7 @@ fun SettingsScreenView(
             is AppUpdateState.UpToDate -> {
                 Toast.makeText(
                     context,
-                    "Aplikasi sudah versi terbaru (v${state.currentVersion})",
+                    "Aplikasi sudah versi terbaru v${state.currentVersion}",
                     Toast.LENGTH_SHORT
                 ).show()
                 hasManualUpdateCheck = false
@@ -109,23 +113,6 @@ fun SettingsScreenView(
     ) {
         viewModel.retryInstallAfterPermissionGranted()
     }
-
-    // Monthly Links
-    val url1 by viewModel.url1.collectAsState()
-    val url2 by viewModel.url2.collectAsState()
-    val url4 by viewModel.url4.collectAsState()
-    val eUrl2 by viewModel.eUrl2.collectAsState()
-
-    // Daily Links
-    val url3 by viewModel.url3.collectAsState()
-    val di319Url by viewModel.di319Url.collectAsState()
-    val lw325DailyUrl by viewModel.lw325DailyUrl.collectAsState()
-    val collectionReportUrl by viewModel.collectionReportUrl.collectAsState()
-    val eUrl1 by viewModel.eUrl1.collectAsState()
-
-    // User requested: "Input Link Spreadsheet default tertutup dan ketika di buka Default pada posisi daily"
-    var isInputLinkSelected by remember { mutableStateOf(false) }
-    var selectedLinkCategory by remember { mutableStateOf("DAILY") } // Default pada posisi daily ("DAILY", "MONTHLY", "LW321_ALL")
 
     // Dialogs for PN login & logoff
     var showLoginDialog by remember { mutableStateOf(false) }
@@ -387,15 +374,16 @@ fun SettingsScreenView(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
 
-                    // 2. Input Link Spreadsheet (Expandable Row)
+                    // 2. Input Link Spreadsheet (Halaman Baru)
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { isInputLinkSelected = !isInputLinkSelected },
+                            .testTag("input_link_toggle")
+                            .clickable { onOpenInputLinks() },
                         shape = RoundedCornerShape(16.dp),
-                        color = if (isInputLinkSelected) Color(0xFFEBF4FF) else Color.Transparent
+                        color = Color.Transparent
                     ) {
                         Row(
                             modifier = Modifier
@@ -414,15 +402,11 @@ fun SettingsScreenView(
                                 Text(
                                     text = "Input Link Spreadsheet",
                                     fontSize = 14.5.sp,
-                                    fontWeight = if (isInputLinkSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                    color = if (isInputLinkSelected) Color(0xFF005FAF) else Color(0xFF1E293B)
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF1E293B)
                                 )
                                 Text(
-                                    text = if (isInputLinkSelected) {
-                                        "Pilihan kategori link aktif di bawah"
-                                    } else {
-                                        "Kelola link Daily, Monthly & LW321 All"
-                                    },
+                                    text = "Kelola link Daily, Monthly & LW321 All",
                                     fontSize = 11.sp,
                                     color = Color(0xFF64748B),
                                     maxLines = 1,
@@ -430,311 +414,10 @@ fun SettingsScreenView(
                                 )
                             }
                             Icon(
-                                imageVector = if (isInputLinkSelected) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                contentDescription = if (isInputLinkSelected) "Tutup Input Link" else "Buka Input Link",
-                                tint = if (isInputLinkSelected) Color(0xFF005FAF) else Color(0xFF64748B)
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Buka Halaman Input Link Spreadsheet",
+                                tint = Color(0xFF64748B)
                             )
-                        }
-                    }
-
-                    // Konten 3 Kategori Link (LW321 All, Monthly, Daily)
-                    AnimatedVisibility(
-                        visible = isInputLinkSelected,
-                        enter = expandVertically(
-                            expandFrom = Alignment.Top,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                        ),
-                        exit = shrinkVertically(
-                            shrinkTowards = Alignment.Top,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFF1F5F9))
-                                    .padding(4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                CategoryTabItem(
-                                    title = "LW321 All",
-                                    isSelected = selectedLinkCategory == "LW321_ALL",
-                                    onClick = { selectedLinkCategory = "LW321_ALL" },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                CategoryTabItem(
-                                    title = "Monthly",
-                                    isSelected = selectedLinkCategory == "MONTHLY",
-                                    onClick = { selectedLinkCategory = "MONTHLY" },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                CategoryTabItem(
-                                    title = "Daily",
-                                    isSelected = selectedLinkCategory == "DAILY",
-                                    onClick = { selectedLinkCategory = "DAILY" },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xFFF8FAFC), RoundedCornerShape(14.dp))
-                                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
-                                    .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                when (selectedLinkCategory) {
-                                    "LW321_ALL" -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CalendarMonth,
-                                                contentDescription = null,
-                                                tint = Color(0xFF005FAF),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "LW321 All (12 Bulan Januari - Desember)",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF00386B)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Masukkan link spreadsheet LW321 untuk setiap bulan:",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF535F70)
-                                        )
-
-                                        val monthNames = listOf(
-                                            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-                                            "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-                                        )
-
-                                        monthNames.forEachIndexed { index, monthName ->
-                                            val monthNum = index + 1
-                                            val currentVal by viewModel.lw321AllUrls[monthNum]?.collectAsState() ?: remember { mutableStateOf("") }
-                                            LinkInputField(
-                                                label = "${String.format("%02d", monthNum)}. $monthName",
-                                                value = currentVal,
-                                                onValueChange = { viewModel.saveLw321AllLink(monthNum, it) },
-                                                onPaste = {
-                                                    val clip = clipboardManager.getText()?.text ?: ""
-                                                    if (clip.isNotBlank()) {
-                                                        viewModel.saveLw321AllLink(monthNum, clip)
-                                                        Toast.makeText(context, "$monthName link disalin!", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                },
-                                                onClear = { viewModel.saveLw321AllLink(monthNum, "") }
-                                            )
-                                        }
-                                    }
-
-                                    "MONTHLY" -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DateRange,
-                                                contentDescription = null,
-                                                tint = Color(0xFF005FAF),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Monthly Links",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF00386B)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Input link spreadsheet bulanan dan database:",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF535F70)
-                                        )
-
-                                        Text(
-                                            text = "Intrakomp",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF00386B),
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        )
-                                        LinkInputField(
-                                            label = "LW321 Bulan Lalu",
-                                            value = url1,
-                                            onValueChange = { viewModel.saveLink("url_1", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("url_1", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("url_1", "") }
-                                        )
-
-                                        LinkInputField(
-                                            label = "LW321 Akhir Bulan",
-                                            value = url2,
-                                            onValueChange = { viewModel.saveLink("url_2", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("url_2", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("url_2", "") }
-                                        )
-
-                                        Text(
-                                            text = "Ekstrakomp",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF00386B),
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        )
-                                        LinkInputField(
-                                            label = "LW325 Akhir Bulan",
-                                            value = eUrl1,
-                                            onValueChange = { viewModel.saveLink("e_url_1", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("e_url_1", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("e_url_1", "") }
-                                        )
-
-                                        Text(
-                                            text = "Database",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF00386B),
-                                            modifier = Modifier.padding(top = 4.dp)
-                                        )
-                                        LinkInputField(
-                                            label = "Database LW321",
-                                            value = url4,
-                                            onValueChange = { viewModel.saveLink("url_4", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("url_4", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("url_4", "") }
-                                        )
-
-                                        LinkInputField(
-                                            label = "Database LW325",
-                                            value = eUrl2,
-                                            onValueChange = { viewModel.saveLink("e_url_2", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("e_url_2", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("e_url_2", "") }
-                                        )
-                                    }
-
-                                    "DAILY" -> {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Today,
-                                                contentDescription = null,
-                                                tint = Color(0xFF005FAF),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Text(
-                                                text = "Daily Links",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF00386B)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Input link spreadsheet harian (Daily):",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color(0xFF535F70)
-                                        )
-
-                                        LinkInputField(
-                                            label = "LW321 Daily",
-                                            value = url3,
-                                            onValueChange = { viewModel.saveLink("url_3", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("url_3", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("url_3", "") }
-                                        )
-
-                                        LinkInputField(
-                                            label = "DI319",
-                                            value = di319Url,
-                                            onValueChange = { viewModel.saveLink("di319_url", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("di319_url", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("di319_url", "") }
-                                        )
-
-                                        LinkInputField(
-                                            label = "LW325 Daily",
-                                            value = lw325DailyUrl,
-                                            onValueChange = { viewModel.saveLink("lw325_daily_url", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("lw325_daily_url", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("lw325_daily_url", "") }
-                                        )
-
-                                        LinkInputField(
-                                            label = "Collection Report",
-                                            value = collectionReportUrl,
-                                            onValueChange = { viewModel.saveLink("collection_report_url", it) },
-                                            onPaste = {
-                                                val clip = clipboardManager.getText()?.text ?: ""
-                                                viewModel.saveLink("collection_report_url", clip)
-                                            },
-                                            onClear = { viewModel.saveLink("collection_report_url", "") }
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(4.dp))
-
-                                Button(
-                                    onClick = {
-                                        viewModel.refreshSpreadsheetData()
-                                        Toast.makeText(context, "Link tersimpan & sedang disinkronkan...", Toast.LENGTH_SHORT).show()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF005FAF)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                ) {
-                                    if (isRefreshing) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Sedang Menyinkronkan...")
-                                    } else {
-                                        Icon(imageVector = Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Simpan & Sinkronkan Sekarang", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
                         }
                     }
 
@@ -800,8 +483,52 @@ fun SettingsScreenView(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
 
-                    // 4. Kalkulator Pinjaman (Popup Row Style)
-                    LoanAnnuityCalculatorSection(usePopupRowStyle = true)
+                    // 4. Kalkulator Pinjaman (Halaman Baru)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .testTag("loan_calc_toggle")
+                            .clickable { onOpenLoanCalculator() },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Calculate,
+                                contentDescription = "Kalkulator Pinjaman",
+                                tint = Color(0xFF005FAF),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Kalkulator Pinjaman",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF1E293B)
+                                )
+                                Text(
+                                    text = "Simulasi angsuran Kupedes, Kupra & KUR",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Buka Halaman Kalkulator Pinjaman",
+                                tint = Color(0xFF64748B)
+                            )
+                        }
+                    }
 
                     // 5. Kalkulator Selisih Bulan (Popup Row Style)
                     Surface(
@@ -1275,6 +1002,441 @@ fun SettingsScreenView(
             viewModel = viewModel,
             onDismiss = { showEditWaDialog = false }
         )
+    }
+}
+
+@Composable
+fun SpreadsheetLinksPage(
+    viewModel: CustomerViewModel,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
+    val isRefreshing by viewModel.isRefreshing.collectAsState()
+
+    // Monthly Links
+    val url1 by viewModel.url1.collectAsState()
+    val url2 by viewModel.url2.collectAsState()
+    val url4 by viewModel.url4.collectAsState()
+    val eUrl2 by viewModel.eUrl2.collectAsState()
+
+    // Daily Links
+    val url3 by viewModel.url3.collectAsState()
+    val di319Url by viewModel.di319Url.collectAsState()
+    val lw325DailyUrl by viewModel.lw325DailyUrl.collectAsState()
+    val collectionReportUrl by viewModel.collectionReportUrl.collectAsState()
+    val eUrl1 by viewModel.eUrl1.collectAsState()
+
+    var selectedLinkCategory by remember { mutableStateOf("DAILY") }
+
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("spreadsheet_links_page"),
+        color = Color(0xFFF3F6FB)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding()
+        ) {
+            // Top Gradient Header with Back Navigation (matching LoanCalculatorPage)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF003B73), Color(0xFF005FAF))
+                        ),
+                        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                    )
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, bottom = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp)
+                        .align(Alignment.Center)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("input_links_page_back")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali ke Setting",
+                            tint = Color.White
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Input Link Spreadsheet",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Kelola link Daily, Monthly & LW321 All",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Top Control Area: Simpan & Sinkronkan Button above LW321 All | Monthly | Daily Tabs
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 14.dp, bottom = 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.refreshSpreadsheetData()
+                            viewModel.ensureMonthlyKolekHistoryLoaded(
+                                forceRefresh = selectedLinkCategory == "LW321_ALL"
+                            )
+                            Toast.makeText(context, "Link tersimpan & sedang disinkronkan...", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF005FAF)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("input_links_save_sync_button")
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Sedang Menyinkronkan...", fontWeight = FontWeight.Bold)
+                        } else {
+                            Icon(imageVector = Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Simpan & Sinkronkan Sekarang", fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFFE2E8F0))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CategoryTabItem(
+                            title = "LW321 All",
+                            isSelected = selectedLinkCategory == "LW321_ALL",
+                            onClick = { selectedLinkCategory = "LW321_ALL" },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("input_links_tab_lw321_all")
+                        )
+                        CategoryTabItem(
+                            title = "Monthly",
+                            isSelected = selectedLinkCategory == "MONTHLY",
+                            onClick = { selectedLinkCategory = "MONTHLY" },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("input_links_tab_monthly")
+                        )
+                        CategoryTabItem(
+                            title = "Daily",
+                            isSelected = selectedLinkCategory == "DAILY",
+                            onClick = { selectedLinkCategory = "DAILY" },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("input_links_tab_daily")
+                        )
+                    }
+                }
+            }
+
+            // Scrollable Link Input Form Card
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 4.dp, bottom = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 640.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    shadowElevation = 2.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        when (selectedLinkCategory) {
+                            "LW321_ALL" -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.CalendarMonth,
+                                        contentDescription = null,
+                                        tint = Color(0xFF005FAF),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "LW321 All (24 Bulan Januari - Desember)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF00386B)
+                                    )
+                                }
+                                Text(
+                                    text = "Masukkan link spreadsheet LW321 untuk 24 bulan terakhir:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF535F70)
+                                )
+
+                                val monthNames = listOf(
+                                    "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+                                    "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+                                )
+
+                                (1..24).forEach { monthNum ->
+                                    if (monthNum == 13) {
+                                        HorizontalDivider(
+                                            color = Color(0xFFE2E8F0),
+                                            modifier = Modifier.padding(vertical = 4.dp)
+                                        )
+                                        Text(
+                                            text = "12 Bulan Sebelumnya (13 - 24)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF00386B)
+                                        )
+                                    }
+                                    val monthName = monthNames[(monthNum - 1) % 12]
+                                    val currentVal by viewModel.lw321AllUrls[monthNum]?.collectAsState() ?: remember { mutableStateOf("") }
+                                    LinkInputField(
+                                        label = "${String.format("%02d", monthNum)}. $monthName",
+                                        value = currentVal,
+                                        onValueChange = { viewModel.saveLw321AllLink(monthNum, it) },
+                                        onPaste = {
+                                            val clip = clipboardManager.getText()?.text ?: ""
+                                            if (clip.isNotBlank()) {
+                                                viewModel.saveLw321AllLink(monthNum, clip)
+                                                Toast.makeText(context, "$monthNum. $monthName link disalin!", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                        onClear = { viewModel.saveLw321AllLink(monthNum, "") }
+                                    )
+                                }
+                            }
+
+                            "MONTHLY" -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DateRange,
+                                        contentDescription = null,
+                                        tint = Color(0xFF005FAF),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Monthly Links",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF00386B)
+                                    )
+                                }
+                                Text(
+                                    text = "Input link spreadsheet bulanan dan database:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF535F70)
+                                )
+
+                                Text(
+                                    text = "Intrakomp",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00386B),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                LinkInputField(
+                                    label = "LW321 Bulan Lalu",
+                                    value = url1,
+                                    onValueChange = { viewModel.saveLink("url_1", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("url_1", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("url_1", "") }
+                                )
+
+                                LinkInputField(
+                                    label = "LW321 Akhir Bulan",
+                                    value = url2,
+                                    onValueChange = { viewModel.saveLink("url_2", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("url_2", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("url_2", "") }
+                                )
+
+                                Text(
+                                    text = "Ekstrakomp",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00386B),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                LinkInputField(
+                                    label = "LW325 Akhir Bulan",
+                                    value = eUrl1,
+                                    onValueChange = { viewModel.saveLink("e_url_1", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("e_url_1", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("e_url_1", "") }
+                                )
+
+                                Text(
+                                    text = "Database",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00386B),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                                LinkInputField(
+                                    label = "Database LW321",
+                                    value = url4,
+                                    onValueChange = { viewModel.saveLink("url_4", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("url_4", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("url_4", "") }
+                                )
+
+                                LinkInputField(
+                                    label = "Database LW325",
+                                    value = eUrl2,
+                                    onValueChange = { viewModel.saveLink("e_url_2", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("e_url_2", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("e_url_2", "") }
+                                )
+                            }
+
+                            "DAILY" -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Today,
+                                        contentDescription = null,
+                                        tint = Color(0xFF005FAF),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Daily Links",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF00386B)
+                                    )
+                                }
+                                Text(
+                                    text = "Input link spreadsheet harian (Daily):",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF535F70)
+                                )
+
+                                LinkInputField(
+                                    label = "LW321 Daily",
+                                    value = url3,
+                                    onValueChange = { viewModel.saveLink("url_3", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("url_3", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("url_3", "") }
+                                )
+
+                                LinkInputField(
+                                    label = "DI319",
+                                    value = di319Url,
+                                    onValueChange = { viewModel.saveLink("di319_url", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("di319_url", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("di319_url", "") }
+                                )
+
+                                LinkInputField(
+                                    label = "LW325 Daily",
+                                    value = lw325DailyUrl,
+                                    onValueChange = { viewModel.saveLink("lw325_daily_url", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("lw325_daily_url", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("lw325_daily_url", "") }
+                                )
+
+                                LinkInputField(
+                                    label = "Collection Report",
+                                    value = collectionReportUrl,
+                                    onValueChange = { viewModel.saveLink("collection_report_url", it) },
+                                    onPaste = {
+                                        val clip = clipboardManager.getText()?.text ?: ""
+                                        viewModel.saveLink("collection_report_url", clip)
+                                    },
+                                    onClear = { viewModel.saveLink("collection_report_url", "") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

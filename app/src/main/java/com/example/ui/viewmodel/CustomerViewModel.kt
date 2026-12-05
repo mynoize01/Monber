@@ -202,8 +202,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     val collectionReportUrl = MutableStateFlow(sharedPrefs.getString("collection_report_url", "") ?: "")
     val linkDatabaseUrl = MutableStateFlow(sharedPrefs.getString("link_database_url", sharedPrefs.getString("url_4", "") ?: "") ?: "")
 
-    // LW321 All 12 Months URLs (1..12)
-    val lw321AllUrls: Map<Int, MutableStateFlow<String>> = (1..12).associateWith { month ->
+    // LW321 All 24 Months URLs (1..24)
+    val lw321AllUrls: Map<Int, MutableStateFlow<String>> = (1..24).associateWith { month ->
         MutableStateFlow(sharedPrefs.getString("lw321_all_$month", "") ?: "")
     }
 
@@ -347,12 +347,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     // Independent Filter Mantri per Menu
     val filterMantriDashboard = MutableStateFlow("SEMUA")
 
-    // 12-Month Kolek & Tunggakan History for Customer Detail Dialog & Pipeline Pinjaman (from LW321 All Links)
+    // 12-Month Kolek, Tunggakan & OS (Bakidebet) History for Customer Detail Dialog & Pipeline Pinjaman (from LW321 All Links)
     private val monthlyLw321KolekCache = java.util.concurrent.ConcurrentHashMap<Int, Map<String, String>>()
     private val monthlyLw321TunggakanCache = java.util.concurrent.ConcurrentHashMap<Int, Map<String, Double>>()
+    private val monthlyLw321OsCache = java.util.concurrent.ConcurrentHashMap<Int, Map<String, Double>>()
     val monthlyKolekHistoryByMonth = MutableStateFlow<Map<Int, Map<String, String>>>(emptyMap())
     val monthlyKolekHistory = MutableStateFlow<Map<Int, String>>(emptyMap())
     val monthlyTunggakanHistory = MutableStateFlow<Map<Int, Double?>>(emptyMap())
+    val monthlyOsHistory = MutableStateFlow<Map<Int, Double?>>(emptyMap())
     val isMonthlyKolekLoading = MutableStateFlow(false)
     private val isPrefetchingMonthlyHistory = MutableStateFlow(false)
     private var lastMonthlyHistoryCustomerKey: String = ""
@@ -363,12 +365,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     private fun buildHistoryMapsFromEntities(
         list: List<com.example.data.model.CustomerEntity>
-    ): Pair<Map<String, String>, Map<String, Double>> {
+    ): SpreadsheetService.MonthlyLw321Maps {
         val kolekMap = HashMap<String, String>(list.size * 4)
         val tgkMap = HashMap<String, Double>(list.size * 4)
+        val osMap = HashMap<String, Double>(list.size * 4)
         for (item in list) {
             val k = item.kolek.trim()
             val t = item.totalTunggakan
+            val o = item.osPinjaman
             val keys = ArrayList<String>(7)
             val rawRek = item.noRekening.trim()
             if (rawRek.isNotBlank()) {
@@ -394,9 +398,10 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             for (key in keys) {
                 if (k.isNotBlank()) kolekMap.putIfAbsent(key, k)
                 tgkMap.putIfAbsent(key, t)
+                osMap.putIfAbsent(key, o)
             }
         }
-        return kolekMap to tgkMap
+        return SpreadsheetService.MonthlyLw321Maps(kolekMap, tgkMap, osMap)
     }
 
     // Prior Month Kolek Map for Dashboard Kolek Downgrade & Upgrade (from LW321 All)
@@ -518,6 +523,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         if (prevUrl != trimmed) {
             monthlyLw321KolekCache.remove(month)
             monthlyLw321TunggakanCache.remove(month)
+            monthlyLw321OsCache.remove(month)
             publishMonthlyKolekHistory()
         }
     }
@@ -1093,19 +1099,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                                 )
                                                 val kolekData = calculateKolekSummary(uniqueMonth)
                                                 val mantriData = calculateMantriSummaries(uniqueMonth)
-                                                val historyPair = buildHistoryMapsFromEntities(uniqueMonth)
-                                                Triple(uniqueMonth, sumData, kolekData) to (mantriData to historyPair)
+                                                val historyMaps = buildHistoryMapsFromEntities(uniqueMonth)
+                                                Triple(uniqueMonth, sumData, kolekData) to (mantriData to historyMaps)
                                             }
                                         }
                                         if (result != null) {
                                             val (uniqueMonth, sumData, kolekData) = result.first
-                                            val (mantriData, historyPair) = result.second
-                                            val (derivedK, derivedT) = historyPair
+                                            val (mantriData, historyMaps) = result.second
                                             repository.savePeriodCustomers("PERIOD_LW321_ALL_$m", uniqueMonth)
-                                            if (derivedK.isNotEmpty() || derivedT.isNotEmpty()) {
-                                                repository.saveMonthlyHistory(m, derivedK, derivedT)
+                                            if (historyMaps.kolekMap.isNotEmpty() || historyMaps.tunggakanMap.isNotEmpty() || historyMaps.osMap.isNotEmpty()) {
+                                                repository.saveMonthlyHistory(m, historyMaps.kolekMap, historyMaps.tunggakanMap, historyMaps.osMap)
                                             }
-                                            send(m to Triple(sumData, kolekData, mantriData to historyPair))
+                                            send(m to Triple(sumData, kolekData, mantriData to historyMaps))
                                         }
                                     }
                                 }
@@ -1115,13 +1120,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
                     monthlyStream.collect { (m, payload) ->
                         val (sumData, kolekData, rest) = payload
-                        val (mantriData, historyPair) = rest
-                        val (derivedK, derivedT) = historyPair
+                        val (mantriData, historyMaps) = rest
                         updatedSummary[m] = sumData
                         updatedKolek[m] = kolekData
                         updatedMantri[m] = mantriData
-                        if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
-                        if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
+                        if (historyMaps.kolekMap.isNotEmpty()) monthlyLw321KolekCache[m] = historyMaps.kolekMap
+                        if (historyMaps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[m] = historyMaps.tunggakanMap
+                        if (historyMaps.osMap.isNotEmpty()) monthlyLw321OsCache[m] = historyMaps.osMap
                         changed = true
 
                         dashboardMonthlySummary.value = updatedSummary.toMap()
@@ -1518,28 +1523,44 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 }
                 recomputeMonthlyRealisasiChartInternal()
 
-                // 4. Hydrate / migrate 12-month history caches from Room MonthlyHistoryDao (or PERIOD_LW321_ALL_1..12)
+                // 4. Hydrate / migrate 24-month history caches from Room MonthlyHistoryDao (or PERIOD_LW321_ALL_1..24)
                 val cachedHistoryMonths = repository.getCachedHistoryMonthsOnce()
-                for (m in 1..12) {
+                val cachedHistoryMonthsWithOs = repository.getCachedHistoryMonthsWithOsOnce()
+                for (m in 1..24) {
                     if (m in cachedHistoryMonths) {
-                        val (kMap, tMap) = repository.getMonthlyHistoryMapsOnce(m)
-                        if (kMap.isNotEmpty()) monthlyLw321KolekCache[m] = kMap
-                        if (tMap.isNotEmpty()) monthlyLw321TunggakanCache[m] = tMap
+                        val maps = repository.getMonthlyHistoryMapsOnce(m)
+                        if (maps.kolekMap.isNotEmpty()) monthlyLw321KolekCache[m] = maps.kolekMap
+                        if (maps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[m] = maps.tunggakanMap
+                        if (maps.osMap.isNotEmpty()) {
+                            monthlyLw321OsCache[m] = maps.osMap
+                        } else if (m !in cachedHistoryMonthsWithOs) {
+                            val cachedPeriodMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
+                            if (cachedPeriodMonth.isNotEmpty()) {
+                                val derived = buildHistoryMapsFromEntities(cachedPeriodMonth)
+                                if (derived.osMap.isNotEmpty()) {
+                                    monthlyLw321OsCache[m] = derived.osMap
+                                    repository.saveMonthlyHistory(m, maps.kolekMap.ifEmpty { derived.kolekMap }, maps.tunggakanMap.ifEmpty { derived.tunggakanMap }, derived.osMap)
+                                }
+                            }
+                        }
                     } else {
                         val legacyKolek = LocalSummaryCache.loadMonthlyKolekMap(getApplication(), m).orEmpty()
                         val legacyTgk = LocalSummaryCache.loadMonthlyTunggakanMap(getApplication(), m).orEmpty()
+                        val legacyOs = LocalSummaryCache.loadMonthlyOsMap(getApplication(), m).orEmpty()
                         if (legacyKolek.isNotEmpty() || legacyTgk.isNotEmpty()) {
                             if (legacyKolek.isNotEmpty()) monthlyLw321KolekCache[m] = legacyKolek
                             if (legacyTgk.isNotEmpty()) monthlyLw321TunggakanCache[m] = legacyTgk
-                            repository.saveMonthlyHistory(m, legacyKolek, legacyTgk)
+                            if (legacyOs.isNotEmpty()) monthlyLw321OsCache[m] = legacyOs
+                            repository.saveMonthlyHistory(m, legacyKolek, legacyTgk, legacyOs)
                         } else {
                             val cachedPeriodMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
                             if (cachedPeriodMonth.isNotEmpty()) {
-                                val (derivedK, derivedT) = buildHistoryMapsFromEntities(cachedPeriodMonth)
-                                if (derivedK.isNotEmpty()) monthlyLw321KolekCache[m] = derivedK
-                                if (derivedT.isNotEmpty()) monthlyLw321TunggakanCache[m] = derivedT
-                                if (derivedK.isNotEmpty() || derivedT.isNotEmpty()) {
-                                    repository.saveMonthlyHistory(m, derivedK, derivedT)
+                                val derived = buildHistoryMapsFromEntities(cachedPeriodMonth)
+                                if (derived.kolekMap.isNotEmpty()) monthlyLw321KolekCache[m] = derived.kolekMap
+                                if (derived.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[m] = derived.tunggakanMap
+                                if (derived.osMap.isNotEmpty()) monthlyLw321OsCache[m] = derived.osMap
+                                if (derived.kolekMap.isNotEmpty() || derived.tunggakanMap.isNotEmpty() || derived.osMap.isNotEmpty()) {
+                                    repository.saveMonthlyHistory(m, derived.kolekMap, derived.tunggakanMap, derived.osMap)
                                 }
                             }
                         }
@@ -1626,7 +1647,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Prefetch all 12 months for LW321 and save to Room MonthlyHistoryEntity.
+     * Prefetch all 24 months for LW321 and save to Room MonthlyHistoryEntity.
      * Resolves Room/file caches first, then streams missing months concurrently via Flow + Semaphore-bounded Deferred tasks.
      */
     suspend fun prefetchAllMonthlyKolek(forceRefresh: Boolean = false) {
@@ -1634,19 +1655,24 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         val hasNetwork = isOffline || repository.isNetworkAvailable(getApplication())
         val sourcesToFetch = linkedMapOf<Int, Pair<String?, String?>>()
 
-        for (m in 1..12) {
+        for (m in 1..24) {
             try {
                 var existingKolek = monthlyLw321KolekCache[m]
                 var existingTgk = monthlyLw321TunggakanCache[m]
-                if (!forceRefresh && (existingKolek == null || existingTgk == null)) {
-                    val (roomKolek, roomTgk) = repository.getMonthlyHistoryMapsOnce(m)
-                    if (existingKolek == null && roomKolek.isNotEmpty()) {
-                        existingKolek = roomKolek
-                        monthlyLw321KolekCache[m] = roomKolek
+                var existingOs = monthlyLw321OsCache[m]
+                if (!forceRefresh && (existingKolek == null || existingTgk == null || existingOs == null)) {
+                    val roomMaps = repository.getMonthlyHistoryMapsOnce(m)
+                    if (existingKolek == null && roomMaps.kolekMap.isNotEmpty()) {
+                        existingKolek = roomMaps.kolekMap
+                        monthlyLw321KolekCache[m] = roomMaps.kolekMap
                     }
-                    if (existingTgk == null && roomTgk.isNotEmpty()) {
-                        existingTgk = roomTgk
-                        monthlyLw321TunggakanCache[m] = roomTgk
+                    if (existingTgk == null && roomMaps.tunggakanMap.isNotEmpty()) {
+                        existingTgk = roomMaps.tunggakanMap
+                        monthlyLw321TunggakanCache[m] = roomMaps.tunggakanMap
+                    }
+                    if (existingOs == null && roomMaps.osMap.isNotEmpty()) {
+                        existingOs = roomMaps.osMap
+                        monthlyLw321OsCache[m] = roomMaps.osMap
                     }
                 }
                 if (!forceRefresh && existingKolek == null) {
@@ -1661,14 +1687,24 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         monthlyLw321TunggakanCache[m] = existingTgk
                     }
                 }
-                if (!forceRefresh && !existingKolek.isNullOrEmpty() && !existingTgk.isNullOrEmpty()) {
+                if (!forceRefresh && existingOs == null) {
+                    existingOs = LocalSummaryCache.loadMonthlyOsMap(getApplication(), m)
+                    if (!existingOs.isNullOrEmpty()) {
+                        monthlyLw321OsCache[m] = existingOs
+                    }
+                }
+                if (!forceRefresh && !existingKolek.isNullOrEmpty() && !existingTgk.isNullOrEmpty() && !existingOs.isNullOrEmpty()) {
                     continue
                 }
                 if (!hasNetwork) continue
 
                 val url = lw321AllUrls[m]?.value ?: ""
                 val offlineContent = if (isOffline) {
-                    getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
+                    if (m in 1..12) {
+                        getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
+                    } else {
+                        getOfflineFileContent("lw321_all_$m")
+                    }
                 } else null
 
                 if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
@@ -1683,11 +1719,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         if (sourcesToFetch.isNotEmpty()) {
             try {
                 repository.fetchMonthlyKolekStream(sourcesToFetch, concurrency = 4).collect { (m, maps) ->
-                    val (fetchedKolek, fetchedTgk) = maps
-                    if (fetchedKolek.isNotEmpty() || fetchedTgk.isNotEmpty()) {
-                        if (fetchedKolek.isNotEmpty()) monthlyLw321KolekCache[m] = fetchedKolek
-                        if (fetchedTgk.isNotEmpty()) monthlyLw321TunggakanCache[m] = fetchedTgk
-                        repository.saveMonthlyHistory(m, fetchedKolek, fetchedTgk)
+                    if (maps.kolekMap.isNotEmpty() || maps.tunggakanMap.isNotEmpty() || maps.osMap.isNotEmpty()) {
+                        if (maps.kolekMap.isNotEmpty()) monthlyLw321KolekCache[m] = maps.kolekMap
+                        if (maps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[m] = maps.tunggakanMap
+                        if (maps.osMap.isNotEmpty()) monthlyLw321OsCache[m] = maps.osMap
+                        repository.saveMonthlyHistory(m, maps.kolekMap, maps.tunggakanMap, maps.osMap)
                         publishMonthlyKolekHistory()
                     }
                 }
@@ -1701,7 +1737,16 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     fun ensureMonthlyKolekHistoryLoaded(forceRefresh: Boolean = false) {
         if (isPrefetchingMonthlyHistory.value && !forceRefresh) return
-        if (!forceRefresh && monthlyLw321KolekCache.size >= 12) {
+        val configuredMonths = lw321AllUrls.filterValues { it.value.isNotBlank() }.keys
+        if (!forceRefresh &&
+            !isOfflineModeEnabled.value &&
+            configuredMonths.isNotEmpty() &&
+            configuredMonths.all { monthlyLw321KolekCache.containsKey(it) }
+        ) {
+            publishMonthlyKolekHistory()
+            return
+        }
+        if (!forceRefresh && monthlyLw321KolekCache.size >= 24) {
             publishMonthlyKolekHistory()
             return
         }
@@ -1725,6 +1770,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             lastMonthlyHistoryCustomerKey = currentKey
             monthlyKolekHistory.value = emptyMap()
             monthlyTunggakanHistory.value = emptyMap()
+            monthlyOsHistory.value = emptyMap()
         }
         viewModelScope.launch(Dispatchers.IO) {
             isMonthlyKolekLoading.value = true
@@ -1746,36 +1792,46 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 val hasNetwork = isOffline || repository.isNetworkAvailable(getApplication())
 
                 // Fast indexed SQLite lookup from Room first
-                val (roomCustKolek, roomCustTgk) = if (!forceRefresh) {
+                val roomCustHistory = if (!forceRefresh) {
                     repository.getCustomerMonthlyHistoryOnce(lookupKeys)
-                } else (emptyMap<Int, String>() to emptyMap<Int, Double?>())
+                } else com.example.data.repository.CustomerRepository.CustomerMonthlyHistoryResult()
                 val cachedMonthsInRoom = if (!forceRefresh) {
                     repository.getCachedHistoryMonthsOnce()
+                } else emptySet()
+                val cachedMonthsWithOsInRoom = if (!forceRefresh) {
+                    repository.getCachedHistoryMonthsWithOsOnce()
                 } else emptySet()
 
                 val resultMap = mutableMapOf<Int, String>()
                 val tunggakanResultMap = mutableMapOf<Int, Double?>()
+                val osResultMap = mutableMapOf<Int, Double?>()
                 val monthsNeedingFetch = mutableListOf<Int>()
 
-                for (m in 1..12) {
-                    if (!forceRefresh && m in cachedMonthsInRoom) {
-                        resultMap[m] = roomCustKolek[m] ?: "-"
-                        tunggakanResultMap[m] = roomCustTgk[m]
+                for (m in 1..24) {
+                    if (!forceRefresh && m in cachedMonthsInRoom && m in cachedMonthsWithOsInRoom) {
+                        resultMap[m] = roomCustHistory.kolek[m] ?: "-"
+                        tunggakanResultMap[m] = roomCustHistory.tunggakan[m]
+                        osResultMap[m] = roomCustHistory.os[m]
                         continue
                     }
 
                     var monthMap = if (forceRefresh) null else monthlyLw321KolekCache[m]
                     var tgkMap = if (forceRefresh) null else monthlyLw321TunggakanCache[m]
+                    var osMap = if (forceRefresh) null else monthlyLw321OsCache[m]
 
-                    if (!forceRefresh && (monthMap == null || tgkMap == null)) {
-                        val (roomKolekMap, roomTgkMap) = repository.getMonthlyHistoryMapsOnce(m)
-                        if (monthMap == null && roomKolekMap.isNotEmpty()) {
-                            monthMap = roomKolekMap
-                            monthlyLw321KolekCache[m] = roomKolekMap
+                    if (!forceRefresh && (monthMap == null || tgkMap == null || osMap == null)) {
+                        val roomMaps = repository.getMonthlyHistoryMapsOnce(m)
+                        if (monthMap == null && roomMaps.kolekMap.isNotEmpty()) {
+                            monthMap = roomMaps.kolekMap
+                            monthlyLw321KolekCache[m] = roomMaps.kolekMap
                         }
-                        if (tgkMap == null && roomTgkMap.isNotEmpty()) {
-                            tgkMap = roomTgkMap
-                            monthlyLw321TunggakanCache[m] = roomTgkMap
+                        if (tgkMap == null && roomMaps.tunggakanMap.isNotEmpty()) {
+                            tgkMap = roomMaps.tunggakanMap
+                            monthlyLw321TunggakanCache[m] = roomMaps.tunggakanMap
+                        }
+                        if (osMap == null && roomMaps.osMap.isNotEmpty()) {
+                            osMap = roomMaps.osMap
+                            monthlyLw321OsCache[m] = roomMaps.osMap
                         }
                     }
 
@@ -1787,12 +1843,43 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         tgkMap = LocalSummaryCache.loadMonthlyTunggakanMap(getApplication(), m)
                         if (!tgkMap.isNullOrEmpty()) monthlyLw321TunggakanCache[m] = tgkMap
                     }
+                    if (osMap == null && !forceRefresh) {
+                        osMap = LocalSummaryCache.loadMonthlyOsMap(getApplication(), m)
+                        if (!osMap.isNullOrEmpty()) monthlyLw321OsCache[m] = osMap
+                    }
+                    if ((monthMap == null || tgkMap == null || osMap == null) && !forceRefresh) {
+                        val cachedPeriodMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
+                        if (cachedPeriodMonth.isNotEmpty()) {
+                            val derived = buildHistoryMapsFromEntities(cachedPeriodMonth)
+                            if (monthMap == null && derived.kolekMap.isNotEmpty()) {
+                                monthMap = derived.kolekMap
+                                monthlyLw321KolekCache[m] = derived.kolekMap
+                            }
+                            if (tgkMap == null && derived.tunggakanMap.isNotEmpty()) {
+                                tgkMap = derived.tunggakanMap
+                                monthlyLw321TunggakanCache[m] = derived.tunggakanMap
+                            }
+                            if (osMap == null && derived.osMap.isNotEmpty()) {
+                                osMap = derived.osMap
+                                monthlyLw321OsCache[m] = derived.osMap
+                            }
+                            if (derived.osMap.isNotEmpty()) {
+                                repository.saveMonthlyHistory(
+                                    m,
+                                    monthMap.orEmpty(),
+                                    tgkMap.orEmpty(),
+                                    osMap.orEmpty()
+                                )
+                            }
+                        }
+                    }
 
-                    if ((monthMap == null || tgkMap == null || forceRefresh) && hasNetwork) {
+                    if ((monthMap == null || tgkMap == null || osMap == null || forceRefresh) && hasNetwork) {
                         monthsNeedingFetch.add(m)
                     } else {
-                        resultMap[m] = monthMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: "-"
-                        tunggakanResultMap[m] = tgkMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } }
+                        resultMap[m] = monthMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: roomCustHistory.kolek[m] ?: "-"
+                        tunggakanResultMap[m] = tgkMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: roomCustHistory.tunggakan[m]
+                        osResultMap[m] = osMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: roomCustHistory.os[m]
                     }
                 }
 
@@ -1800,6 +1887,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 if (resultMap.isNotEmpty()) {
                     monthlyKolekHistory.value = resultMap.toMap()
                     monthlyTunggakanHistory.value = tunggakanResultMap.toMap()
+                    monthlyOsHistory.value = osResultMap.toMap()
                 }
 
                 if (monthsNeedingFetch.isNotEmpty() && hasNetwork) {
@@ -1807,44 +1895,57 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     monthsNeedingFetch.forEach { m ->
                         val url = lw321AllUrls[m]?.value ?: ""
                         val offlineContent = if (isOffline) {
-                            getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
+                            if (m in 1..12) {
+                                getOfflineFileContent("lw321_all_$m") ?: getOfflineFileContent("url_2")
+                            } else {
+                                getOfflineFileContent("lw321_all_$m")
+                            }
                         } else null
                         if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
                             fetchSources[m] = (if (isOffline) null else url) to offlineContent
                         } else {
                             resultMap[m] = "-"
                             tunggakanResultMap[m] = null
+                            osResultMap[m] = null
                         }
                     }
 
                     if (fetchSources.isNotEmpty()) {
                         repository.fetchMonthlyKolekStream(fetchSources, concurrency = 4).collect { (m, maps) ->
-                            val (fetchedKolek, fetchedTgk) = maps
-                            val activeKolekMap = if (fetchedKolek.isNotEmpty()) {
-                                monthlyLw321KolekCache[m] = fetchedKolek
-                                fetchedKolek
+                            val activeKolekMap = if (maps.kolekMap.isNotEmpty()) {
+                                monthlyLw321KolekCache[m] = maps.kolekMap
+                                maps.kolekMap
                             } else {
                                 monthlyLw321KolekCache[m]
                             }
-                            val activeTgkMap = if (fetchedTgk.isNotEmpty()) {
-                                monthlyLw321TunggakanCache[m] = fetchedTgk
-                                fetchedTgk
+                            val activeTgkMap = if (maps.tunggakanMap.isNotEmpty()) {
+                                monthlyLw321TunggakanCache[m] = maps.tunggakanMap
+                                maps.tunggakanMap
                             } else {
                                 monthlyLw321TunggakanCache[m]
                             }
-                            if (fetchedKolek.isNotEmpty() || fetchedTgk.isNotEmpty()) {
-                                repository.saveMonthlyHistory(m, fetchedKolek, fetchedTgk)
+                            val activeOsMap = if (maps.osMap.isNotEmpty()) {
+                                monthlyLw321OsCache[m] = maps.osMap
+                                maps.osMap
+                            } else {
+                                monthlyLw321OsCache[m]
+                            }
+                            if (maps.kolekMap.isNotEmpty() || maps.tunggakanMap.isNotEmpty() || maps.osMap.isNotEmpty()) {
+                                repository.saveMonthlyHistory(m, maps.kolekMap, maps.tunggakanMap, maps.osMap)
                             }
                             resultMap[m] = activeKolekMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } } ?: "-"
                             tunggakanResultMap[m] = activeTgkMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } }
+                            osResultMap[m] = activeOsMap?.let { map -> lookupKeys.firstNotNullOfOrNull { k -> map[k] } }
                             monthlyKolekHistory.value = resultMap.toMap()
                             monthlyTunggakanHistory.value = tunggakanResultMap.toMap()
+                            monthlyOsHistory.value = osResultMap.toMap()
                         }
                     }
                 }
 
                 monthlyKolekHistory.value = resultMap.toMap()
                 monthlyTunggakanHistory.value = tunggakanResultMap.toMap()
+                monthlyOsHistory.value = osResultMap.toMap()
                 publishMonthlyKolekHistory()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -1868,10 +1969,12 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            val (roomKolek, _) = repository.getMonthlyHistoryMapsOnce(month)
-            if (roomKolek.isNotEmpty()) {
-                monthlyLw321KolekCache[month] = roomKolek
-                priorMonthLw321KolekMap.value = roomKolek
+            val roomMaps = repository.getMonthlyHistoryMapsOnce(month)
+            if (roomMaps.kolekMap.isNotEmpty()) {
+                monthlyLw321KolekCache[month] = roomMaps.kolekMap
+                if (roomMaps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[month] = roomMaps.tunggakanMap
+                if (roomMaps.osMap.isNotEmpty()) monthlyLw321OsCache[month] = roomMaps.osMap
+                priorMonthLw321KolekMap.value = roomMaps.kolekMap
                 publishMonthlyKolekHistory()
                 return@launch
             }
@@ -1881,7 +1984,12 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 monthlyLw321KolekCache[month] = legacyCached
                 priorMonthLw321KolekMap.value = legacyCached
                 publishMonthlyKolekHistory()
-                repository.saveMonthlyHistory(month, legacyCached, LocalSummaryCache.loadMonthlyTunggakanMap(getApplication(), month).orEmpty())
+                repository.saveMonthlyHistory(
+                    month,
+                    legacyCached,
+                    LocalSummaryCache.loadMonthlyTunggakanMap(getApplication(), month).orEmpty(),
+                    LocalSummaryCache.loadMonthlyOsMap(getApplication(), month).orEmpty()
+                )
                 return@launch
             }
 
@@ -1895,15 +2003,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             } else null
 
             if (url.isNotBlank() || !offlineContent.isNullOrBlank()) {
-                val (fetchedKolek, fetchedTgk) = SpreadsheetService.fetchLw321MonthlyKolekAndTunggakanMaps(
+                val fetchedMaps = SpreadsheetService.fetchLw321MonthlyKolekAndTunggakanMaps(
                     if (isOffline) null else url,
                     offlineContent
                 )
-                if (fetchedKolek.isNotEmpty()) {
-                    monthlyLw321KolekCache[month] = fetchedKolek
-                    priorMonthLw321KolekMap.value = fetchedKolek
+                if (fetchedMaps.kolekMap.isNotEmpty()) {
+                    monthlyLw321KolekCache[month] = fetchedMaps.kolekMap
+                    if (fetchedMaps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[month] = fetchedMaps.tunggakanMap
+                    if (fetchedMaps.osMap.isNotEmpty()) monthlyLw321OsCache[month] = fetchedMaps.osMap
+                    priorMonthLw321KolekMap.value = fetchedMaps.kolekMap
                     publishMonthlyKolekHistory()
-                    repository.saveMonthlyHistory(month, fetchedKolek, fetchedTgk)
+                    repository.saveMonthlyHistory(month, fetchedMaps.kolekMap, fetchedMaps.tunggakanMap, fetchedMaps.osMap)
                 }
             }
         }

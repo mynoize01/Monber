@@ -13,6 +13,7 @@ object LocalSummaryCache {
     private const val SUMMARIES_FILE = "dashboard_summaries_cache.json"
     private const val MONTHLY_KOLEK_PREFIX = "lw321_kolek_m"
     private const val MONTHLY_TUNGGAKAN_PREFIX = "lw321_tunggakan_m"
+    private const val MONTHLY_OS_PREFIX = "lw321_os_m"
 
     fun serializeSummaries(
         summaryBulanLalu: UnitSummaryData,
@@ -194,10 +195,10 @@ object LocalSummaryCache {
         }
     }
 
-    // --- 12-Month Kolek History Cache ---
+    // --- 24-Month Kolek History Cache ---
 
     fun saveMonthlyKolekMap(context: Context, month: Int, map: Map<String, String>) {
-        if (month !in 1..12 || map.isEmpty()) return
+        if (month !in 1..24 || map.isEmpty()) return
         try {
             val file = File(context.filesDir, "${MONTHLY_KOLEK_PREFIX}_$month.tsv")
             val sb = java.lang.StringBuilder()
@@ -211,7 +212,7 @@ object LocalSummaryCache {
     }
 
     fun loadMonthlyKolekMap(context: Context, month: Int): Map<String, String>? {
-        if (month !in 1..12) return null
+        if (month !in 1..24) return null
         try {
             val file = File(context.filesDir, "${MONTHLY_KOLEK_PREFIX}_$month.tsv")
             if (!file.exists()) return null
@@ -233,7 +234,7 @@ object LocalSummaryCache {
 
     fun loadAllMonthlyKolekMaps(context: Context): Map<Int, Map<String, String>> {
         val result = HashMap<Int, Map<String, String>>()
-        for (m in 1..12) {
+        for (m in 1..24) {
             val map = loadMonthlyKolekMap(context, m)
             if (map != null && map.isNotEmpty()) {
                 result[m] = map
@@ -242,10 +243,10 @@ object LocalSummaryCache {
         return result
     }
 
-    // --- 12-Month Tunggakan History Cache ---
+    // --- 24-Month Tunggakan History Cache ---
 
     fun saveMonthlyTunggakanMap(context: Context, month: Int, map: Map<String, Double>) {
-        if (month !in 1..12 || map.isEmpty()) return
+        if (month !in 1..24 || map.isEmpty()) return
         try {
             val file = File(context.filesDir, "${MONTHLY_TUNGGAKAN_PREFIX}_$month.tsv")
             val sb = java.lang.StringBuilder()
@@ -259,7 +260,7 @@ object LocalSummaryCache {
     }
 
     fun loadMonthlyTunggakanMap(context: Context, month: Int): Map<String, Double>? {
-        if (month !in 1..12) return null
+        if (month !in 1..24) return null
         try {
             val file = File(context.filesDir, "${MONTHLY_TUNGGAKAN_PREFIX}_$month.tsv")
             if (!file.exists()) return null
@@ -283,13 +284,52 @@ object LocalSummaryCache {
 
     fun loadAllMonthlyTunggakanMaps(context: Context): Map<Int, Map<String, Double>> {
         val result = HashMap<Int, Map<String, Double>>()
-        for (m in 1..12) {
+        for (m in 1..24) {
             val map = loadMonthlyTunggakanMap(context, m)
             if (map != null && map.isNotEmpty()) {
                 result[m] = map
             }
         }
         return result
+    }
+
+    // --- 24-Month OS (Bakidebet) History Cache ---
+
+    fun saveMonthlyOsMap(context: Context, month: Int, map: Map<String, Double>) {
+        if (month !in 1..24 || map.isEmpty()) return
+        try {
+            val file = File(context.filesDir, "${MONTHLY_OS_PREFIX}_$month.tsv")
+            val sb = java.lang.StringBuilder()
+            map.forEach { (key, value) ->
+                sb.append(key).append('\t').append(value).append('\n')
+            }
+            file.writeText(sb.toString())
+        } catch (e: Exception) {
+            android.util.Log.e("LocalSummaryCache", "Error saving monthly OS for month $month", e)
+        }
+    }
+
+    fun loadMonthlyOsMap(context: Context, month: Int): Map<String, Double>? {
+        if (month !in 1..24) return null
+        try {
+            val file = File(context.filesDir, "${MONTHLY_OS_PREFIX}_$month.tsv")
+            if (!file.exists()) return null
+            val map = HashMap<String, Double>()
+            file.forEachLine { line ->
+                val tabIdx = line.indexOf('\t')
+                if (tabIdx > 0 && tabIdx < line.length - 1) {
+                    val k = line.substring(0, tabIdx)
+                    val v = line.substring(tabIdx + 1).toDoubleOrNull()
+                    if (v != null) {
+                        map[k] = v
+                    }
+                }
+            }
+            return if (map.isNotEmpty()) map else null
+        } catch (e: Exception) {
+            android.util.Log.e("LocalSummaryCache", "Error loading monthly OS for month $month", e)
+            return null
+        }
     }
 
     // --- JSON Helpers ---

@@ -1190,7 +1190,7 @@ private fun AboutMonberSubPage(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Instal Update (${appUpdateState.release.tagName})", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text("Instal Update ${appUpdateState.release.tagName}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     }
                     else -> {
                         Icon(
