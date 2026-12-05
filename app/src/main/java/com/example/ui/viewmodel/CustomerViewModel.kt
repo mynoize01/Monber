@@ -1166,7 +1166,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             }
             val (intraList, cachedAllByMonth) = withContext(Dispatchers.IO) {
                 val intra = repository.getCustomersFlow("INTRAKOMP").first()
-                val monthDeferreds = (1..12).map { m ->
+                val monthDeferreds = (1..24).map { m ->
                     async { m to repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m") }
                 }
                 val byMonth = mutableMapOf<Int, List<CustomerEntity>>()
@@ -1229,7 +1229,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     akhirYm == (yr to mo) && akhirList.isNotEmpty() -> akhirList
                     blnLaluYm == (yr to mo) && blnLaluList.isNotEmpty() -> blnLaluList
                     else -> {
-                        val monthCache = cachedAllByMonth[mo]
+                        val preferredKey = if (yr % 2 == 0) mo else mo + 12
+                        val monthCache = cachedAllByMonth[preferredKey] ?: cachedAllByMonth[mo]
                         if (monthCache != null && monthCache.any { extractTglRealYm(it) == (yr to mo) }) {
                             monthCache
                         } else {
@@ -1250,7 +1251,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     dailyYm == (yr to mo) && akhirList.isNotEmpty() && akhirYm != (yr to mo) -> akhirList
                     akhirYm == (yr to mo) && blnLaluList.isNotEmpty() && blnLaluYm != (yr to mo) -> blnLaluList
                     else -> {
-                        val prevCache = cachedAllByMonth[prevMo]
+                        val preferredPrevKey = if (prevYr % 2 == 0) prevMo else prevMo + 12
+                        val prevCache = cachedAllByMonth[preferredPrevKey] ?: cachedAllByMonth[prevMo]
                         if (prevCache != null && prevCache !== currSnap) prevCache else emptyList()
                     }
                 }
@@ -1333,12 +1335,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     unitNet += netAmt
                     unitDeb++
 
-                    val mName = cleanMantriNameOnly(cust.namaMantri)
                     val pName = cleanMantriNameOnly(cust.namaMantriPrakarsa)
-                    val targetName = when {
-                        mName.isNotBlank() && mName != "Blank PN" && mName != "TANPA NAMA" -> mName
-                        pName.isNotBlank() && pName != "Blank PN" && pName != "TANPA NAMA" -> pName
-                        else -> "Blank PN"
+                    val targetName = if (pName.isNotBlank() && pName != "Blank PN" && pName != "TANPA NAMA") {
+                        pName
+                    } else {
+                        "Blank PN"
                     }
 
                     val old = mantriAcc[targetName]

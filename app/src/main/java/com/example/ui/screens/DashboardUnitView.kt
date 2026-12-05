@@ -348,17 +348,16 @@ fun DashboardUnitView(
         }
     }
 
-    // Nasabah dinamis mengikuti pilihan periode (Bulan Lalu, Akhir Bulan, Daily)
-    val activePeriodCustomers = remember(
+    // Nasabah dinamis mengikuti pilihan periode (Bulan Lalu, Akhir Bulan, Daily) sebelum filter mantri
+    val rawPeriodCustomers = remember(
         dashboardPeriodSource,
         bulanLaluCustomers,
         akhirBulanCustomers,
         dailyCustomers,
         currentCustomers,
-        dailyDataMap,
-        filterMantri
+        dailyDataMap
     ) {
-        val list = when (dashboardPeriodSource) {
+        when (dashboardPeriodSource) {
             "BULAN_LALU" -> {
                 if (bulanLaluCustomers.isNotEmpty()) bulanLaluCustomers
                 else currentCustomers.map { it.copy(kolek = it.kolekBlnLalu.ifBlank { it.kolek }) }
@@ -375,16 +374,20 @@ fun DashboardUnitView(
                 else currentCustomers
             }
         }
+    }
+
+    // Nasabah dinamis mengikuti pilihan periode (Bulan Lalu, Akhir Bulan, Daily) + filter mantri
+    val activePeriodCustomers = remember(rawPeriodCustomers, filterMantri) {
         if (filterMantri != "SEMUA") {
             val cleanSelected = cleanMantriNameOnly(filterMantri)
-            list.filter {
+            rawPeriodCustomers.filter {
                 val mName = cleanMantriNameOnly(it.namaMantri)
                 val pName = cleanMantriNameOnly(it.namaMantriPrakarsa)
                 val target = if (mName.isNotBlank() && mName != "TANPA NAMA") mName else if (pName.isNotBlank() && pName != "TANPA NAMA") pName else "Blank PN"
                 target.equals(cleanSelected, ignoreCase = true)
             }
         } else {
-            list
+            rawPeriodCustomers
         }
     }
 
@@ -1748,10 +1751,10 @@ fun DashboardUnitView(
                 extractMonthAndYear(currentReportDate)
             }
 
-            // Pre-calculate realisasi & net disburs per mantri asynchronously for instant dashboard render
+            // Pre-calculate realisasi & net disburs per mantri (berdasarkan namaMantriPrakarsa)
             val mantriNetDisbursMap by produceState(
                 initialValue = emptyMap<String, List<RealizedCustomerItem>>(),
-                activePeriodCustomers,
+                rawPeriodCustomers,
                 bulanLaluCustomers,
                 akhirBulanCustomers,
                 dashboardPeriodSource,
@@ -1835,7 +1838,7 @@ fun DashboardUnitView(
                 }
 
                 val map = mutableMapOf<String, MutableList<RealizedCustomerItem>>()
-                val inReportMonth = activePeriodCustomers.filter { cust ->
+                val inReportMonth = rawPeriodCustomers.filter { cust ->
                     if (cust.tglReal.isBlank()) false
                     else {
                         val (m, y) = extractMonthAndYear(cust.tglReal)
@@ -1848,9 +1851,8 @@ fun DashboardUnitView(
                 }
 
                 inReportMonth.forEach { cust ->
-                    val mName = cleanMantriNameOnly(cust.namaMantri)
                     val pName = cleanMantriNameOnly(cust.namaMantriPrakarsa)
-                    val targetName = if (mName.isNotBlank() && mName != "TANPA NAMA") mName else if (pName.isNotBlank() && pName != "TANPA NAMA") pName else "Blank PN"
+                    val targetName = if (pName.isNotBlank() && pName != "TANPA NAMA" && pName != "Blank PN") pName else "Blank PN"
                     if (targetName.isNotBlank()) {
                         val prevCust = findBlnCust(cust)
                         val isNasabahBaru = (prevCust == null)

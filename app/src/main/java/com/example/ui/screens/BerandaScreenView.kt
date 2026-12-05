@@ -1293,8 +1293,12 @@ fun BerandaScreenView(
                                 if (realTotalMonths != null && targetTotalMonths < realTotalMonths) {
                                     return null
                                 }
+                                val targetYr = targetTotalMonths.floorDiv(12)
                                 val targetMo = (targetTotalMonths % 12 + 12) % 12 + 1
-                                val monthMap = monthlyKolekHistoryByMonth[targetMo] ?: return null
+                                val targetKey = if (targetYr % 2 == 0) targetMo else targetMo + 12
+                                val monthMap = monthlyKolekHistoryByMonth[targetKey]
+                                    ?: monthlyKolekHistoryByMonth[targetMo]
+                                    ?: return null
                                 return monthMap[rawRek]
                                     ?: (if (digitsRek.isNotBlank()) monthMap[digitsRek] else null)
                                     ?: (if (noZeroRek.isNotBlank()) monthMap[noZeroRek] else null)

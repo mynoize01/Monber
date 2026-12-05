@@ -3692,9 +3692,9 @@ fun DashboardScreen(
                                                 Text(mtdNplDebTxt, modifier = Modifier.weight(0.55f), textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.5.sp, fontWeight = FontWeight.Bold, color = mtdNplDebClr))
                                             }
 
-                                            // 6. Net Disburs row
+                                            // 6. Net Disburs row (berdasarkan Nama Mantri Prakarsa)
                                             val custsForThisMantri = remember(sourceCustomers, mantriName) {
-                                                sourceCustomers.filter { cleanMantriName(it.namaMantri) == mantriName }
+                                                sourceCustomers.filter { cleanMantriName(it.namaMantriPrakarsa) == mantriName }
                                             }
                                             val (repM, repY) = remember(dailyDate, akhirBlnDate) {
                                                 val refDate = dailyDate.ifBlank { akhirBlnDate }
@@ -4832,18 +4832,14 @@ fun DashboardScreen(
                             "Juli", "Agustus", "September", "Oktober", "November", "Desember"
                         )
                     }
-                    val hasCurrentMonthSnapshot = remember(latestClosedYm, currentYear, currentMonth) {
-                        latestClosedYm != null &&
-                            (latestClosedYm.first > currentYear ||
-                                (latestClosedYm.first == currentYear && latestClosedYm.second >= currentMonth))
-                    }
-                    val resolveRecentSlotYear: (Int) -> Int = remember(currentYear, currentMonth, hasCurrentMonthSnapshot) {
+                    val resolveRecentSlotYear: (Int) -> Int = remember(currentYear, currentMonth) {
                         { monthNum ->
-                            when {
-                                monthNum < currentMonth -> currentYear
-                                monthNum > currentMonth -> currentYear - 1
-                                else -> if (hasCurrentMonthSnapshot) currentYear else currentYear - 1
-                            }
+                            if (monthNum < currentMonth) currentYear else currentYear - 1
+                        }
+                    }
+                    val resolveHistoryKey: (Int, Int) -> Int = remember {
+                        { monthNum, slotYear ->
+                            if (slotYear % 2 == 0) monthNum else monthNum + 12
                         }
                     }
                     val normalizeShortKolek: (String) -> String = remember {
@@ -5505,9 +5501,11 @@ fun DashboardScreen(
 
                                             val selMonth = selectedHistoryMonth
                                             if (selMonth != null) {
+                                                val selSlotYear = resolveRecentSlotYear(selMonth)
+                                                val selHistoryKey = resolveHistoryKey(selMonth, selSlotYear)
                                                 val monthLabel = monthNamesShort.getOrElse(selMonth - 1) { "Bln $selMonth" }
-                                                val selTgk = monthlyTunggakanHistory[selMonth]
-                                                val selKol = resolveDisplayShortKolek(selMonth, resolveRecentSlotYear(selMonth), monthlyKolekHistory[selMonth] ?: "-")
+                                                val selTgk = monthlyTunggakanHistory[selHistoryKey]
+                                                val selKol = resolveDisplayShortKolek(selMonth, selSlotYear, monthlyKolekHistory[selHistoryKey] ?: "-")
 
                                                 Box(
                                                     modifier = Modifier
@@ -5560,7 +5558,7 @@ fun DashboardScreen(
                                                                 }
                                                             }
                                                             val valueText = when {
-                                                                isMonthlyKolekLoading && selTgk == null && !monthlyTunggakanHistory.containsKey(selMonth) -> "Memuat..."
+                                                                isMonthlyKolekLoading && selTgk == null && !monthlyTunggakanHistory.containsKey(selHistoryKey) -> "Memuat..."
                                                                 selTgk != null -> formatDoubleClean(selTgk, formatter)
                                                                 else -> "-"
                                                             }
@@ -5583,8 +5581,10 @@ fun DashboardScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 monthsOrder.forEachIndexed { index, monthNum ->
-                                                    val rawKol = monthlyKolekHistory[monthNum] ?: "-"
-                                                    val shortKol = resolveDisplayShortKolek(monthNum, resolveRecentSlotYear(monthNum), rawKol)
+                                                    val slotYear = resolveRecentSlotYear(monthNum)
+                                                    val historyKey = resolveHistoryKey(monthNum, slotYear)
+                                                    val rawKol = monthlyKolekHistory[historyKey] ?: "-"
+                                                    val shortKol = resolveDisplayShortKolek(monthNum, slotYear, rawKol)
                                                     val (bgColor, textColor, borderColor) = when {
                                                         shortKol == "1" -> Triple(Color(0xFFE8F5E9), Color(0xFF2E7D32), Color(0xFFA5D6A7))
                                                         shortKol == "2" || shortKol == "2.1" || shortKol == "2.2" || shortKol == "2.3" -> Triple(Color(0xFFFFF9C4), Color(0xFFF57F17), Color(0xFFFFEE58))
@@ -6028,14 +6028,14 @@ fun DashboardScreen(
                             }
                         } else {
                             // TAB 1: RIWAYAT (Histori Kolek 24 Bulan + Timeline Riwayat Kolektibilitas 24 Bulan)
-                            val timelineEntries24 = remember(monthsOrder, currentYear, currentMonth, latestClosedYm) {
+                            val timelineEntries24 = remember(monthsOrder, currentYear, currentMonth) {
                                 val recent = monthsOrder.map { monthNum ->
                                     val slotYear = resolveRecentSlotYear(monthNum)
-                                    Triple(monthNum, slotYear, monthNum)
+                                    Triple(monthNum, slotYear, resolveHistoryKey(monthNum, slotYear))
                                 }
                                 val older = monthsOrder.map { monthNum ->
                                     val slotYear = resolveRecentSlotYear(monthNum) - 1
-                                    Triple(monthNum, slotYear, monthNum + 12)
+                                    Triple(monthNum, slotYear, resolveHistoryKey(monthNum, slotYear))
                                 }
                                 (recent + older).sortedByDescending { (m, y, _) -> y * 100 + m }
                             }
@@ -6192,17 +6192,17 @@ fun DashboardScreen(
                                         }
 
                                         listOf(
-                                            12 to "prev",
+                                            1 to "prev",
                                             0 to "recent"
-                                        ).forEach { (keyOffset, tagPrefix) ->
+                                        ).forEach { (yearOffset, tagPrefix) ->
                                             Row(
                                                 modifier = Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 monthsOrder.forEachIndexed { index, monthNum ->
-                                                    val historyKey = monthNum + keyOffset
-                                                    val slotYear = resolveRecentSlotYear(monthNum) - (if (keyOffset == 0) 0 else 1)
+                                                    val slotYear = resolveRecentSlotYear(monthNum) - yearOffset
+                                                    val historyKey = resolveHistoryKey(monthNum, slotYear)
                                                     val rawKol = monthlyKolekHistory[historyKey] ?: "-"
                                                     val shortKol = resolveDisplayShortKolek(monthNum, slotYear, rawKol)
                                                     val (bgColor, textColor, borderColor) = when {
