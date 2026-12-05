@@ -3877,13 +3877,18 @@ fun DashboardScreen(
                 ?: priorMap[formattedRek]
                 ?: (if (cleanCif.isNotBlank()) priorMap[cleanCif] ?: priorMap["CIF-$cleanCif"] else null)
 
-            // 4. Cek dari monthlyKolekHistory (LW321 12 bulan)
+            // 4. Cek dari monthlyKolekHistory (LW321 24 bulan)
             val fromHistory = if (monthlyKolekHistory.isNotEmpty()) {
                 val refDate = periodDateAkhirBulan.ifBlank { periodDateBulanLalu }.ifBlank { customer.tglReal }
-                val mStr = refDate.replace("-", "/").replace(".", "/").split("/").getOrNull(1)?.trim() ?: ""
-                val currentM = mStr.toIntOrNull() ?: 8
+                val parsedRef = DateTenorUtils.parseYearMonthDay(refDate)
+                val currentY = parsedRef?.first ?: java.time.LocalDate.now().year
+                val currentM = parsedRef?.second
+                    ?: (refDate.replace("-", "/").replace(".", "/").split("/").getOrNull(1)?.trim()?.toIntOrNull() ?: 8)
                 val prevM = if (currentM == 1) 12 else currentM - 1
-                monthlyKolekHistory[prevM]?.takeIf { it.isNotBlank() && it != "-" }
+                val prevY = if (currentM == 1) currentY - 1 else currentY
+                val prevHistoryKey = if (prevY % 2 == 0) prevM + 12 else prevM
+                (monthlyKolekHistory[prevHistoryKey]?.takeIf { it.isNotBlank() && it != "-" }
+                    ?: monthlyKolekHistory[prevM]?.takeIf { it.isNotBlank() && it != "-" })
             } else null
 
             // 5. Cek dari master customersList jika customer saat ini berasal dari dailyDataMap
@@ -4815,13 +4820,14 @@ fun DashboardScreen(
                     val realDateTriple = remember(resolvedTglRealForHistory) {
                         DateTenorUtils.parseYearMonthDay(resolvedTglRealForHistory)
                     }
-                    val latestClosedYm = remember(periodDateAkhirBulan, periodDateBulanLalu) {
-                        DateTenorUtils.parseYearMonthDay(periodDateAkhirBulan.ifBlank { periodDateBulanLalu })
-                            ?.let { it.first to it.second }
-                    }
                     val nowDate = remember { java.time.LocalDate.now() }
-                    val currentYear = nowDate.year
-                    val currentMonth = nowDate.monthValue
+                    val reportYm = remember(periodDateDaily, nowDate) {
+                        DateTenorUtils.parseYearMonthDay(periodDateDaily)
+                            ?.let { it.first to it.second }
+                            ?: (nowDate.year to nowDate.monthValue)
+                    }
+                    val currentYear = reportYm.first
+                    val currentMonth = reportYm.second
                     val monthsOrder = remember(currentMonth) { (0 until 12).map { i -> ((currentMonth - 1 + i) % 12) + 1 } }
                     val monthNamesShort = remember {
                         listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
@@ -4839,7 +4845,7 @@ fun DashboardScreen(
                     }
                     val resolveHistoryKey: (Int, Int) -> Int = remember {
                         { monthNum, slotYear ->
-                            if (slotYear % 2 == 0) monthNum else monthNum + 12
+                            if (slotYear % 2 == 0) monthNum + 12 else monthNum
                         }
                     }
                     val normalizeShortKolek: (String) -> String = remember {
@@ -6361,7 +6367,7 @@ fun DashboardScreen(
                                                 }
 
                                                 val bakidebetDesc = when {
-                                                    isMonthlyKolekLoading && monthlyOs == null && !monthlyOsHistory.containsKey(monthNum) ->
+                                                    isMonthlyKolekLoading && monthlyOs == null && !monthlyOsHistory.containsKey(historyKey) ->
                                                         "Bakidebet : Memuat..."
                                                     monthlyOs != null ->
                                                         "Bakidebet : Rp. ${formatDoubleClean(monthlyOs, formatter)}"
@@ -6370,7 +6376,7 @@ fun DashboardScreen(
                                                 }
 
                                                 val detailDesc = when {
-                                                    isMonthlyKolekLoading && tgk == null && !monthlyTunggakanHistory.containsKey(monthNum) ->
+                                                    isMonthlyKolekLoading && tgk == null && !monthlyTunggakanHistory.containsKey(historyKey) ->
                                                         "Memuat riwayat tunggakan..."
                                                     tgk != null && tgk > 0.0 ->
                                                         "Tunggakan: Rp ${formatDoubleClean(tgk, formatter)}"

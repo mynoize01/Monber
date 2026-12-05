@@ -1229,7 +1229,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     akhirYm == (yr to mo) && akhirList.isNotEmpty() -> akhirList
                     blnLaluYm == (yr to mo) && blnLaluList.isNotEmpty() -> blnLaluList
                     else -> {
-                        val preferredKey = if (yr % 2 == 0) mo else mo + 12
+                        val preferredKey = if (yr % 2 == 0) mo + 12 else mo
                         val monthCache = cachedAllByMonth[preferredKey] ?: cachedAllByMonth[mo]
                         if (monthCache != null && monthCache.any { extractTglRealYm(it) == (yr to mo) }) {
                             monthCache
@@ -1251,7 +1251,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     dailyYm == (yr to mo) && akhirList.isNotEmpty() && akhirYm != (yr to mo) -> akhirList
                     akhirYm == (yr to mo) && blnLaluList.isNotEmpty() && blnLaluYm != (yr to mo) -> blnLaluList
                     else -> {
-                        val preferredPrevKey = if (prevYr % 2 == 0) prevMo else prevMo + 12
+                        val preferredPrevKey = if (prevYr % 2 == 0) prevMo + 12 else prevMo
                         val prevCache = cachedAllByMonth[preferredPrevKey] ?: cachedAllByMonth[prevMo]
                         if (prevCache != null && prevCache !== currSnap) prevCache else emptyList()
                     }

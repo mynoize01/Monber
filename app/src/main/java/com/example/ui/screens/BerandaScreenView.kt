@@ -1295,7 +1295,7 @@ fun BerandaScreenView(
                                 }
                                 val targetYr = targetTotalMonths.floorDiv(12)
                                 val targetMo = (targetTotalMonths % 12 + 12) % 12 + 1
-                                val targetKey = if (targetYr % 2 == 0) targetMo else targetMo + 12
+                                val targetKey = if (targetYr % 2 == 0) targetMo + 12 else targetMo
                                 val monthMap = monthlyKolekHistoryByMonth[targetKey]
                                     ?: monthlyKolekHistoryByMonth[targetMo]
                                     ?: return null
