@@ -98,7 +98,9 @@ data class BerandaCustomerListPageRequest(
     val customers: List<CustomerEntity>,
     val savingsSaldoByKey: Map<String, Double> = emptyMap(),
     val kolekTransitionByKey: Map<String, String> = emptyMap(),
-    val pipelineKupedesKuningKeys: Set<String> = emptySet()
+    val pipelineKupedesKuningKeys: Set<String> = emptySet(),
+    val pipelineLupusKeys: Set<String> = emptySet(),
+    val pipelineLupusPaidLabelByKey: Map<String, String> = emptyMap()
 )
 
 private fun resolveBerandaRequestKey(customer: CustomerEntity): String {
@@ -115,13 +117,16 @@ private fun lookupDoubleByCustomer(map: Map<String, Double>, customer: CustomerE
     val cleanRek = rek.filter { it.isDigit() }
     val noZero = cleanRek.trimStart('0')
     val cif = customer.cif.trim()
-    val normCif = cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    val isRealCif = cif.isNotBlank() && !cif.equals("CIF-382910", ignoreCase = true)
+    val normCif = if (isRealCif) {
+        cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    } else ""
     val name = customer.namaNasabah.trim()
     return map[rek]
         ?: (if (cleanRek.isNotBlank()) map[cleanRek] else null)
         ?: (if (noZero.isNotBlank()) map[noZero] else null)
-        ?: (if (cif.isNotBlank()) map[cif] else null)
-        ?: (if (normCif.isNotBlank()) map[normCif] else null)
+        ?: (if (isRealCif) map[cif] else null)
+        ?: (if (normCif.length >= 4) map[normCif] else null)
         ?: (if (name.isNotBlank()) map[name] else null)
 }
 
@@ -130,14 +135,19 @@ private fun lookupStringByCustomer(map: Map<String, String>, customer: CustomerE
     val rek = customer.noRekening.trim()
     val cleanRek = rek.filter { it.isDigit() }
     val noZero = cleanRek.trimStart('0')
+    val fmt15 = com.example.data.network.SpreadsheetService.formatRekening15(rek)
     val cif = customer.cif.trim()
-    val normCif = cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    val isRealCif = cif.isNotBlank() && !cif.equals("CIF-382910", ignoreCase = true)
+    val normCif = if (isRealCif) {
+        cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    } else ""
     val name = customer.namaNasabah.trim()
     return map[rek]
         ?: (if (cleanRek.isNotBlank()) map[cleanRek] else null)
         ?: (if (noZero.isNotBlank()) map[noZero] else null)
-        ?: (if (cif.isNotBlank()) map[cif] else null)
-        ?: (if (normCif.isNotBlank()) map[normCif] else null)
+        ?: (if (fmt15.isNotBlank()) map[fmt15] else null)
+        ?: (if (isRealCif) map[cif.uppercase()] ?: map[cif] else null)
+        ?: (if (normCif.length >= 4) map[normCif] else null)
         ?: (if (name.isNotBlank()) map[name] else null)
 }
 
@@ -146,15 +156,20 @@ private fun containsCustomerInKeySet(keySet: Set<String>, customer: CustomerEnti
     val rek = customer.noRekening.trim()
     val cleanRek = rek.filter { it.isDigit() }
     val noZero = cleanRek.trimStart('0')
+    val fmt15 = com.example.data.network.SpreadsheetService.formatRekening15(rek)
     val cif = customer.cif.trim()
-    val normCif = cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    val isRealCif = cif.isNotBlank() && !cif.equals("CIF-382910", ignoreCase = true)
+    val normCif = if (isRealCif) {
+        cif.uppercase().removePrefix("CIF-").removePrefix("CIF").filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+    } else ""
     val name = customer.namaNasabah.trim()
     return (rek.isNotBlank() && rek in keySet) ||
         (cleanRek.isNotBlank() && cleanRek in keySet) ||
         (noZero.isNotBlank() && noZero in keySet) ||
-        (cif.isNotBlank() && cif in keySet) ||
-        (normCif.isNotBlank() && normCif in keySet) ||
-        (name.isNotBlank() && name in keySet)
+        (fmt15.isNotBlank() && fmt15 in keySet) ||
+        (isRealCif && (cif in keySet || cif.uppercase() in keySet)) ||
+        (normCif.length >= 4 && normCif in keySet) ||
+        (rek.isBlank() && !isRealCif && name.isNotBlank() && name in keySet)
 }
 
 private enum class BerandaListSortOption(val key: String, val label: String) {
@@ -171,7 +186,8 @@ private enum class PipelineSegmenFilter(val key: String, val label: String) {
     SEMUA("semua", "Semua"),
     KUR("kur", "KUR"),
     KUPEDES("kupedes", "Kupedes"),
-    KUPEDES_KUNING("kupedes_kuning", "Kupedes (kuning)")
+    KUPEDES_KUNING("kupedes_kuning", "Kupedes (kuning)"),
+    LUPUS("lupus", "Lupus")
 }
 
 private data class ProcessedBerandaCustomerList(
@@ -268,7 +284,7 @@ fun BerandaFilteredCustomerListPage(
             }
             BerandaListFilterType.SEGMEN -> "Daftar Nasabah Segmen"
             BerandaListFilterType.REALISASI -> "Daftar Debitur Realisasi Kredit"
-            BerandaListFilterType.PIPELINE -> "Lunas <6 bln • ≥1/2 Tenor • Riwayat Lancar"
+            BerandaListFilterType.PIPELINE -> "Kolek Akhir Bln Lancar • Top-Up & Lupus"
             BerandaListFilterType.TUSIM -> "Tunggakan dengan Saldo Tabungan > Rp 25.000"
             BerandaListFilterType.TUCIL -> "Nominal Tunggakan di Bawah Rp 100.000"
             BerandaListFilterType.TUNGGAKAN_UNDER_6 -> "Pinjaman Usia < 6 Bulan yang Menunggak"
@@ -313,20 +329,26 @@ fun BerandaFilteredCustomerListPage(
                 BerandaListFilterType.PIPELINE -> when (pipelineSegmenFilter) {
                     PipelineSegmenFilter.SEMUA -> request.customers
                     PipelineSegmenFilter.KUR -> request.customers.filter { cust ->
+                        if (containsCustomerInKeySet(request.pipelineLupusKeys, cust)) return@filter false
                         val seg = cust.segmen.trim().uppercase()
                         seg.contains("KUR") && !seg.contains("KUPRA")
                     }
                     PipelineSegmenFilter.KUPEDES -> request.customers.filter { cust ->
+                        if (containsCustomerInKeySet(request.pipelineLupusKeys, cust)) return@filter false
                         val seg = cust.segmen.trim().uppercase()
                         val isKur = seg.contains("KUR") && !seg.contains("KUPRA")
                         val isPumk = seg.contains("PUMK")
                         !isKur && !isPumk && !containsCustomerInKeySet(request.pipelineKupedesKuningKeys, cust)
                     }
                     PipelineSegmenFilter.KUPEDES_KUNING -> request.customers.filter { cust ->
+                        if (containsCustomerInKeySet(request.pipelineLupusKeys, cust)) return@filter false
                         val seg = cust.segmen.trim().uppercase()
                         val isKur = seg.contains("KUR") && !seg.contains("KUPRA")
                         val isPumk = seg.contains("PUMK")
                         !isKur && !isPumk && containsCustomerInKeySet(request.pipelineKupedesKuningKeys, cust)
+                    }
+                    PipelineSegmenFilter.LUPUS -> request.customers.filter { cust ->
+                        containsCustomerInKeySet(request.pipelineLupusKeys, cust)
                     }
                 }
             }
@@ -361,9 +383,17 @@ fun BerandaFilteredCustomerListPage(
                 )
                 BerandaListSortOption.SISA_ASC -> filtered.sortedWith(
                     compareBy<CustomerEntity> { cust ->
-                        DateTenorUtils.monthsRemainingUntil(cust.tglLunas, nowDate) ?: Int.MAX_VALUE
+                        if (isPipeline && containsCustomerInKeySet(request.pipelineLupusKeys, cust)) 1 else 0
                     }
+                        .thenBy { cust ->
+                            if (isPipeline && containsCustomerInKeySet(request.pipelineLupusKeys, cust)) {
+                                Int.MAX_VALUE
+                            } else {
+                                DateTenorUtils.monthsRemainingUntil(cust.tglLunas, nowDate) ?: Int.MAX_VALUE
+                            }
+                        }
                         .thenByDescending { it.osPinjaman }
+                        .thenByDescending { it.plafond }
                         .thenBy { it.namaNasabah.lowercase() }
                 )
                 BerandaListSortOption.PLAFOND_DESC -> filtered.sortedWith(
@@ -703,21 +733,27 @@ fun BerandaFilteredCustomerListPage(
                         PipelineSegmenFilter.entries.forEach { segFilter ->
                             val selected = pipelineSegmenFilter == segFilter
                             val isKuning = segFilter == PipelineSegmenFilter.KUPEDES_KUNING
+                            val isLupusChip = segFilter == PipelineSegmenFilter.LUPUS
                             val chipBg = when {
                                 selected && isKuning -> Color(0xFFD97706)
+                                selected && isLupusChip -> Color(0xFF0369A1)
                                 selected -> Color(0xFF065F46)
                                 isKuning -> Color(0xFFFFFBEB)
+                                isLupusChip -> Color(0xFFF0F9FF)
                                 else -> Color(0xFFECFDF5)
                             }
                             val chipBorder = when {
                                 selected && isKuning -> Color(0xFFD97706)
+                                selected && isLupusChip -> Color(0xFF0369A1)
                                 selected -> Color(0xFF065F46)
                                 isKuning -> Color(0xFFFCD34D)
+                                isLupusChip -> Color(0xFFBAE6FD)
                                 else -> Color(0xFFA7F3D0)
                             }
                             val chipTextColor = when {
                                 selected -> Color.White
                                 isKuning -> Color(0xFFB45309)
+                                isLupusChip -> Color(0xFF0369A1)
                                 else -> Color(0xFF047857)
                             }
                             Surface(
@@ -951,6 +987,11 @@ fun BerandaFilteredCustomerListPage(
                                     } else null
                                     val isKupedesKuningItem = isPipeline &&
                                         containsCustomerInKeySet(request.pipelineKupedesKuningKeys, customer)
+                                    val isLupusItem = isPipeline &&
+                                        containsCustomerInKeySet(request.pipelineLupusKeys, customer)
+                                    val lupusPaidLabel = if (isLupusItem) {
+                                        lookupStringByCustomer(request.pipelineLupusPaidLabelByKey, customer)
+                                    } else null
 
                                     BerandaFilteredCustomerCard(
                                         index = idx + 1,
@@ -959,6 +1000,8 @@ fun BerandaFilteredCustomerListPage(
                                         isRealisasiMode = isRealisasi,
                                         isPipelineMode = isPipeline,
                                         isKupedesKuning = isKupedesKuningItem,
+                                        isLupus = isLupusItem,
+                                        lupusPaidLabel = lupusPaidLabel,
                                         isTunggakanUnder6Mode = isTunggakanUnder6,
                                         kolekTransitionText = custTransition,
                                         saldoTabungan = custSaldo,
@@ -1000,6 +1043,8 @@ private fun BerandaFilteredCustomerCard(
     isRealisasiMode: Boolean,
     isPipelineMode: Boolean,
     isKupedesKuning: Boolean = false,
+    isLupus: Boolean = false,
+    lupusPaidLabel: String? = null,
     isTunggakanUnder6Mode: Boolean = false,
     kolekTransitionText: String? = null,
     saldoTabungan: Double? = null,
@@ -1179,62 +1224,91 @@ private fun BerandaFilteredCustomerCard(
                         }
                     }
                     if (isPipelineMode) {
-                        val nowDate = remember { LocalDate.now() }
-                        val remMonths = remember(customer.tglLunas, customer.tglReal, customer.tenor) {
-                            DateTenorUtils.monthsRemainingUntil(customer.tglLunas, nowDate)
-                        }
-                        val elapsedMonths = remember(customer.tglReal) {
-                            DateTenorUtils.monthsElapsedSince(customer.tglReal, nowDate)
-                        }
-                        val effTenor = remember(customer.tenor, customer.tglReal, customer.tglLunas) {
-                            DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas)
-                        }
-                        val remLabel = when (remMonths) {
-                            0 -> "JT Bln Ini"
-                            null -> "<6 Bln"
-                            else -> "Sisa $remMonths Bln"
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFECFDF5),
-                            border = BorderStroke(0.8.dp, Color(0xFFA7F3D0))
-                        ) {
-                            Text(
-                                text = remLabel,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF047857),
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (elapsedMonths != null && effTenor != null && effTenor > 0) {
+                        if (isLupus) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFEFF6FF),
-                                border = BorderStroke(0.8.dp, Color(0xFFBFDBFE))
+                                color = Color(0xFFF0F9FF),
+                                border = BorderStroke(0.8.dp, Color(0xFFBAE6FD))
                             ) {
                                 Text(
-                                    text = "$elapsedMonths/${effTenor} bln",
+                                    text = lupusPaidLabel?.takeIf { it.isNotBlank() } ?: "Lunas <6 Bln",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1D4ED8),
+                                    color = Color(0xFF0369A1),
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
-                        }
-                        if (isKupedesKuning) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFFFFBEB),
-                                border = BorderStroke(0.8.dp, Color(0xFFFCD34D))
+                                color = Color(0xFFE0F2FE),
+                                border = BorderStroke(0.8.dp, Color(0xFF7DD3FC))
                             ) {
                                 Text(
-                                    text = "Pernah SML 12 Bln",
+                                    text = "Lupus",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFB45309),
+                                    color = Color(0xFF0284C7),
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
+                            }
+                        } else {
+                            val nowDate = remember { LocalDate.now() }
+                            val remMonths = remember(customer.tglLunas, customer.tglReal, customer.tenor) {
+                                DateTenorUtils.monthsRemainingUntil(customer.tglLunas, nowDate)
+                            }
+                            val elapsedMonths = remember(customer.tglReal) {
+                                DateTenorUtils.monthsElapsedSince(customer.tglReal, nowDate)
+                            }
+                            val effTenor = remember(customer.tenor, customer.tglReal, customer.tglLunas) {
+                                DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas)
+                            }
+                            val remLabel = when (remMonths) {
+                                0 -> "JT Bln Ini"
+                                null -> "<6 Bln"
+                                else -> "Sisa $remMonths Bln"
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFECFDF5),
+                                border = BorderStroke(0.8.dp, Color(0xFFA7F3D0))
+                            ) {
+                                Text(
+                                    text = remLabel,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF047857),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (elapsedMonths != null && effTenor != null && effTenor > 0) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFEFF6FF),
+                                    border = BorderStroke(0.8.dp, Color(0xFFBFDBFE))
+                                ) {
+                                    Text(
+                                        text = "$elapsedMonths/${effTenor} bln",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1D4ED8),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (isKupedesKuning) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFFFFBEB),
+                                    border = BorderStroke(0.8.dp, Color(0xFFFCD34D))
+                                ) {
+                                    Text(
+                                        text = "Pernah SML 12 Bln",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFB45309),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1284,6 +1358,21 @@ private fun BerandaFilteredCustomerCard(
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF475569),
+                            maxLines = 1
+                        )
+                    } else if (isPipelineMode && isLupus) {
+                        Text(
+                            text = "Plafond Rp ${formatDoubleClean(customer.plafond, formatter)}",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF0369A1),
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "Lunas (OS Rp 0)",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF64748B),
                             maxLines = 1
                         )
                     } else if (isPipelineMode) {

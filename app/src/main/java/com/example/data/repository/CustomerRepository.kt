@@ -254,6 +254,31 @@ class CustomerRepository(
         monthlyHistoryDao?.getCachedMonthsWithOsOnce()?.toSet() ?: emptySet()
     }
 
+    suspend fun getMonthlyHistorySyncTimestamps(): Map<Int, Long> = withContext(Dispatchers.IO) {
+        val result = HashMap<Int, Long>(24)
+        for (m in 1..24) {
+            val meta = syncMetadataDao?.getMetadata("MONTHLY_HISTORY_$m")
+            if (meta != null && meta.lastSyncedAt > 0L) {
+                result[m] = meta.lastSyncedAt
+            }
+        }
+        result
+    }
+
+    suspend fun clearMonthlyHistory(month: Int) = withContext(Dispatchers.IO) {
+        if (month !in 1..24) return@withContext
+        monthlyHistoryDao?.deleteMonth(month)
+        customerDao.deleteAllByMenu("PERIOD_LW321_ALL_$month")
+        syncMetadataDao?.upsert(
+            SyncMetadataEntity(
+                cacheKey = "MONTHLY_HISTORY_$month",
+                lastSyncedAt = 0L,
+                rowCount = 0,
+                label = "LW321_M_$month"
+            )
+        )
+    }
+
     suspend fun getCustomersCount(menuType: String): Int = withContext(Dispatchers.IO) {
         customerDao.getCustomersCount(menuType)
     }

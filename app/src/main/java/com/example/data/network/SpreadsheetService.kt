@@ -53,8 +53,8 @@ object SpreadsheetService {
     private const val TAG = "SpreadsheetService"
 
     private val okHttpDispatcher = Dispatcher().apply {
-        maxRequests = 24
-        maxRequestsPerHost = 12
+        maxRequests = 16
+        maxRequestsPerHost = 6
     }
 
     private val client = OkHttpClient.Builder()
@@ -153,7 +153,12 @@ object SpreadsheetService {
         return syncCsvCache[cacheKey] ?: syncCsvCache[trimmed]
     }
 
-    private suspend fun executeCallAsync(request: Request): String = suspendCancellableCoroutine { cont ->
+    private data class CallOutcome(
+        val body: String = "",
+        val retryable: Boolean = false
+    )
+
+    private suspend fun executeCallAsync(request: Request): CallOutcome = suspendCancellableCoroutine { cont ->
         val call = client.newCall(request)
         cont.invokeOnCancellation {
             call.cancel()
@@ -162,13 +167,14 @@ object SpreadsheetService {
             override fun onFailure(call: Call, e: IOException) {
                 if (cont.isActive) {
                     Log.w(TAG, "Download attempt failed for ${request.url}: ${e.message}")
-                    cont.resume("")
+                    cont.resume(CallOutcome(body = "", retryable = true))
                 }
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { res ->
                     if (!cont.isActive) return
+                    val code = res.code
                     if (res.isSuccessful) {
                         var body = try {
                             res.body?.string() ?: ""
@@ -180,11 +186,12 @@ object SpreadsheetService {
                             body = body.substring(1)
                         }
                         if (isValidCsvContent(body)) {
-                            cont.resume(body)
+                            cont.resume(CallOutcome(body = body, retryable = false))
                             return
                         }
                     }
-                    cont.resume("")
+                    val isRetryableStatus = code == 429 || code == 408 || code in 500..599
+                    cont.resume(CallOutcome(body = "", retryable = isRetryableStatus))
                 }
             }
         })
@@ -265,20 +272,29 @@ object SpreadsheetService {
 
             var resolvedBody = ""
             for (candidate in candidateUrls.distinct()) {
-                val request = Request.Builder()
-                    .url(candidate)
-                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                    .header("Accept", "text/csv,text/plain,application/octet-stream,*/*")
-                    .build()
-                val body = executeCallAsync(request)
-                if (body.isNotBlank()) {
-                    if (syncCacheDepth > 0) {
-                        syncCsvCache[cacheKey] = body
-                        syncCsvCache[trimmed] = body
+                var attempt = 0
+                while (attempt < 3) {
+                    val request = Request.Builder()
+                        .url(candidate)
+                        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                        .header("Accept", "text/csv,text/plain,application/octet-stream,*/*")
+                        .build()
+                    val outcome = executeCallAsync(request)
+                    if (outcome.body.isNotBlank()) {
+                        if (syncCacheDepth > 0) {
+                            syncCsvCache[cacheKey] = outcome.body
+                            syncCsvCache[trimmed] = outcome.body
+                        }
+                        resolvedBody = outcome.body
+                        break
                     }
-                    resolvedBody = body
-                    break
+                    if (!outcome.retryable || attempt >= 2) {
+                        break
+                    }
+                    attempt++
+                    kotlinx.coroutines.delay(650L * attempt)
                 }
+                if (resolvedBody.isNotBlank()) break
             }
             deferred.complete(resolvedBody)
             resolvedBody
