@@ -1117,10 +1117,7 @@ fun SpreadsheetLinksPage(
                 ) {
                     Button(
                         onClick = {
-                            viewModel.refreshSpreadsheetData()
-                            viewModel.ensureMonthlyKolekHistoryLoaded(
-                                forceRefresh = selectedLinkCategory == "LW321_ALL"
-                            )
+                            viewModel.refreshSpreadsheetData(force = true)
                             Toast.makeText(context, "Link tersimpan & sedang disinkronkan...", Toast.LENGTH_SHORT).show()
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF005FAF)),
