@@ -8,7 +8,9 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
@@ -30,9 +32,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
@@ -533,6 +537,17 @@ fun DashboardScreen(
     val monitoringCustomers by viewModel.monitoringCustomers.collectAsState()
     val tindakLanjutMap by viewModel.tindakLanjutMap.collectAsState()
     val availableDesas by viewModel.availableDesas.collectAsState()
+    val availableKoleksKunjungan by viewModel.availableKoleksKunjungan.collectAsState()
+    LaunchedEffect(selectedMenu, availableDesas, allCustomers) {
+        if (selectedMenu == "KUNJUNGAN" && allCustomers.isNotEmpty() && filterTahunLunas != "SEMUA" && filterTahunLunas !in availableDesas) {
+            viewModel.filterTahunLunas.value = "SEMUA"
+        }
+    }
+    LaunchedEffect(selectedMenu, availableKoleksKunjungan, allCustomers) {
+        if (selectedMenu == "KUNJUNGAN" && allCustomers.isNotEmpty() && filterKolek != "SEMUA" && availableKoleksKunjungan.none { it.first == filterKolek }) {
+            viewModel.filterKolek.value = "SEMUA"
+        }
+    }
     val dueTodayCount by viewModel.dueTodayCount.collectAsState()
     val dueHCounts by viewModel.dueHCounts.collectAsState()
     val selectedJatuhTempoH by viewModel.selectedJatuhTempoH.collectAsState()
@@ -748,20 +763,6 @@ fun DashboardScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
-    }
-
-    val calendarInstance = remember { java.util.Calendar.getInstance() }
-    val datePickerDialog = remember {
-        android.app.DatePickerDialog(
-            context,
-            { _, year, month, dayOfMonth ->
-                val selectedDateStr = String.format("%02d/%02d/%4d", dayOfMonth, month + 1, year)
-                viewModel.selectVisitDate(selectedDateStr)
-            },
-            calendarInstance.get(java.util.Calendar.YEAR),
-            calendarInstance.get(java.util.Calendar.MONTH),
-            calendarInstance.get(java.util.Calendar.DAY_OF_MONTH)
-        )
     }
 
     // Indon Locale for Number Format
@@ -1712,44 +1713,28 @@ fun DashboardScreen(
                             }
                         }
 
-                        // 2. Filter Bulan lunas, filter tahun, filter Tgl NPD, filter Kolek (4 kolom)
+                        // 2. Filter Bulan lunas, filter tahun, filter Tgl NPD, filter Kolek (atau 3 kolom proporsional untuk Kunjungan)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (selectedMenu == "KUNJUNGAN") {
-                                    androidx.compose.material3.Button(
-                                        onClick = { datePickerDialog.show() },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (filterBulanLunas != "SEMUA") Color(0xFFF57C00) else Color(0xFF005FAF),
-                                            contentColor = Color.White
-                                        ),
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.fillMaxWidth().height(32.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = if (filterBulanLunas == "SEMUA") "Tanggal" else filterBulanLunas,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                            if (selectedMenu != "KUNJUNGAN") {
+                                Box(modifier = Modifier.weight(1f)) {
+                                    if (selectedMenu == "EKSTRAKOMP") {
+                                        SleekFilterDropdown(
+                                            selectedValue = filterBulanLunas,
+                                            options = availableYearsPh,
+                                            displayOption = { if (it == "SEMUA") "Tahun PH" else it },
+                                            onSelect = { viewModel.filterBulanLunas.value = it }
+                                        )
+                                    } else {
+                                        SleekFilterDropdown(
+                                            selectedValue = filterBulanLunas,
+                                            options = listBulan,
+                                            displayOption = { monthMapping[it] ?: "Bulan Lunas" },
+                                            onSelect = { viewModel.setFilterBulanLunas(it) }
                                         )
                                     }
-                                } else if (selectedMenu == "EKSTRAKOMP") {
-                                    SleekFilterDropdown(
-                                        selectedValue = filterBulanLunas,
-                                        options = availableYearsPh,
-                                        displayOption = { if (it == "SEMUA") "Tahun PH" else it },
-                                        onSelect = { viewModel.filterBulanLunas.value = it }
-                                    )
-                                } else {
-                                    SleekFilterDropdown(
-                                        selectedValue = filterBulanLunas,
-                                        options = listBulan,
-                                        displayOption = { monthMapping[it] ?: "Bulan Lunas" },
-                                        onSelect = { viewModel.setFilterBulanLunas(it) }
-                                    )
                                 }
                             }
                             Box(modifier = Modifier.weight(1f)) {
@@ -1764,7 +1749,7 @@ fun DashboardScreen(
                                         ),
                                         shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier.fillMaxWidth().height(32.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1869,7 +1854,7 @@ fun DashboardScreen(
                                         ),
                                         shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier.fillMaxWidth().height(32.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                                     ) {
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
@@ -1898,18 +1883,7 @@ fun DashboardScreen(
                                             .background(Color.White)
                                             .heightIn(max = 240.dp)
                                     ) {
-                                        val options = listOf(
-                                            "SEMUA" to "Daftar Rencana (Default)",
-                                            "SEMUA_KELOLAAN" to "Semua Kolek (Kelolaan)",
-                                            "Lancar" to "Lancar",
-                                            "SML1" to "SML1",
-                                            "SML2" to "SML2",
-                                            "SML3" to "SML3",
-                                            "Kurang Lancar" to "Kurang Lancar",
-                                            "Diragukan" to "Diragukan",
-                                            "Macet" to "Macet"
-                                        )
-                                        options.forEach { (optionKey, optionLabel) ->
+                                        availableKoleksKunjungan.forEach { (optionKey, optionLabel) ->
                                             DropdownMenuItem(
                                                 text = {
                                                     Text(
@@ -1940,11 +1914,12 @@ fun DashboardScreen(
                                         ),
                                         shape = RoundedCornerShape(16.dp),
                                         modifier = Modifier.fillMaxWidth().height(32.dp),
-                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                                     ) {
                                         Row(
+                                            modifier = Modifier.fillMaxWidth(),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            horizontalArrangement = Arrangement.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Delete,
@@ -1952,6 +1927,7 @@ fun DashboardScreen(
                                                 modifier = Modifier.size(13.dp),
                                                 tint = Color.White
                                             )
+                                            Spacer(modifier = Modifier.width(4.dp))
                                             Text(
                                                 text = "Hapus",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, fontWeight = FontWeight.Bold),
@@ -1972,7 +1948,7 @@ fun DashboardScreen(
                                             },
                                             text = {
                                                 Text(
-                                                    "Apakah Anda yakin ingin menghapus seluruh daftar kunjungan?",
+                                                    "Apakah Anda yakin ingin menghapus seluruh daftar kunjungan dan TL kunjungan?",
                                                     style = MaterialTheme.typography.bodyMedium
                                                 )
                                             },
@@ -5011,20 +4987,15 @@ fun DashboardScreen(
                                                             overflow = TextOverflow.Ellipsis,
                                                             modifier = Modifier.weight(1f, fill = false)
                                                         )
-                                                        IconButton(
+                                                        AnimatedCopyIconButton(
                                                             onClick = {
                                                                 clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(displayedNoRekeningNum))
                                                                 android.widget.Toast.makeText(context, "No Rekening disalin!", android.widget.Toast.LENGTH_SHORT).show()
                                                             },
-                                                            modifier = Modifier.size(16.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Default.ContentCopy,
-                                                                contentDescription = "Copy No Rekening",
-                                                                modifier = Modifier.size(11.dp),
-                                                                tint = Color(0xFF005FAF)
-                                                            )
-                                                        }
+                                                            contentDescription = "Copy No Rekening",
+                                                            resetKey = displayedNoRekeningNum,
+                                                            modifier = Modifier.testTag("copy_no_rekening_button")
+                                                        )
                                                     }
                                                     Spacer(modifier = Modifier.height(2.dp))
                                                     Text(
@@ -5055,7 +5026,7 @@ fun DashboardScreen(
                                                     icon = Icons.Outlined.AccountBalanceWallet,
                                                     onCopyClick = {
                                                         val copyValue = if (!isEkstrakomp && dailyInfo != null) dailyInfo.osPinjaman else if (isGoneFromDaily) 0.0 else customer.osPinjaman
-                                                        val copyText = formatDoubleClean(copyValue, formatter)
+                                                        val copyText = kotlin.math.round(copyValue).toLong().coerceAtLeast(0L).toString()
                                                         clipboardManager.setText(androidx.compose.ui.text.AnnotatedString(copyText))
                                                         android.widget.Toast.makeText(context, "OS Pinjaman disalin!", android.widget.Toast.LENGTH_SHORT).show()
                                                     }
@@ -9697,56 +9668,129 @@ fun TabsHeader(
     onMenuSelect: (String) -> Unit,
     isMonitoringOnly: Boolean = false
 ) {
+    val tabs = if (isMonitoringOnly) {
+        listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN")
+    } else {
+        listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN", "KELOLAAN", "KUNJUNGAN")
+    }
+    val selectedIndex = tabs.indexOf(selectedMenu).coerceAtLeast(0)
+    val activeAccentColor by animateColorAsState(
+        targetValue = when (selectedMenu) {
+            "EKSTRAKOMP" -> Color(0xFFD32F2F)
+            "SIMPANAN" -> Color(0xFF00796B)
+            "INTRAKOMP" -> Color(0xFF005FAF)
+            else -> Color(0xFF1D1B20)
+        },
+        animationSpec = tween(durationMillis = 240),
+        label = "tabs_header_accent"
+    )
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant) // background matches header area bg-[#F3EDF7]
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFFE7E0EC)) // matching bg-[#E7E0EC]
+                .background(Color(0xFFE7E0EC))
                 .padding(4.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                val tabs = if (isMonitoringOnly) {
-                    listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN")
-                } else {
-                    listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN", "KELOLAAN", "KUNJUNGAN")
-                }
-                tabs.forEach { tab ->
-                    val active = selectedMenu == tab
-                    val bgCol = if (active) Color.White else Color.Transparent
-                    val textCol = if (active) Color(0xFF1D1B20) else Color(0xFF49454F)
-                    
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(bgCol)
-                            .clickable { onMenuSelect(tab) }
-                            .padding(vertical = 8.dp)
-                            .testTag("tab_$tab"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = when(tab) {
-                                "INTRAKOMP" -> "Intrakomp"
-                                "EKSTRAKOMP" -> "Ekstrakomp"
-                                "KELOLAAN" -> "Kelolaan"
-                                "KUNJUNGAN" -> "Kunjungan"
-                                else -> "Simpanan"
-                            },
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.sp,
-                            color = textCol,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            val tabCount = tabs.size.coerceAtLeast(1)
+            val tabWidth = maxWidth / tabCount
+            val indicatorOffset by animateDpAsState(
+                targetValue = tabWidth * selectedIndex,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "monitoring_tab_indicator_offset"
+            )
+
+            Box(modifier = Modifier.fillMaxWidth()) {
+                // Sliding elevated pill indicator
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(tabWidth)
+                        .matchParentSize()
+                        .shadow(elevation = 3.dp, shape = RoundedCornerShape(20.dp), clip = false)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color.White)
+                        .border(
+                            width = 1.dp,
+                            color = activeAccentColor.copy(alpha = 0.22f),
+                            shape = RoundedCornerShape(20.dp)
                         )
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { tab ->
+                        val active = selectedMenu == tab
+                        val interactionSource = remember { MutableInteractionSource() }
+                        val isPressed by interactionSource.collectIsPressedAsState()
+                        val tabScale by animateFloatAsState(
+                            targetValue = when {
+                                isPressed -> 0.93f
+                                active -> 1.04f
+                                else -> 0.98f
+                            },
+                            animationSpec = spring(
+                                dampingRatio = 0.58f,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "monitoring_tab_scale_$tab"
+                        )
+                        val targetTabColor = when {
+                            active && tab == "EKSTRAKOMP" -> Color(0xFFD32F2F)
+                            active && tab == "SIMPANAN" -> Color(0xFF00796B)
+                            active && tab == "INTRAKOMP" -> Color(0xFF005FAF)
+                            active -> Color(0xFF1D1B20)
+                            else -> Color(0xFF49454F)
+                        }
+                        val textCol by animateColorAsState(
+                            targetValue = targetTabColor,
+                            animationSpec = tween(durationMillis = 200),
+                            label = "monitoring_tab_text_color_$tab"
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable(
+                                    interactionSource = interactionSource,
+                                    indication = LocalIndication.current,
+                                    onClick = { onMenuSelect(tab) }
+                                )
+                                .padding(vertical = 8.dp)
+                                .graphicsLayer {
+                                    scaleX = tabScale
+                                    scaleY = tabScale
+                                }
+                                .testTag("tab_$tab"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = when (tab) {
+                                    "INTRAKOMP" -> "Intrakomp"
+                                    "EKSTRAKOMP" -> "Ekstrakomp"
+                                    "KELOLAAN" -> "Kelolaan"
+                                    "KUNJUNGAN" -> "Kunjungan"
+                                    else -> "Simpanan"
+                                },
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 11.sp,
+                                color = textCol,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -13709,17 +13753,12 @@ fun DetailItemColWithChange(
                 modifier = Modifier.weight(1f, fill = false)
             )
             if (onCopyClick != null) {
-                IconButton(
+                AnimatedCopyIconButton(
                     onClick = onCopyClick,
-                    modifier = Modifier.size(16.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy $label",
-                        modifier = Modifier.size(11.dp),
-                        tint = Color(0xFF005FAF)
-                    )
-                }
+                    contentDescription = "Copy $label",
+                    resetKey = "${label}_${oldValue}_${newValue.orEmpty()}",
+                    modifier = Modifier.testTag("copy_${label.lowercase().replace(" ", "_")}_button")
+                )
             }
         }
         Spacer(modifier = Modifier.height(2.dp))
@@ -13730,6 +13769,92 @@ fun DetailItemColWithChange(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+fun AnimatedCopyIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    resetKey: Any? = null,
+    modifier: Modifier = Modifier
+) {
+    var copyTrigger by remember(resetKey) { mutableIntStateOf(0) }
+    val isCopied = copyTrigger > 0
+    LaunchedEffect(copyTrigger) {
+        if (copyTrigger > 0) {
+            delay(2000L)
+            copyTrigger = 0
+        }
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val buttonScale by animateFloatAsState(
+        targetValue = when {
+            isPressed -> 0.85f
+            isCopied -> 1.12f
+            else -> 1f
+        },
+        animationSpec = spring(
+            dampingRatio = 0.5f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "copy_btn_scale"
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (isCopied) Color(0xFFDCFCE7) else Color.Transparent,
+        animationSpec = tween(durationMillis = 200),
+        label = "copy_btn_bg"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isCopied) Color(0xFF16A34A) else Color(0xFF005FAF),
+        animationSpec = tween(durationMillis = 200),
+        label = "copy_btn_tint"
+    )
+
+    Box(
+        modifier = modifier
+            .size(20.dp)
+            .graphicsLayer {
+                scaleX = buttonScale
+                scaleY = buttonScale
+            }
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(bgColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                copyTrigger += 1
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedContent(
+            targetState = isCopied,
+            transitionSpec = {
+                (scaleIn(
+                    initialScale = 0.55f,
+                    animationSpec = spring(
+                        dampingRatio = 0.52f,
+                        stiffness = Spring.StiffnessMedium
+                    )
+                ) + fadeIn(animationSpec = tween(150))) togetherWith
+                    (scaleOut(
+                        targetScale = 0.55f,
+                        animationSpec = tween(120)
+                    ) + fadeOut(animationSpec = tween(120)))
+            },
+            label = "copy_icon_transition"
+        ) { copied ->
+            Icon(
+                imageVector = if (copied) Icons.Default.Check else Icons.Default.ContentCopy,
+                contentDescription = if (copied) "$contentDescription berhasil disalin" else contentDescription,
+                modifier = Modifier.size(12.dp),
+                tint = iconTint
+            )
+        }
     }
 }
 

@@ -482,11 +482,12 @@ fun DashboardUnitView(
         val tukcilList: List<CustomerEntity> = emptyList(),
         val dhNewList: List<CustomerEntity> = emptyList(),
         val activityTodayList: List<CustomerEntity> = emptyList(),
-        val restrukLancarList: List<CustomerEntity> = emptyList()
+        val restrukLancarList: List<CustomerEntity> = emptyList(),
+        val kelolaanBaruList: List<CustomerEntity> = emptyList()
     )
 
     val transitionResult by produceState(
-        initialValue = TransitionGroupResult(emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
+        initialValue = TransitionGroupResult(emptyMap(), emptyMap(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList(), emptyList()),
         dashboardPeriodSource,
         bulanLaluCustomers,
         akhirBulanCustomers,
@@ -864,7 +865,59 @@ fun DashboardUnitView(
             effectiveTagihan <= 0.0
         }
 
-        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList, activityTodayList, restrukLancarList)
+        val kelolaanBaruList = run {
+            val blnPool = filterByMantri(bulanLaluCustomers)
+            val akhirPool = filterByMantri(akhirBulanCustomers)
+            if (blnPool.isEmpty() || akhirPool.isEmpty()) {
+                emptyList()
+            } else {
+                val blnKeys = HashSet<String>(blnPool.size * 6)
+                for (bCust in blnPool) {
+                    val rawRek = bCust.noRekening.trim()
+                    if (rawRek.isNotBlank()) blnKeys.add(rawRek)
+                    val cr = rawRek.filter { it.isDigit() }
+                    if (cr.isNotBlank()) {
+                        blnKeys.add(cr)
+                        val noZero = cr.trimStart('0')
+                        if (noZero.isNotBlank()) blnKeys.add(noZero)
+                        if (cr.length >= 15) blnKeys.add(cr.takeLast(15))
+                    }
+                    val formattedRek = com.example.data.network.SpreadsheetService.formatRekening15(bCust.noRekening)
+                    if (formattedRek.isNotBlank()) blnKeys.add(formattedRek)
+                    val rawCif = bCust.cif.trim()
+                    val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
+                    if (hasRealCif) {
+                        blnKeys.add(rawCif)
+                        val cc = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                        if (cc.isNotBlank()) {
+                            blnKeys.add(cc)
+                            blnKeys.add("CIF-$cc")
+                        }
+                    }
+                }
+
+                akhirPool.filter { aCust ->
+                    val rawRek = aCust.noRekening.trim()
+                    val cr = rawRek.filter { it.isDigit() }
+                    val noZero = cr.trimStart('0')
+                    val formattedRek = com.example.data.network.SpreadsheetService.formatRekening15(aCust.noRekening)
+                    val rawCif = aCust.cif.trim()
+                    val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
+                    val cc = if (hasRealCif) rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' } else ""
+
+                    val existsInBlnLalu = (rawRek.isNotBlank() && blnKeys.contains(rawRek)) ||
+                        (cr.isNotBlank() && blnKeys.contains(cr)) ||
+                        (noZero.isNotBlank() && blnKeys.contains(noZero)) ||
+                        (cr.length >= 15 && blnKeys.contains(cr.takeLast(15))) ||
+                        (formattedRek.isNotBlank() && blnKeys.contains(formattedRek)) ||
+                        (hasRealCif && (blnKeys.contains(rawCif) || (cc.isNotBlank() && (blnKeys.contains(cc) || blnKeys.contains("CIF-$cc")))))
+
+                    !existsInBlnLalu
+                }
+            }
+        }
+
+        TransitionGroupResult(downgradeMap, upgradeMap, lunasList, filteredNplLunasList, tunggakanKurang6BlnList, tukcilList, dhNewList, activityTodayList, restrukLancarList, kelolaanBaruList)
         }
     }
 
@@ -877,6 +930,7 @@ fun DashboardUnitView(
     val dhNewData = transitionResult.dhNewList
     val activityTodayData = transitionResult.activityTodayList
     val restrukLancarData = transitionResult.restrukLancarList
+    val kelolaanBaruData = transitionResult.kelolaanBaruList
 
     val totalDowngradeOs = remember(downgradeData) {
         downgradeData.values.flatten().sumOf { it.osPinjaman }
@@ -1563,6 +1617,8 @@ fun DashboardUnitView(
                                 sorted
                             }
 
+                            val showActivityRow = activityTodayData.isNotEmpty() || collectionReportMap.isNotEmpty() || restrukLancarData.isNotEmpty() || kelolaanBaruData.isNotEmpty()
+
                             if (activeUpgrades.isEmpty()) {
                                 Text(
                                     text = "Tidak ada perbaikan kolek pada periode ini",
@@ -1595,132 +1651,144 @@ fun DashboardUnitView(
                                         }
                                     }
                                 }
+                            }
 
-                                // Rekapan Total Perpindahan Kolek Upgrade (Dinamis: yg 0 tidak ditampilkan)
-                                // Dijumlahkan langsung dari semua info upgrade yang tampil sesuai kategorinya:
-                                // - Bergeser ke Lancar: semua kartu yg bergeser menjadi kolek lancar (berakhir dengan ➔ L)
-                                // - Bergeser ke SML: dari NPL(KL,D,M) ke SML, dari SML3 ke 2 atau ke 1, dari sml2 ke 1
-                                // - NPL Membaik: semua kartu nasabah NPL (KL, D, M) yg bergeser jadi membaik
-                                val recapUpgradeItems = remember(activeUpgrades) {
-                                    val list = mutableListOf<Triple<String, Double, List<CustomerEntity>>>()
+                            // Rekapan Total Perpindahan Kolek Upgrade (Dinamis: yg 0 tidak ditampilkan)
+                            // Dijumlahkan langsung dari semua info upgrade yang tampil sesuai kategorinya:
+                            // - Bergeser ke Lancar: semua kartu yg bergeser menjadi kolek lancar (berakhir dengan ➔ L)
+                            // - Bergeser ke SML: dari NPL(KL,D,M) ke SML, dari SML3 ke 2 atau ke 1, dari sml2 ke 1
+                            // - NPL Membaik: semua kartu nasabah NPL (KL, D, M) yg bergeser jadi membaik
+                            val recapUpgradeItems = remember(activeUpgrades) {
+                                val list = mutableListOf<Triple<String, Double, List<CustomerEntity>>>()
 
-                                    // 1. Bergeser ke Lancar (semua kartu upgrade yg bergeser menjadi Lancar: berakhir dengan ➔ L)
-                                    val keL = activeUpgrades.filter { entry ->
-                                        val upper = entry.key.trim().uppercase()
-                                        val parts = upper.split(Regex("\\s*(➔|->)\\s*"))
-                                        val toK = if (parts.size >= 2) parts[1].trim() else ""
-                                        toK == "L" || toK == "LANCAR" || upper.endsWith("➔ L") || upper.endsWith("-> L")
-                                    }.flatMap { it.value }
-                                    if (keL.isNotEmpty()) {
-                                        list.add(Triple("Bergeser ke Lancar", keL.sumOf { it.osPinjaman }, keL))
-                                    }
-
-                                    // 2. Bergeser ke SML (semua kartu upgrade yg tujuannya SML: ➔ SML1, ➔ SML2, ➔ SML3)
-                                    val keSml = activeUpgrades.filter { entry ->
-                                        val upper = entry.key.trim().uppercase()
-                                        val parts = upper.split(Regex("\\s*(➔|->)\\s*"))
-                                        val toK = if (parts.size >= 2) parts[1].trim() else ""
-                                        toK.startsWith("SML") || toK.startsWith("DPK")
-                                    }.flatMap { it.value }
-                                    if (keSml.isNotEmpty()) {
-                                        list.add(Triple("Bergeser ke SML", keSml.sumOf { it.osPinjaman }, keSml))
-                                    }
-
-                                    // 3. NPL Membaik: semua kartu dari NPL (KL, D, M) yg bergeser jadi membaik
-                                    val nplMembaik = activeUpgrades.filter { entry ->
-                                        val upper = entry.key.trim().uppercase()
-                                        val parts = upper.split(Regex("\\s*(➔|->)\\s*"))
-                                        if (parts.size >= 2) {
-                                            val fromK = parts[0].trim()
-                                            val toK = parts[1].trim()
-                                            val isFromNpl = fromK in listOf("KL", "D", "M")
-                                            val rankFrom = parseKolekCodeAndRank(fromK).second
-                                            val rankTo = parseKolekCodeAndRank(toK).second
-                                            isFromNpl && rankTo < rankFrom
-                                        } else false
-                                    }.flatMap { it.value }
-                                    if (nplMembaik.isNotEmpty()) {
-                                        list.add(Triple("NPL Membaik", nplMembaik.sumOf { it.osPinjaman }, nplMembaik))
-                                    }
-
-                                    list
+                                // 1. Bergeser ke Lancar (semua kartu upgrade yg bergeser menjadi Lancar: berakhir dengan ➔ L)
+                                val keL = activeUpgrades.filter { entry ->
+                                    val upper = entry.key.trim().uppercase()
+                                    val parts = upper.split(Regex("\\s*(➔|->)\\s*"))
+                                    val toK = if (parts.size >= 2) parts[1].trim() else ""
+                                    toK == "L" || toK == "LANCAR" || upper.endsWith("➔ L") || upper.endsWith("-> L")
+                                }.flatMap { it.value }
+                                if (keL.isNotEmpty()) {
+                                    list.add(Triple("Bergeser ke Lancar", keL.sumOf { it.osPinjaman }, keL))
                                 }
 
-                                val showActivityRow = activityTodayData.isNotEmpty() || collectionReportMap.isNotEmpty() || restrukLancarData.isNotEmpty()
-                                if (recapUpgradeItems.isNotEmpty() || showActivityRow) {
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    HorizontalDivider(color = Color(0xFFC8E6C9), thickness = 0.8.dp)
-                                    if (recapUpgradeItems.isNotEmpty()) {
-                                        Text(
-                                            text = "Rekapan Total Perpindahan:",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = Color(0xFF1B5E20)
-                                        )
-                                    }
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        if (recapUpgradeItems.isNotEmpty()) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                recapUpgradeItems.forEach { (label, os, custList) ->
-                                                    KolekDetailMiniCard(
-                                                        title = label,
-                                                        osValue = os,
-                                                        debtorCount = custList.size,
-                                                        accentColor = Color(0xFF1565C0),
-                                                        bgColor = Color(0xFFE3F2FD),
-                                                        formatter = formatter,
-                                                        modifier = Modifier.weight(1f),
-                                                        onClick = {
-                                                            openCustomerTable("Daftar Nasabah $label (${custList.size} Deb)", custList)
-                                                        }
-                                                    )
-                                                }
-                                                repeat(3 - recapUpgradeItems.size) {
-                                                    Spacer(modifier = Modifier.weight(1f))
-                                                }
-                                            }
-                                        }
+                                // 2. Bergeser ke SML (semua kartu upgrade yg tujuannya SML: ➔ SML1, ➔ SML2, ➔ SML3)
+                                val keSml = activeUpgrades.filter { entry ->
+                                    val upper = entry.key.trim().uppercase()
+                                    val parts = upper.split(Regex("\\s*(➔|->)\\s*"))
+                                    val toK = if (parts.size >= 2) parts[1].trim() else ""
+                                    toK.startsWith("SML") || toK.startsWith("DPK")
+                                }.flatMap { it.value }
+                                if (keSml.isNotEmpty()) {
+                                    list.add(Triple("Bergeser ke SML", keSml.sumOf { it.osPinjaman }, keSml))
+                                }
 
-                                        if (showActivityRow) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
+                                // 3. NPL Membaik: semua kartu dari NPL (KL, D, M) yg bergeser jadi membaik
+                                val nplMembaik = activeUpgrades.filter { entry ->
+                                    val upper = entry.key.trim().uppercase()
+                                    val parts = upper.split(Regex("\\s*(➔|->)\\s*"))
+                                    if (parts.size >= 2) {
+                                        val fromK = parts[0].trim()
+                                        val toK = parts[1].trim()
+                                        val isFromNpl = fromK in listOf("KL", "D", "M")
+                                        val rankFrom = parseKolekCodeAndRank(fromK).second
+                                        val rankTo = parseKolekCodeAndRank(toK).second
+                                        isFromNpl && rankTo < rankFrom
+                                    } else false
+                                }.flatMap { it.value }
+                                if (nplMembaik.isNotEmpty()) {
+                                    list.add(Triple("NPL Membaik", nplMembaik.sumOf { it.osPinjaman }, nplMembaik))
+                                }
+
+                                list
+                            }
+
+                            if (recapUpgradeItems.isNotEmpty() || showActivityRow) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                HorizontalDivider(color = Color(0xFFC8E6C9), thickness = 0.8.dp)
+                                if (recapUpgradeItems.isNotEmpty()) {
+                                    Text(
+                                        text = "Rekapan Total Perpindahan:",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF1B5E20)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (recapUpgradeItems.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            recapUpgradeItems.forEach { (label, os, custList) ->
                                                 KolekDetailMiniCard(
-                                                    title = "Activity Today",
-                                                    osValue = activityTodayData.sumOf { it.osPinjaman },
-                                                    debtorCount = activityTodayData.size,
-                                                    accentColor = Color(0xFF00796B),
-                                                    bgColor = Color(0xFFE0F2F1),
+                                                    title = label,
+                                                    osValue = os,
+                                                    debtorCount = custList.size,
+                                                    accentColor = Color(0xFF1565C0),
+                                                    bgColor = Color(0xFFE3F2FD),
                                                     formatter = formatter,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .testTag("card_activity_today"),
+                                                    modifier = Modifier.weight(1f),
                                                     onClick = {
-                                                        openCustomerTable("Daftar Nasabah Activity Today (${activityTodayData.size} Deb)", activityTodayData)
+                                                        openCustomerTable("Daftar Nasabah $label (${custList.size} Deb)", custList)
                                                     }
                                                 )
-                                                KolekDetailMiniCard(
-                                                    title = "Restruk Lancar",
-                                                    osValue = restrukLancarData.sumOf { it.osPinjaman },
-                                                    debtorCount = restrukLancarData.size,
-                                                    accentColor = Color(0xFF0277BD),
-                                                    bgColor = Color(0xFFE1F5FE),
-                                                    formatter = formatter,
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .testTag("card_restruk_lancar"),
-                                                    onClick = {
-                                                        openCustomerTable("Daftar Nasabah Restruk Lancar (${restrukLancarData.size} Deb)", restrukLancarData)
-                                                    }
-                                                )
+                                            }
+                                            repeat(3 - recapUpgradeItems.size) {
                                                 Spacer(modifier = Modifier.weight(1f))
                                             }
+                                        }
+                                    }
+
+                                    if (showActivityRow) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            KolekDetailMiniCard(
+                                                title = "Activity Today",
+                                                osValue = activityTodayData.sumOf { it.osPinjaman },
+                                                debtorCount = activityTodayData.size,
+                                                accentColor = Color(0xFF00796B),
+                                                bgColor = Color(0xFFE0F2F1),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_activity_today"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah Activity Today (${activityTodayData.size} Deb)", activityTodayData)
+                                                }
+                                            )
+                                            KolekDetailMiniCard(
+                                                title = "Restruk Lancar",
+                                                osValue = restrukLancarData.sumOf { it.osPinjaman },
+                                                debtorCount = restrukLancarData.size,
+                                                accentColor = Color(0xFF0277BD),
+                                                bgColor = Color(0xFFE1F5FE),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_restruk_lancar"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah Restruk Lancar (${restrukLancarData.size} Deb)", restrukLancarData)
+                                                }
+                                            )
+                                            KolekDetailMiniCard(
+                                                title = "Kelolaan Baru",
+                                                osValue = kelolaanBaruData.sumOf { it.osPinjaman },
+                                                debtorCount = kelolaanBaruData.size,
+                                                accentColor = Color(0xFF6A1B9A),
+                                                bgColor = Color(0xFFF3E5F5),
+                                                formatter = formatter,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("card_kelolaan_baru"),
+                                                onClick = {
+                                                    openCustomerTable("Daftar Nasabah Kelolaan Baru (${kelolaanBaruData.size} Deb)", kelolaanBaruData)
+                                                }
+                                            )
                                         }
                                     }
                                 }
@@ -2637,7 +2705,8 @@ fun KolekDetailMiniCard(
                     ),
                     color = accentColor,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false).padding(end = 4.dp)
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

@@ -2588,6 +2588,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         else customer.namaNasabah
 
     private fun computeKunjunganKeysForDate(date: String): Set<String> {
+        if (sharedPrefs.getBoolean("kunjungan_manually_cleared_$date", false)) {
+            val added = (sharedPrefs.getStringSet("kunjungan_added_$date", emptySet()) ?: emptySet())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            if (added.isEmpty()) return emptySet()
+        }
         return if (isPastDate(date)) {
             (sharedPrefs.getStringSet("kunjungan_history_$date", emptySet()) ?: emptySet())
                 .map { it.trim() }
@@ -2736,14 +2743,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteTindakLanjut(customer: CustomerEntity, isKunjungan: Boolean = false) {
-        val key = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-        val prefKey = if (isKunjungan) "tindak_lanjut_kunjungan_$key" else "tindak_lanjut_$key"
-        val datePrefKey = if (isKunjungan) "tindak_lanjut_date_kunjungan_$key" else "tindak_lanjut_date_$key"
-        sharedPrefs.edit().remove(prefKey).remove(datePrefKey).apply()
-        
-        val mapKey = if (isKunjungan) "kunjungan_$key" else key
+        val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+        val trimmedKey = rawKey.trim()
+        val editor = sharedPrefs.edit()
         val current = tindakLanjutMap.value.toMutableMap()
-        current.remove(mapKey)
+        for (k in setOf(rawKey, trimmedKey).filter { it.isNotBlank() }) {
+            val prefKey = if (isKunjungan) "tindak_lanjut_kunjungan_$k" else "tindak_lanjut_$k"
+            val datePrefKey = if (isKunjungan) "tindak_lanjut_date_kunjungan_$k" else "tindak_lanjut_date_$k"
+            editor.remove(prefKey).remove(datePrefKey)
+            val mapKey = if (isKunjungan) "kunjungan_$k" else k
+            current.remove(mapKey)
+        }
+        editor.apply()
         tindakLanjutMap.value = current
     }
 
@@ -2770,25 +2781,49 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearAllKunjungan() {
-        val D = getActiveVisitDate()
-        if (isPastDate(D)) return
+        val activeDates = linkedSetOf(getActiveVisitDate(), activeVisitDateStr.value).apply {
+            val bulanFilter = filterBulanLunas.value.trim()
+            if (bulanFilter != "SEMUA" && bulanFilter.length == 10) add(bulanFilter)
+        }
+
+        val allPrefKeys = sharedPrefs.all.keys.toList()
+        val editor = sharedPrefs.edit()
+
+        for (prefKey in allPrefKeys) {
+            if (prefKey.startsWith("tindak_lanjut_kunjungan_") || prefKey.startsWith("tindak_lanjut_date_kunjungan_")) {
+                editor.remove(prefKey)
+            }
+        }
 
         val keysToClear = kunjunganKeys.value
-        val editor = sharedPrefs.edit()
-        for (k in keysToClear) {
-            editor.remove("tindak_lanjut_kunjungan_$k").remove("tindak_lanjut_date_kunjungan_$k")
+        for (d in activeDates) {
+            val addedSet = sharedPrefs.getStringSet("kunjungan_added_$d", emptySet()) ?: emptySet()
+            val historySet = sharedPrefs.getStringSet("kunjungan_history_$d", emptySet()) ?: emptySet()
+            val deletedSet = sharedPrefs.getStringSet("kunjungan_deleted_$d", emptySet()) ?: emptySet()
+            val allKeysForDate = HashSet<String>().apply {
+                addAll(keysToClear)
+                addAll(addedSet)
+                addAll(historySet)
+                addAll(deletedSet)
+            }
+            editor.remove("kunjungan_added_$d")
+            editor.remove("kunjungan_history_$d")
+            editor.putStringSet("kunjungan_deleted_$d", allKeysForDate)
+            editor.putBoolean("kunjungan_manually_cleared_$d", true)
         }
-        editor.putStringSet("kunjungan_deleted_$D", keysToClear)
-        editor.putStringSet("kunjungan_added_$D", emptySet())
-        editor.putStringSet("kunjungan_history_$D", emptySet())
-        editor.putBoolean("kunjungan_manually_cleared_$D", true)
-        editor.apply()
+        editor.commit()
 
-        val current = tindakLanjutMap.value.toMutableMap()
-        for (k in keysToClear) {
-            current.remove("kunjungan_$k")
+        tindakLanjutMap.value = tindakLanjutMap.value.filterKeys { !it.startsWith("kunjungan_") }
+
+        if (selectedMenu.value == "KUNJUNGAN") {
+            batchFilterSwitching.value = true
+            try {
+                if (filterKolek.value != "SEMUA") filterKolek.value = "SEMUA"
+                if (filterTahunLunas.value != "SEMUA") filterTahunLunas.value = "SEMUA"
+            } finally {
+                batchFilterSwitching.value = false
+            }
         }
-        tindakLanjutMap.value = current
 
         kunjunganUpdateTrigger.value = kunjunganUpdateTrigger.value + 1L
     }
@@ -3010,15 +3045,15 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
     )
 
-    val activeVisitDateStr: StateFlow<String> = filterBulanLunas.map { dateVal ->
+    val kunjunganUpdateTrigger = MutableStateFlow(0L)
+
+    val activeVisitDateStr: StateFlow<String> = combine(filterBulanLunas, kunjunganUpdateTrigger) { dateVal, _ ->
         if (dateVal == "SEMUA" || dateVal.isBlank() || dateVal.length != 10) {
             java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("id", "ID")).format(java.util.Date())
         } else {
             dateVal
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), java.text.SimpleDateFormat("dd/MM/yyyy", java.util.Locale("id", "ID")).format(java.util.Date()))
-
-    val kunjunganUpdateTrigger = MutableStateFlow(0L)
 
     val kunjunganHistorySet: StateFlow<Set<String>> = combine(activeVisitDateStr, kunjunganUpdateTrigger) { date, _ ->
         (sharedPrefs.getStringSet("kunjungan_history_$date", emptySet()) ?: emptySet())
@@ -3259,36 +3294,162 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
 
+    private fun matchesLoggedInPn(cust: CustomerEntity, pn: String): Boolean {
+        if (pn.isBlank()) return true
+        val rawPn = pn.trim()
+        val targetDigits = Regex("""\d{4,9}""").find(rawPn)?.value ?: ""
+        val custPn = cust.pnMantri.trim()
+        val custDigits = custPn.filter { it.isDigit() }
+        val matchPn = when {
+            custPn.isBlank() && targetDigits.isBlank() -> false
+            custPn.equals(rawPn, ignoreCase = true) -> true
+            targetDigits.isNotBlank() && (
+                custPn == targetDigits ||
+                custDigits == targetDigits ||
+                custDigits.trimStart('0') == targetDigits.trimStart('0') ||
+                (targetDigits.length >= 5 && custDigits.endsWith(targetDigits)) ||
+                (custDigits.length >= 5 && targetDigits.endsWith(custDigits))
+            ) -> true
+            else -> false
+        }
+        val matchName = cust.namaMantri.isNotBlank() && (
+            cust.namaMantri.contains(rawPn, ignoreCase = true) ||
+            (rawPn.contains(" - ") && cust.namaMantri.contains(rawPn.substringAfter(" - ").trim(), ignoreCase = true))
+        )
+        return matchPn || matchName
+    }
+
+    private fun extractCustomerDesa(customer: CustomerEntity): String =
+        customer.desa.trim().uppercase().ifBlank {
+            customer.extraColumns.split("||")
+                .firstOrNull { it.startsWith("Desa::") }
+                ?.substringAfter("Desa::")?.trim()?.uppercase() ?: ""
+        }
+
+    private fun canonicalKunjunganKolek(rawKolek: String): String {
+        val s = rawKolek.trim()
+        val u = s.uppercase()
+        return when {
+            u == "L" || u == "LANCAR" -> "Lancar"
+            u == "SML1" || u == "SML 1" || u == "SML-1" || u == "DPK1" || u == "DPK 1" -> "SML1"
+            u == "SML2" || u == "SML 2" || u == "SML-2" || u == "DPK2" || u == "DPK 2" -> "SML2"
+            u == "SML3" || u == "SML 3" || u == "SML-3" || u == "DPK3" || u == "DPK 3" -> "SML3"
+            u == "KL" || u.contains("KURANG") -> "Kurang Lancar"
+            u == "D" || u.contains("DIRAGUKAN") -> "Diragukan"
+            u == "M" || u.contains("MACET") -> "Macet"
+            else -> s
+        }
+    }
+
+    private fun filterPoolByKunjunganKolek(pool: List<CustomerEntity>, kolek: String): List<CustomerEntity> {
+        return when (kolek) {
+            "SEMUA_KELOLAAN" -> pool
+            "SML" -> pool.filter { canonicalKunjunganKolek(it.kolek) in listOf("SML1", "SML2", "SML3") }
+            "NPL" -> pool.filter { canonicalKunjunganKolek(it.kolek) in listOf("Kurang Lancar", "Diragukan", "Macet") }
+            "Lancar" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "Lancar" }
+            "SML1" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "SML1" }
+            "SML2" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "SML2" }
+            "SML3" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "SML3" }
+            "Kurang Lancar" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "Kurang Lancar" }
+            "Diragukan" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "Diragukan" }
+            "Macet" -> pool.filter { canonicalKunjunganKolek(it.kolek) == "Macet" }
+            else -> pool.filter { it.kolek.equals(kolek, ignoreCase = true) || canonicalKunjunganKolek(it.kolek).equals(kolek, ignoreCase = true) }
+        }
+    }
+
     val availableDesas: StateFlow<List<String>> = combine(
         selectedMenu,
         intraCustomersState,
         ekstraCustomersState,
-        loggedInPN
-    ) { menu, intra, ekstra, pn ->
+        combine(loggedInPN, filterKolek, kunjunganKeys) { pn, kolek, keys -> Triple(pn, kolek, keys) }
+    ) { menu, intra, ekstra, meta ->
+        val (pn, kolek, keys) = meta
         val all = intra + ekstra
-        val targetList = if (menu == "KUNJUNGAN") {
-            val pool = if (pn.isNotBlank()) {
-                intra.filter { 
-                    it.pnMantri.trim() == pn.trim() || 
-                    it.namaMantri.contains(pn, ignoreCase = true) 
+        val targetList = when (menu) {
+            "KUNJUNGAN" -> {
+                if (kolek != "SEMUA") {
+                    val kelolaanPool = intra.filter { matchesLoggedInPn(it, pn) }
+                    filterPoolByKunjunganKolek(kelolaanPool, kolek)
+                } else {
+                    all.filter { item ->
+                        val key = kunjunganCustomerKey(item)
+                        val rawKey = rawKunjunganCustomerKey(item)
+                        keys.contains(key) || keys.contains(rawKey)
+                    }.distinctBy { kunjunganCustomerKey(it) }
                 }
-            } else {
-                intra
             }
-            if (pool.isNotEmpty()) pool else all
-        } else {
-            all
+            "KELOLAAN" -> {
+                if (pn.isNotBlank()) intra.filter { matchesLoggedInPn(it, pn) } else emptyList()
+            }
+            "EKSTRAKOMP" -> ekstra
+            "INTRAKOMP" -> intra
+            else -> all
         }
         val desas = targetList.mapNotNull { customer ->
-            customer.extraColumns.split("||")
-                .firstOrNull { it.startsWith("Desa::") }
-                ?.substringAfter("Desa::")?.trim()?.uppercase()
-        }.filter { it.isNotBlank() }.distinct().sorted()
+            extractCustomerDesa(customer).takeIf { it.isNotBlank() }
+        }.distinct().sorted()
         listWithAll(desas)
     }
         .flowOn(Dispatchers.Default)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA"))
+
+    val availableKoleksKunjungan: StateFlow<List<Pair<String, String>>> = combine(
+        intraCustomersState,
+        ekstraCustomersState,
+        loggedInPN,
+        filterTahunLunas,
+        kunjunganKeys
+    ) { intra, ekstra, pn, selectedDesa, keys ->
+        val kelolaanPool = intra.filter { matchesLoggedInPn(it, pn) }
+        val desaFilteredPool = if (selectedDesa != "SEMUA" && selectedDesa.isNotBlank()) {
+            val targetDesa = selectedDesa.trim().uppercase()
+            val byDesa = kelolaanPool.filter { extractCustomerDesa(it) == targetDesa }
+            if (byDesa.isNotEmpty()) byDesa else kelolaanPool
+        } else {
+            kelolaanPool
+        }
+
+        val options = mutableListOf(
+            "SEMUA" to "Daftar Rencana (Default)"
+        )
+        if (desaFilteredPool.isNotEmpty()) {
+            options.add("SEMUA_KELOLAAN" to "Semua Kolek (Kelolaan)")
+        }
+
+        val sourcePoolForKoleks = if (desaFilteredPool.isNotEmpty()) {
+            desaFilteredPool
+        } else {
+            (intra + ekstra).filter { item ->
+                val key = kunjunganCustomerKey(item)
+                val rawKey = rawKunjunganCustomerKey(item)
+                keys.contains(key) || keys.contains(rawKey)
+            }.distinctBy { kunjunganCustomerKey(it) }
+        }
+
+        val canonicalOrder = listOf("Lancar", "SML1", "SML2", "SML3", "Kurang Lancar", "Diragukan", "Macet")
+        val presentKoleks = sourcePoolForKoleks
+            .map { canonicalKunjunganKolek(it.kolek) }
+            .filter { it.isNotBlank() }
+            .toSet()
+
+        canonicalOrder.forEach { k ->
+            if (k in presentKoleks) {
+                options.add(k to k)
+            }
+        }
+        presentKoleks
+            .filter { it !in canonicalOrder }
+            .sorted()
+            .forEach { k ->
+                options.add(k to k)
+            }
+
+        options
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), listOf("SEMUA" to "Daftar Rencana (Default)"))
 
     // Intermediate filtered list before Tahun Lunas & Sorting, used by both availableYears and customersList
     private val customersFilteredBeforeTahun: StateFlow<List<CustomerEntity>> = combine(
@@ -3367,29 +3528,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             val isKolekFilterActive = kolek != "SEMUA"
             if (isKolekFilterActive) {
                 val kelolaanPool = rawList.filter { cust ->
-                    cust.menuType == "INTRAKOMP" && (
-                        loggedInPN.isBlank() ||
-                        cust.pnMantri.trim() == loggedInPN.trim() ||
-                        cust.namaMantri.contains(loggedInPN.trim(), ignoreCase = true) ||
-                        (Regex("""\d{4,9}""").find(loggedInPN.trim())?.value?.let { p ->
-                            val cDigits = cust.pnMantri.filter { it.isDigit() }
-                            cDigits == p || (p.length >= 5 && cDigits.endsWith(p))
-                        } ?: false)
-                    )
+                    cust.menuType == "INTRAKOMP" && matchesLoggedInPn(cust, loggedInPN)
                 }
-                filteredList = when (kolek) {
-                    "SEMUA_KELOLAAN" -> kelolaanPool
-                    "SML" -> kelolaanPool.filter { it.kolek == "SML1" || it.kolek == "SML2" || it.kolek == "SML3" }
-                    "NPL" -> kelolaanPool.filter { it.kolek == "Kurang Lancar" || it.kolek == "Diragukan" || it.kolek == "Macet" }
-                    "Lancar" -> kelolaanPool.filter { it.kolek.equals("Lancar", ignoreCase = true) || it.kolek.equals("L", ignoreCase = true) }
-                    "SML1" -> kelolaanPool.filter { it.kolek.equals("SML1", ignoreCase = true) || it.kolek.equals("SML 1", ignoreCase = true) }
-                    "SML2" -> kelolaanPool.filter { it.kolek.equals("SML2", ignoreCase = true) || it.kolek.equals("SML 2", ignoreCase = true) }
-                    "SML3" -> kelolaanPool.filter { it.kolek.equals("SML3", ignoreCase = true) || it.kolek.equals("SML 3", ignoreCase = true) }
-                    "Kurang Lancar" -> kelolaanPool.filter { it.kolek.contains("Kurang", ignoreCase = true) || it.kolek.equals("KL", ignoreCase = true) }
-                    "Diragukan" -> kelolaanPool.filter { it.kolek.contains("Diragukan", ignoreCase = true) || it.kolek.equals("D", ignoreCase = true) }
-                    "Macet" -> kelolaanPool.filter { it.kolek.contains("Macet", ignoreCase = true) || it.kolek.equals("M", ignoreCase = true) }
-                    else -> kelolaanPool.filter { it.kolek.equals(kolek, ignoreCase = true) }
-                }
+                filteredList = filterPoolByKunjunganKolek(kelolaanPool, kolek)
             } else {
                 filteredList = filteredList
                     .filter { item ->
@@ -4038,29 +4179,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             val isKolekFilterActive = filterParams.kolek != "SEMUA"
             if (isKolekFilterActive) {
                 val kelolaanPool = rawList.filter { cust ->
-                    cust.menuType == "INTRAKOMP" && (
-                        loggedInPN.isBlank() ||
-                        cust.pnMantri.trim() == loggedInPN.trim() ||
-                        cust.namaMantri.contains(loggedInPN.trim(), ignoreCase = true) ||
-                        (Regex("""\d{4,9}""").find(loggedInPN.trim())?.value?.let { p ->
-                            val cDigits = cust.pnMantri.filter { it.isDigit() }
-                            cDigits == p || (p.length >= 5 && cDigits.endsWith(p))
-                        } ?: false)
-                    )
+                    cust.menuType == "INTRAKOMP" && matchesLoggedInPn(cust, loggedInPN)
                 }
-                when (filterParams.kolek) {
-                    "SEMUA_KELOLAAN" -> kelolaanPool
-                    "SML" -> kelolaanPool.filter { it.kolek == "SML1" || it.kolek == "SML2" || it.kolek == "SML3" }
-                    "NPL" -> kelolaanPool.filter { it.kolek == "Kurang Lancar" || it.kolek == "Diragukan" || it.kolek == "Macet" }
-                    "Lancar" -> kelolaanPool.filter { it.kolek.equals("Lancar", ignoreCase = true) || it.kolek.equals("L", ignoreCase = true) }
-                    "SML1" -> kelolaanPool.filter { it.kolek.equals("SML1", ignoreCase = true) || it.kolek.equals("SML 1", ignoreCase = true) }
-                    "SML2" -> kelolaanPool.filter { it.kolek.equals("SML2", ignoreCase = true) || it.kolek.equals("SML 2", ignoreCase = true) }
-                    "SML3" -> kelolaanPool.filter { it.kolek.equals("SML3", ignoreCase = true) || it.kolek.equals("SML 3", ignoreCase = true) }
-                    "Kurang Lancar" -> kelolaanPool.filter { it.kolek.contains("Kurang", ignoreCase = true) || it.kolek.equals("KL", ignoreCase = true) }
-                    "Diragukan" -> kelolaanPool.filter { it.kolek.contains("Diragukan", ignoreCase = true) || it.kolek.equals("D", ignoreCase = true) }
-                    "Macet" -> kelolaanPool.filter { it.kolek.contains("Macet", ignoreCase = true) || it.kolek.equals("M", ignoreCase = true) }
-                    else -> kelolaanPool.filter { it.kolek.equals(filterParams.kolek, ignoreCase = true) }
-                }
+                filterPoolByKunjunganKolek(kelolaanPool, filterParams.kolek)
             } else {
                 rawList.filter { item ->
                     val key = kunjunganCustomerKey(item)
