@@ -101,16 +101,258 @@ object SpreadsheetService {
 
     fun isValidCsvContent(body: String): Boolean {
         if (body.isBlank()) return false
-        val trimmed = body.trim()
+        val cleanStart = body.removePrefix("\uFEFF")
+        val trimmed = cleanStart.trimStart()
+        if (trimmed.isBlank()) return false
+
+        // Reject binary spreadsheet/archive/document signatures (e.g. .xlsx ZIP PK\x03\x04, .xls OLE2, %PDF)
+        if (cleanStart.startsWith("PK\u0003\u0004") ||
+            cleanStart.startsWith("PK\u0005\u0006") ||
+            cleanStart.startsWith("PK\u0001\u0002") ||
+            cleanStart.startsWith("\u00D0\u00CF\u0011\u00E0") ||
+            trimmed.startsWith("%PDF-")
+        ) {
+            return false
+        }
+
+        val headSample = trimmed.take(2048)
+        if (headSample.contains('\u0000')) return false
+
+        var suspiciousChars = 0
+        for (ch in headSample) {
+            if (ch == '\uFFFD' || (ch.code < 0x20 && ch != '\n' && ch != '\r' && ch != '\t')) {
+                suspiciousChars++
+            }
+        }
+        if (headSample.isNotEmpty() && suspiciousChars * 20 > headSample.length) {
+            return false
+        }
+
         if (trimmed.startsWith("<!DOCTYPE", ignoreCase = true) ||
             trimmed.startsWith("<html", ignoreCase = true) ||
-            trimmed.contains("<head>", ignoreCase = true) ||
+            trimmed.startsWith(")]}'") ||
+            headSample.contains("<head>", ignoreCase = true) ||
+            headSample.contains("<body", ignoreCase = true) ||
+            headSample.contains("accounts.google.com", ignoreCase = true) ||
+            headSample.contains("ServiceLogin", ignoreCase = true) ||
             trimmed.contains("Page not found", ignoreCase = true) ||
             trimmed.contains("Sorry, the file", ignoreCase = true)
         ) {
             return false
         }
         return true
+    }
+
+    /**
+     * Splits CSV text into logical records while keeping multiline quoted cells (e.g. "Tanggal Realisasi...\nDate Printed...") on a single logical row.
+     */
+    internal fun splitCsvRecords(csvContent: String): List<String> {
+        val clean = csvContent.removePrefix("\uFEFF")
+        if (clean.isBlank()) return emptyList()
+        val records = ArrayList<String>(128)
+        val current = StringBuilder(256)
+        var inQuotes = false
+        var i = 0
+        val len = clean.length
+        while (i < len) {
+            val c = clean[i]
+            when (c) {
+                '"' -> {
+                    current.append(c)
+                    if (inQuotes && i + 1 < len && clean[i + 1] == '"') {
+                        current.append('"')
+                        i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                '\r' -> {
+                    if (inQuotes) {
+                        if (current.isNotEmpty() && current[current.length - 1] != ' ') {
+                            current.append(' ')
+                        }
+                    }
+                }
+                '\n' -> {
+                    if (inQuotes) {
+                        if (current.isNotEmpty() && current[current.length - 1] != ' ') {
+                            current.append(' ')
+                        }
+                    } else {
+                        val row = current.toString().trim()
+                        if (row.isNotEmpty()) {
+                            records.add(row)
+                        }
+                        current.setLength(0)
+                    }
+                }
+                else -> current.append(c)
+            }
+            i++
+        }
+        val last = current.toString().trim()
+        if (last.isNotEmpty()) {
+            records.add(last)
+        }
+        return records
+    }
+
+    private fun countCharsOutsideQuotes(line: String): Triple<Int, Int, Int> {
+        var commas = 0
+        var semis = 0
+        var tabs = 0
+        var inQuotes = false
+        var i = 0
+        val len = line.length
+        while (i < len) {
+            val c = line[i]
+            when (c) {
+                '"' -> {
+                    if (inQuotes && i + 1 < len && line[i + 1] == '"') {
+                        i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                ',' -> if (!inQuotes) commas++
+                ';' -> if (!inQuotes) semis++
+                '\t' -> if (!inQuotes) tabs++
+            }
+            i++
+        }
+        return Triple(commas, semis, tabs)
+    }
+
+    private fun splitCsvPreservingInnerQuotes(line: String, delimiter: Char): List<String> {
+        val result = ArrayList<String>(16)
+        val token = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        val len = line.length
+        while (i < len) {
+            val c = line[i]
+            if (c == '"') {
+                if (inQuotes && i + 1 < len && line[i + 1] == '"') {
+                    token.append('"')
+                    i++
+                } else {
+                    inQuotes = !inQuotes
+                }
+            } else if (c == delimiter && !inQuotes) {
+                result.add(token.toString().trim())
+                token.setLength(0)
+            } else {
+                token.append(c)
+            }
+            i++
+        }
+        result.add(token.toString().trim())
+        return result
+    }
+
+    /**
+     * Detects delimiter outside quotes AND unwraps rows when Google Sheets exported a semicolon-delimited CSV as a single quoted Column-A string.
+     */
+    internal fun detectDelimiterAndNormalizeRecords(records: List<String>): Pair<String, List<String>> {
+        if (records.isEmpty()) return "," to records
+        val sample = records.take(30)
+        var commaCount = 0
+        var semiCount = 0
+        var tabCount = 0
+        for (line in sample) {
+            val (c, s, t) = countCharsOutsideQuotes(line)
+            commaCount += c
+            semiCount += s
+            tabCount += t
+        }
+        val initialDelim = when {
+            semiCount > commaCount && semiCount > tabCount -> ";"
+            tabCount > commaCount && tabCount > semiCount -> "\t"
+            else -> ","
+        }
+
+        // Check if rows look like Google-Sheets-wrapped semicolon lines:
+        // e.g. `";PERIODE;KODE_KANWIL;...;SEGMEN BISNIS 2025",,,` or `";09/12/2026;..."`
+        var wrappedSemiRows = 0
+        var totalSemiRichRows = 0
+        for (line in sample) {
+            val rawSemiTotal = line.count { it == ';' }
+            if (rawSemiTotal >= 5) {
+                totalSemiRichRows++
+                val commaCols = splitCsvPreservingInnerQuotes(line, ',')
+                val nonBlankCommaCols = commaCols.filter { it.isNotBlank() }
+                if (nonBlankCommaCols.size == 1 && nonBlankCommaCols[0].count { it == ';' } >= 5) {
+                    val directSemiCols = splitCsvLine(line, ";")
+                    if (directSemiCols.size <= 2 || initialDelim == ",") {
+                        wrappedSemiRows++
+                    }
+                }
+            }
+        }
+
+        if (totalSemiRichRows > 0 && wrappedSemiRows * 2 >= totalSemiRichRows) {
+            val unwrapped = records.map { row ->
+                if (row.count { it == ';' } >= 5) {
+                    val commaCols = splitCsvPreservingInnerQuotes(row, ',')
+                    val nonBlank = commaCols.filter { it.isNotBlank() }
+                    if (nonBlank.size == 1 && nonBlank[0].count { it == ';' } >= 5) {
+                        nonBlank[0]
+                    } else {
+                        row
+                    }
+                } else {
+                    row
+                }
+            }
+            return ";" to unwrapped
+        }
+
+        return initialDelim to records
+    }
+
+    fun extractPeriodeDateFromCsv(csvContent: String): String {
+        try {
+            val records = splitCsvRecords(csvContent)
+            if (records.isEmpty()) return ""
+            val (delim, lines) = detectDelimiterAndNormalizeRecords(records)
+            val dateRegex = Regex("""^(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2})$""")
+
+            var headerIdx = -1
+            var periodeIdx = -1
+            for (i in 0 until lines.size.coerceAtMost(30)) {
+                val cols = splitCsvLine(lines[i], delim).map { it.trim().lowercase() }
+                val foundPeriode = cols.indexOfFirst { it == "periode" || it.contains("periode") || it == "b4" }
+                if (foundPeriode != -1 && cols.size >= 5) {
+                    headerIdx = i
+                    periodeIdx = foundPeriode
+                    break
+                }
+            }
+
+            if (headerIdx != -1) {
+                val targetCol = if (periodeIdx != -1) periodeIdx else 1
+                for (i in (headerIdx + 1) until lines.size.coerceAtMost(headerIdx + 20)) {
+                    val cols = splitCsvLine(lines[i], delim)
+                    val candidate = cols.getOrNull(targetCol)?.trim() ?: ""
+                    val dateToken = candidate.split(" ").firstOrNull().orEmpty()
+                    if (dateRegex.matches(dateToken)) {
+                        return dateToken
+                    }
+                }
+            }
+
+            for (i in 0 until lines.size.coerceAtMost(30)) {
+                val cols = splitCsvLine(lines[i], delim)
+                val valB = cols.getOrNull(1)?.trim() ?: ""
+                val dateToken = valB.split(" ").firstOrNull().orEmpty()
+                if (dateRegex.matches(dateToken)) {
+                    return dateToken
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to extract PERIODE date from CSV", e)
+        }
+        return ""
     }
 
     private val syncCsvCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -262,6 +504,7 @@ object SpreadsheetService {
                     candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/gviz/tq?tqx=out:csv")
                     candidateUrls.add("https://docs.google.com/spreadsheets/d/$sheetId/pub?output=csv")
                     candidateUrls.add("https://drive.google.com/uc?export=download&id=$sheetId")
+                    candidateUrls.add("https://drive.usercontent.google.com/download?id=$sheetId&export=download&confirm=t")
                 }
                 if (trimmed.contains("output=csv") || trimmed.endsWith(".csv") || trimmed.contains("export?format=csv") || trimmed.contains("exportFormat=csv")) {
                     candidateUrls.add(0, trimmed)
@@ -376,16 +619,10 @@ object SpreadsheetService {
 
             withContext(Dispatchers.Default) {
                 val mapping = mutableMapOf<String, KelolaanInfo>()
-                val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.isEmpty()) return@withContext mapping
+                val records = splitCsvRecords(csvContent)
+                if (records.isEmpty()) return@withContext mapping
 
-            var delimiter = ","
-            val sampleLines = lines.take(20)
-            val commaCount = sampleLines.sumOf { l -> l.count { it == ',' } }
-            val semiCount = sampleLines.sumOf { l -> l.count { it == ';' } }
-            if (semiCount > commaCount) {
-                delimiter = ";"
-            }
+            val (delimiter, lines) = detectDelimiterAndNormalizeRecords(records)
             
             val cifIdx = 0
             var alamatIdx = -1
@@ -497,10 +734,10 @@ object SpreadsheetService {
             }
             withContext(Dispatchers.Default) {
                 val rows = mutableListOf<Di319Row>()
-                val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.isEmpty()) return@withContext getRealisticMockDi319Data()
+                val records = splitCsvRecords(csvContent)
+                if (records.isEmpty()) return@withContext getRealisticMockDi319Data()
 
-                val delimiter = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ";" else ","
+                val (delimiter, lines) = detectDelimiterAndNormalizeRecords(records)
 
             // Dynamic header detection: scan first 15 rows
             var startRowIndex = 6
@@ -625,9 +862,9 @@ object SpreadsheetService {
 
                 val previousMonthData = mutableMapOf<String, String>()
                 if (prevContent.isNotBlank()) {
-                    val lines = prevContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                    if (lines.isNotEmpty()) {
-                        val lineDelim = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ";" else ","
+                    val records = splitCsvRecords(prevContent)
+                    if (records.isNotEmpty()) {
+                        val (lineDelim, lines) = detectDelimiterAndNormalizeRecords(records)
                         var headerIndex = -1
                         var headerCols = emptyList<String>()
                         for (i in 0 until lines.size.coerceAtMost(30)) {
@@ -651,10 +888,11 @@ object SpreadsheetService {
                         if (headerIndex != -1) {
                             headerCols.forEachIndexed { idx, col ->
                                 val cleanCol = col.lowercase().trim()
+                                val normCol = cleanCol.replace("_", "").replace(" ", "").replace(".", "")
                                 when {
                                     cleanCol.contains("periode") || cleanCol == "b4" -> bIdx = idx
-                                    cleanCol.contains("rekening") || cleanCol.contains("no_rek") || cleanCol.contains("no rekening") || cleanCol == "k4" -> kIdx = idx
-                                    cleanCol.contains("next pmt date") || cleanCol.contains("n4") -> nIdx = idx
+                                    (cleanCol.contains("rekening") && !cleanCol.contains("lalu")) || cleanCol.contains("no_rek") || cleanCol.contains("no rekening") || cleanCol == "k4" -> kIdx = idx
+                                    !cleanCol.contains("int") && (normCol == "nextpmtdate" || cleanCol.contains("next pmt date") || cleanCol.contains("next_pmt_date") || cleanCol == "n4") -> nIdx = idx
                                     cleanCol.contains("kolektibilitas lancar") || cleanCol == "w4" -> wIdx = idx
                                     cleanCol.contains("kolektibilitas dpk") || cleanCol == "x4" -> xIdx = idx
                                     cleanCol.contains("kolektibilitas kurang lancar") || cleanCol == "y4" -> yIdx = idx
@@ -936,15 +1174,13 @@ object SpreadsheetService {
                 val kolekResult = mutableMapOf<String, String>()
                 val tunggakanResult = mutableMapOf<String, Double>()
                 val osResult = mutableMapOf<String, Double>()
-                val lines = bodyString.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.isEmpty()) return@withContext MonthlyLw321Maps(kolekResult, tunggakanResult, osResult)
+                val records = splitCsvRecords(bodyString)
+                if (records.isEmpty()) return@withContext MonthlyLw321Maps(kolekResult, tunggakanResult, osResult)
 
-            var lineDelim = ","
-            val sample = lines.take(20)
-            val commas = sample.sumOf { l -> l.count { it == ',' } }
-            val semis = sample.sumOf { l -> l.count { it == ';' } }
-            if (semis > commas) lineDelim = ";"
+            val (lineDelim, lines) = detectDelimiterAndNormalizeRecords(records)
 
+            var periodeIdx = -1
+            var nextPmtDateIdx = -1
             var kIdx = -1
             var cifIdx = -1
             var osIdx = -1
@@ -967,7 +1203,14 @@ object SpreadsheetService {
                     val col = cols[ci]
                     val prevCol = prevCols.getOrNull(ci).orEmpty()
                     val combined = if (prevCol.isNotBlank()) "$prevCol $col" else col
+                    val normCol = col.replace(".", "").replace(" ", "").replace("_", "").replace("-", "")
 
+                    if (periodeIdx == -1 && (col.contains("periode") || col == "b4")) {
+                        periodeIdx = ci
+                    }
+                    if (nextPmtDateIdx == -1 && !col.contains("int") && (normCol == "nextpmtdate" || col.contains("next pmt date") || col.contains("next_pmt_date") || col == "n4")) {
+                        nextPmtDateIdx = ci
+                    }
                     if (kIdx == -1 && (col.contains("no. rek") || col.contains("norek") || col.contains("no rekening") || col.contains("no_rek") || col.contains("nomor rekening") || col.contains("no pinjaman") || col.contains("acct") || (col.contains("rekening") && !col.contains("lalu")))) {
                         kIdx = ci
                         headerIndex = i
@@ -1087,7 +1330,12 @@ object SpreadsheetService {
                         zVal > 1.0 -> "4"
                         yVal > 1.0 -> "3"
                         xVal > 1.0 -> {
-                            val umur = calculateUmurTgk(cols).toInt()
+                            val umur = calculateUmurTgk(
+                                cols,
+                                isBCMerged = false,
+                                pIdxOverride = if (periodeIdx != -1) periodeIdx else 1,
+                                nIdxOverride = if (nextPmtDateIdx != -1) nextPmtDateIdx else 13
+                            ).toInt()
                             when {
                                 umur in 1..30 -> "2.1"
                                 umur in 31..60 -> "2.2"
@@ -1340,13 +1588,10 @@ object SpreadsheetService {
                 return emptyList()
             }
             withContext(Dispatchers.Default) {
-                val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-                if (lines.isEmpty()) return@withContext emptyList()
+                val records = splitCsvRecords(csvContent)
+                if (records.isEmpty()) return@withContext emptyList()
 
-                val sample = lines.take(25)
-                val commas = sample.sumOf { l -> l.count { it == ',' } }
-                val semis = sample.sumOf { l -> l.count { it == ';' } }
-                val delimiter = if (semis > commas) ";" else ","
+                val (delimiter, lines) = detectDelimiterAndNormalizeRecords(records)
 
                 var detectedRekCol = -1
                 var activityTodayCol = 11   // Column L
@@ -1566,7 +1811,7 @@ object SpreadsheetService {
     /**
      * Robust CSV Parser that maps columns dynamically.
      */
-    private fun parseSpreadsheetCsv(
+    internal fun parseSpreadsheetCsv(
         csvContent: String,
         menuType: String,
         previousMonthData: Map<String, String>,
@@ -1575,19 +1820,10 @@ object SpreadsheetService {
         lw325DailyMap: Map<String, Double> = emptyMap()
     ): List<CustomerEntity> {
         val list = mutableListOf<CustomerEntity>()
-        val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-        if (lines.isEmpty()) return list
+        val records = splitCsvRecords(csvContent)
+        if (records.isEmpty()) return list
 
-        // Determine delimiter by analyzing sample lines (header & content rows)
-        val sampleText = lines.take(15).joinToString("\n")
-        val semiCount = sampleText.count { it == ';' }
-        val tabCount = sampleText.count { it == '\t' }
-        val commaCount = sampleText.count { it == ',' }
-        val delimiter = when {
-            semiCount > commaCount && semiCount > tabCount -> ";"
-            tabCount > commaCount && tabCount > semiCount -> "\t"
-            else -> ","
-        }
+        val (delimiter, lines) = detectDelimiterAndNormalizeRecords(records)
 
         // We search for a line resembling a header line
         var headerIndex = -1
@@ -1714,6 +1950,7 @@ object SpreadsheetService {
         var nextPmtDateIdx = -1
         var tglPhIdx = -1
         var pnIdx = -1
+        var pemrakarsaIdx = -1
 
         if (headerIndex != -1) {
             if (menuType == "EKSTRAKOMP") {
@@ -1875,38 +2112,48 @@ object SpreadsheetService {
                     val cleanCol = col.lowercase().trim()
                     val normCol = cleanCol.replace(".", "").replace(" ", "").replace("_", "").replace("-", "")
 
-                    // Separate segmen detection to prioritize
-                    if (cleanCol.contains("ln_type") || cleanCol.contains("j4")) segmenIdx = idx
+                    // Separate segmen detection to prioritize LN_TYPE over DESCRIPTION/SEGMEN
+                    if (cleanCol.contains("ln_type") || normCol == "lntype" || cleanCol.contains("j4")) segmenIdx = idx
                     else if (segmenIdx == -1 && (cleanCol.contains("jenis pinjaman") || cleanCol.contains("jenis_pinjaman") || cleanCol.contains("segmen") || cleanCol.contains("skema") || cleanCol.contains("produk"))) segmenIdx = idx
 
                     when {
-                        cleanCol.contains("nama_debitur") || cleanCol.contains("nama debitur") || cleanCol.contains("debitur") || cleanCol.contains("nama nasabah") || cleanCol == "nama" -> nameIdx = idx
+                        nameIdx == -1 && (cleanCol.contains("nama_debitur") || cleanCol.contains("nama debitur") || cleanCol.contains("debitur") || cleanCol.contains("nama nasabah") || cleanCol == "nama") -> nameIdx = idx
                         cleanCol == "plafond" || cleanCol == "plafon" || normCol == "plafond" || normCol == "plafon" -> {
                             plafondIdx = idx
                             hasExactPlafondCol = true
                         }
                         !hasExactPlafondCol && plafondIdx == -1 && (cleanCol.contains("plafond") || cleanCol.contains("plafon")) -> plafondIdx = idx
-                        cleanCol.contains("sisa pokok") || cleanCol.contains("sisa_pokok") || cleanCol.contains("baki debet") || cleanCol.contains("os") || cleanCol.contains("outstanding") || cleanCol.contains("baki") -> osIdx = idx
-                        
-                        // Kolektibilitas columns (new)
-                        cleanCol.contains("kolektibilitas lancar") || cleanCol.contains("w4") -> kolekLancarIdx = idx
-                        cleanCol.contains("kolektibilitas dpk") || cleanCol.contains("x4") -> kolekDpkIdx = idx
-                        cleanCol.contains("kolektibilitas kurang lancar") || cleanCol.contains("y4") -> kolekKurangLancarIdx = idx
-                        cleanCol.contains("kolektibilitas diragukan") || cleanCol.contains("z4") -> kolekDiragukanIdx = idx
-                        cleanCol.contains("kolektibilitas macet") || cleanCol.contains("aa4") -> kolekMacetIdx = idx
-                        
-                        cleanCol == "al" || cleanCol == "al4" || cleanCol.contains("al4") || cleanCol.startsWith("al-") || cleanCol.startsWith("al_") -> {
+                        osIdx == -1 && (cleanCol.contains("sisa pokok") || cleanCol.contains("sisa_pokok") || cleanCol.contains("baki debet") || cleanCol == "os" || cleanCol.contains("os pinjaman") || cleanCol.contains("outstanding") || cleanCol.contains("baki") || cleanCol.contains("balance")) -> osIdx = idx
+
+                        // Kolektibilitas columns
+                        kolekLancarIdx == -1 && (cleanCol.contains("kolektibilitas lancar") || cleanCol.contains("w4")) -> kolekLancarIdx = idx
+                        kolekDpkIdx == -1 && (cleanCol.contains("kolektibilitas dpk") || cleanCol.contains("x4")) -> kolekDpkIdx = idx
+                        kolekKurangLancarIdx == -1 && (cleanCol.contains("kolektibilitas kurang lancar") || cleanCol.contains("y4")) -> kolekKurangLancarIdx = idx
+                        kolekDiragukanIdx == -1 && (cleanCol.contains("kolektibilitas diragukan") || cleanCol.contains("z4")) -> kolekDiragukanIdx = idx
+                        kolekMacetIdx == -1 && (cleanCol.contains("kolektibilitas macet") || cleanCol.contains("aa4")) -> kolekMacetIdx = idx
+
+                        // Pengelola / Mantri columns (prioritize AL/AL4/SINGLEPN, never let PN PENGELOLA 2 or PEMRAKARSA overwrite)
+                        cleanCol == "al" || cleanCol == "al4" || cleanCol.contains("al4") || cleanCol.startsWith("al-") || cleanCol.startsWith("al_") ||
+                            normCol.contains("singlepn") || cleanCol == "pn pengelola" || cleanCol == "pn_pengelola" -> {
                             alIdx = idx
                             pnIdx = idx
                         }
-                        cleanCol == "pn" || cleanCol.contains("pn mantri") || cleanCol.contains("pn_mantri") || cleanCol.contains("personal number") || cleanCol.contains("singlepn") || cleanCol.contains("single pn") || cleanCol.contains("pn pengelola") -> pnIdx = idx
-                        cleanCol.contains("nama mantri") || cleanCol.contains("nama_mantri") || cleanCol.contains("ao") || cleanCol.contains("petugas") || cleanCol.contains("am4") || cleanCol.contains("an4") || cleanCol.contains("ao4") -> mantriIdx = idx
-                        cleanCol.contains("alamat") || cleanCol.contains("tinggal") -> alamatIdx = idx
-                        (!normCol.contains("besar") && !normCol.contains("nominal") && !normCol.contains("plafon")) && (normCol.contains("tglreal") || normCol.contains("tglrealisasi") || normCol.contains("tgltransaksi") || normCol.contains("tglakad") || normCol.contains("tglcair") || normCol == "realisasi") -> tglRealIdx = idx
-                        normCol.contains("tgljt") || normCol.contains("tgllunas") || normCol.contains("jatuhtempo") || normCol.contains("jthtempo") || normCol.contains("maturity") -> tglLunasIdx = idx
-                        normCol == "cif" || normCol.contains("cif") || normCol.contains("nocif") || normCol.contains("idnasabah") || normCol.contains("customerid") -> cifIdx = idx
-                        cleanCol.contains("rekening") || cleanCol.contains("no_rek") || cleanCol.contains("no rekening") -> rekeningIdx = idx
-                        cleanCol.contains("kolek bln lalu") || cleanCol.contains("kol_lalu") || cleanCol.contains("kol bln lalu") || cleanCol.contains("dpk_lalu") || cleanCol.contains("dpk bln lalu") || cleanCol.contains("rekening lalu") -> kolekBlnLaluIdx = idx
+                        alIdx == -1 && (cleanCol == "pn pengelola 1" || cleanCol == "pn_pengelola_1" ||
+                            (cleanCol.contains("pn pengelola") && !cleanCol.contains("2")) ||
+                            cleanCol == "pn" || cleanCol.contains("pn mantri") || cleanCol.contains("pn_mantri") || cleanCol.contains("personal number")) -> {
+                            alIdx = idx
+                            pnIdx = idx
+                        }
+                        pemrakarsaIdx == -1 && (cleanCol.contains("pemrakarsa") || cleanCol.contains("prakarsa") || cleanCol == "an4") -> {
+                            pemrakarsaIdx = idx
+                        }
+                        mantriIdx == -1 && (cleanCol.contains("nama mantri") || cleanCol.contains("nama_mantri") || cleanCol.contains("ao") || cleanCol.contains("petugas") || cleanCol.contains("am4") || cleanCol.contains("ao4")) -> mantriIdx = idx
+                        alamatIdx == -1 && (cleanCol.contains("alamat") || cleanCol.contains("tinggal")) -> alamatIdx = idx
+                        tglRealIdx == -1 && (!normCol.contains("besar") && !normCol.contains("nominal") && !normCol.contains("plafon")) && (normCol.contains("tglreal") || normCol.contains("tglrealisasi") || normCol.contains("tgltransaksi") || normCol.contains("tglakad") || normCol.contains("tglcair") || normCol == "realisasi") -> tglRealIdx = idx
+                        tglLunasIdx == -1 && (normCol.contains("tgljt") || normCol.contains("tgllunas") || normCol.contains("jatuhtempo") || normCol.contains("jthtempo") || normCol.contains("maturity")) -> tglLunasIdx = idx
+                        cifIdx == -1 && (normCol == "cif" || normCol.contains("cif") || normCol.contains("nocif") || normCol.contains("idnasabah") || normCol.contains("customerid")) -> cifIdx = idx
+                        (rekeningIdx == -1 || cleanCol == "nomor_rekening" || cleanCol == "no_rekening" || cleanCol == "no rekening") && !cleanCol.contains("lalu") && (cleanCol.contains("rekening") || cleanCol.contains("no_rek") || cleanCol == "k4") -> rekeningIdx = idx
+                        kolekBlnLaluIdx == -1 && (cleanCol.contains("kolek bln lalu") || cleanCol.contains("kol_lalu") || cleanCol.contains("kol bln lalu") || cleanCol.contains("dpk_lalu") || cleanCol.contains("dpk bln lalu") || cleanCol.contains("rekening lalu")) -> kolekBlnLaluIdx = idx
                         normCol == "rate" || normCol == "sukubunga" || cleanCol == "bunga %" -> {
                             if (!hasExactRateCol || normCol == "rate") {
                                 rateIdx = idx
@@ -1928,19 +2175,19 @@ object SpreadsheetService {
                             }
                         }
                         !hasExactTenorCol && tenorIdx == -1 && (normCol.contains("tenor") || normCol.contains("jangkawaktu") || normCol.contains("jkwaktu") || normCol == "jangka") -> tenorIdx = idx
-                        
-                        cleanCol == "tunggakan pokok" || cleanCol.contains("tunggakan pokok") || cleanCol.contains("tgk pokok") -> tunggakanPokokIdx = idx
-                        
-                        cleanCol.contains("sisa bunga") || cleanCol.contains("sisa_bunga") || cleanCol.contains("tunggakan bunga") || cleanCol.contains("tgk bunga") -> {
+
+                        tunggakanPokokIdx == -1 && (cleanCol == "tunggakan pokok" || cleanCol.contains("tunggakan pokok") || cleanCol.contains("tunggakan_pokok") || cleanCol.contains("tgk pokok")) -> tunggakanPokokIdx = idx
+
+                        tunggakanBungaIdx == -1 && (cleanCol.contains("sisa bunga") || cleanCol.contains("sisa_bunga") || cleanCol.contains("tunggakan bunga") || cleanCol.contains("tunggakan_bunga") || cleanCol.contains("tgk bunga")) -> {
                             if (!cleanCol.contains("suku") && !cleanCol.contains("rate")) {
                                 tunggakanBungaIdx = idx
                             }
                         }
-                        cleanCol.contains("alih tagih") || cleanCol.contains("alih_tagih") || cleanCol.contains("pinalty") || cleanCol.contains("penalty") || cleanCol.contains("denda") -> pinaltyIdx = idx
-                        cleanCol.contains("total dh") || cleanCol.contains("total_dh") || cleanCol.contains("total tunggakan") || cleanCol.contains("tot tunggakan") || cleanCol.contains("tot_tgk") || cleanCol.contains("total_tunggakan") -> totalTunggakanIdx = idx
-                        
-                        cleanCol.contains("periode") || cleanCol.contains("b4") -> periodeIdx = idx
-                        cleanCol.contains("next pmt date") || cleanCol.contains("n4") -> nextPmtDateIdx = idx
+                        pinaltyIdx == -1 && (cleanCol.contains("alih tagih") || cleanCol.contains("alih_tagih") || cleanCol.contains("pinalty") || cleanCol.contains("penalty") || cleanCol.contains("denda")) -> pinaltyIdx = idx
+                        totalTunggakanIdx == -1 && (cleanCol.contains("total dh") || cleanCol.contains("total_dh") || cleanCol.contains("total tunggakan") || cleanCol.contains("tot tunggakan") || cleanCol.contains("tot_tgk") || cleanCol.contains("total_tunggakan")) -> totalTunggakanIdx = idx
+
+                        periodeIdx == -1 && (cleanCol.contains("periode") || cleanCol == "b4") -> periodeIdx = idx
+                        nextPmtDateIdx == -1 && !cleanCol.contains("int") && (normCol == "nextpmtdate" || cleanCol.contains("next pmt date") || cleanCol.contains("next_pmt_date") || cleanCol == "n4") -> nextPmtDateIdx = idx
                     }
                 }
             }
@@ -2114,7 +2361,13 @@ object SpreadsheetService {
             }
             var extraColsVal = ""
             
-            val colVCif = if (originalCols.size > 21) originalCols[21].trim() else ""
+            val colVCif = if (cifIdx != -1 && cifIdx < originalCols.size) {
+                originalCols[cifIdx].trim()
+            } else if (originalCols.size > 21) {
+                originalCols[21].trim()
+            } else {
+                ""
+            }
             
             val rawNoRekening = if (rekeningIdx != -1 && rekeningIdx < originalCols.size && originalCols[rekeningIdx].trim().isNotBlank()) {
                 originalCols[rekeningIdx].trim()
@@ -2339,7 +2592,7 @@ object SpreadsheetService {
             }
             val finalSetorPokok = setorPokokVal
             val rate = parseRateDouble(rateStr)
-            val colTIdx = if (isBCMerged) 18 else 19
+            val colTIdx = if (tenorIdx != -1) tenorIdx else if (isBCMerged) 18 else 19
             val headerAtColT = headerCols.getOrNull(colTIdx)?.trim()?.lowercase().orEmpty()
             val isColTOtherField = headerAtColT.isNotBlank() && (
                 headerAtColT.contains("rate") ||
@@ -2365,8 +2618,8 @@ object SpreadsheetService {
             }
             val tenor = directColTTenor ?: DateTenorUtils.parseTenorMonths(tenorStr, tglReal, tglLunas)
             
-            // 1. Calculate Umur Tgk: mengitung hari dari tgl NEXT_PMT_DATE (N4) terhadap Periode (B4) using requested calculateUmurTgk function
-            val calculatedUmurTgk = calculateUmurTgk(originalCols, isBCMerged).toInt()
+            // 1. Calculate Umur Tgk: menghitung hari dari tgl NEXT_PMT_DATE terhadap Periode
+            val calculatedUmurTgk = calculateUmurTgk(originalCols, isBCMerged, pIdx, nIdx).toInt()
 
             // 2. Calculate Kol by LW
             val calculatedKolByLw = when {
@@ -2557,8 +2810,12 @@ object SpreadsheetService {
             val pnMantri = extractedPn
 
             val prakarsaMantri = if (menuType == "INTRAKOMP") {
-                val rawAN = originalCols.getOrNull(39)?.trim() ?: ""
-                val contentAN = if (rawAN.length >= 11) {
+                val targetAnIdx = if (pemrakarsaIdx != -1) pemrakarsaIdx else 39
+                val rawAN = originalCols.getOrNull(targetAnIdx)?.trim() ?: ""
+                val contentAN = if (rawAN.contains("-")) {
+                    val afterDash = rawAN.substringAfter("-").trim()
+                    if (afterDash.length > 30) afterDash.substring(0, 30) else afterDash
+                } else if (rawAN.length >= 11) {
                     val sub = rawAN.substring(11)
                     if (sub.length > 30) sub.substring(0, 30) else sub
                 } else {
@@ -2851,41 +3108,47 @@ object SpreadsheetService {
         return ""
     }
 
-    private fun parseDate(dateStr: String): LocalDate {
+    private fun parseDateOrNull(dateStr: String): LocalDate? {
         return try {
             val clean = dateStr.trim().split(" ").firstOrNull() ?: ""
+            if (clean.isBlank()) return null
             val parts = clean.split("/", "-", ".")
             if (parts.size >= 3) {
                 if (parts[0].length == 4) {
-                    // yyyy-MM-dd
                     LocalDate.of(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
                 } else {
-                    // dd/MM/yyyy or d/M/yyyy
                     LocalDate.of(parts[2].toInt(), parts[1].toInt(), parts[0].toInt())
                 }
             } else {
-                LocalDate.now()
+                null
             }
         } catch (e: Exception) {
-            LocalDate.now()
+            null
         }
     }
 
-    private fun calculateUmurTgk(dataBaris: List<Any>, isBCMerged: Boolean = false): Long {
+    private fun parseDate(dateStr: String): LocalDate {
+        return parseDateOrNull(dateStr) ?: LocalDate.now()
+    }
+
+    private fun calculateUmurTgk(
+        dataBaris: List<Any>,
+        isBCMerged: Boolean = false,
+        pIdxOverride: Int? = null,
+        nIdxOverride: Int? = null
+    ): Long {
         try {
-            // Asumsi: Kolom B adalah indeks 1, Kolom N adalah indeks 13 (atau 12 jika B-C di-merge)
-            val idxB = 1
-            val idxN = if (isBCMerged) 12 else 13
+            val idxB = pIdxOverride ?: 1
+            val idxN = nIdxOverride ?: if (isBCMerged) 12 else 13
             val valB = dataBaris.getOrNull(idxB)?.toString() ?: ""
             val valN = dataBaris.getOrNull(idxN)?.toString() ?: ""
 
-            // Fungsi parsing yang mengambil nilai dari string B dan N secara dinamis
-            val dateB = parseDate(valB)
-            val dateN = parseDate(valN)
+            val dateB = parseDateOrNull(valB) ?: return 0L
+            val dateN = parseDateOrNull(valN) ?: return 0L
 
             return ChronoUnit.DAYS.between(dateN, dateB)
         } catch (e: Exception) {
-            return 0
+            return 0L
         }
     }
 

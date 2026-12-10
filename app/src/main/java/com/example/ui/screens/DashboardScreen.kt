@@ -73,6 +73,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -2154,107 +2155,139 @@ fun DashboardScreen(
                 )
             }
 
-            // Responsive Data Table component
+            // Responsive Data Table component with UI Arc Tabs direction-aware panel slide
+            val monitoringTabOrder = remember { listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN") }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             ) {
-                if ((selectedMenu == "KELOLAAN" || selectedMenu == "KUNJUNGAN") && loggedInPN.isBlank()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(64.dp)
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "Akses Terbatas",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Silakan login menggunakan PN Mantri Anda untuk melihat data Kelolaan atau Kunjungan.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        androidx.compose.material3.Button(onClick = { showLoginDialog = true }) {
-                            Text("Login PN Mantri")
+                AnimatedContent(
+                    targetState = selectedMenu,
+                    transitionSpec = {
+                        val fromIdx = monitoringTabOrder.indexOf(initialState)
+                        val toIdx = monitoringTabOrder.indexOf(targetState)
+                        if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+                            val forward = toIdx > fromIdx
+                            val slideSpec = spring<IntOffset>(
+                                dampingRatio = 0.88f,
+                                stiffness = Spring.StiffnessMediumLow
+                            )
+                            (slideInHorizontally(animationSpec = slideSpec) { width ->
+                                if (forward) (width * 0.18f).roundToInt() else -(width * 0.18f).roundToInt()
+                            } + fadeIn(
+                                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                            )) togetherWith
+                                (slideOutHorizontally(animationSpec = slideSpec) { width ->
+                                    if (forward) -(width * 0.14f).roundToInt() else (width * 0.14f).roundToInt()
+                                } + fadeOut(
+                                    animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
+                                )) using SizeTransform(clip = true)
+                        } else {
+                            fadeIn(animationSpec = tween(180)) togetherWith
+                                fadeOut(animationSpec = tween(140)) using SizeTransform(clip = false)
                         }
-                    }
-                } else if (isRefreshing && selectedMenu != "KUNJUNGAN") {
-                    CustomerTableSkeleton(
-                        selectedMenu = selectedMenu,
-                        loggedInPN = loggedInPN
-                    )
-                } else if (selectedMenu == "SIMPANAN") {
-                    if (simpananList.isEmpty()) {
+                    },
+                    label = "uiarc_tabs_panel_transition",
+                    modifier = Modifier.fillMaxSize()
+                ) { activeTabMenu ->
+                    if ((activeTabMenu == "KELOLAAN" || activeTabMenu == "KUNJUNGAN") && loggedInPN.isBlank()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "Akses Terbatas",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Silakan login menggunakan PN Mantri Anda untuk melihat data Kelolaan atau Kunjungan.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                textAlign = TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            androidx.compose.material3.Button(onClick = { showLoginDialog = true }) {
+                                Text("Login PN Mantri")
+                            }
+                        }
+                    } else if (isRefreshing && activeTabMenu != "KUNJUNGAN") {
+                        CustomerTableSkeleton(
+                            selectedMenu = activeTabMenu,
+                            loggedInPN = loggedInPN
+                        )
+                    } else if (activeTabMenu == "SIMPANAN") {
+                        if (simpananList.isEmpty()) {
+                            EmptyState()
+                        } else {
+                            SimpananTable(
+                                simpananList = simpananList,
+                                formatter = formatter,
+                                sortCol = simpananSortColumn,
+                                sortDir = simpananSortDirection,
+                                onSortClick = { viewModel.toggleSimpananSort(it) }
+                            )
+                        }
+                    } else if (customersList.isEmpty() && activeTabMenu != "KUNJUNGAN") {
                         EmptyState()
-                    } else {
-                        SimpananTable(
-                            simpananList = simpananList,
+                    } else if (activeTabMenu == "KUNJUNGAN") {
+                        RencanaCustomerCardList(
+                            customersList = customersList,
+                            onCustomerClick = { showDetailDialogForCustomer = it },
+                            onSaveTindakLanjut = { cust, tl -> viewModel.saveTindakLanjut(cust, tl, isKunjungan = true) },
+                            onDeleteTindakLanjut = { cust -> viewModel.deleteTindakLanjut(cust, isKunjungan = true) },
+                            sortCol = sortCol,
+                            sortDir = sortDir,
+                            onSelectSort = { viewModel.selectSortColumn(it) },
                             formatter = formatter,
-                            sortCol = simpananSortColumn,
-                            sortDir = simpananSortDirection,
-                            onSortClick = { viewModel.toggleSimpananSort(it) }
+                            tindakLanjutMap = tindakLanjutMap,
+                            dailyDataMap = dailyDataMap
+                        )
+                    } else {
+                        CustomerTable(
+                            customersList = customersList,
+                            selectedMenu = activeTabMenu,
+                            sortCol = sortCol,
+                            sortDir = sortDir,
+                            onHeaderClick = { viewModel.toggleSort(it) },
+                            onCustomerClick = { showDetailDialogForCustomer = it },
+                            formatter = formatter,
+                            kunjunganKeys = kunjunganKeys,
+                            onToggleKunjungan = { viewModel.toggleKunjungan(it) },
+                            onShowTindakLanjutPopup = { showTindakLanjutPopupForCustomer = it },
+                            onSaveTindakLanjut = { cust, tl -> viewModel.saveTindakLanjut(cust, tl, isKunjungan = false) },
+                            onDeleteTindakLanjut = { cust -> viewModel.deleteTindakLanjut(cust, isKunjungan = false) },
+                            tindakLanjutMap = tindakLanjutMap,
+                            dueTodayCount = dueTodayCount,
+                            dueHCounts = dueHCounts,
+                            selectedJatuhTempoH = selectedJatuhTempoH,
+                            filterJatuhTempoOnly = filterJatuhTempoOnly,
+                            onSelectJatuhTempoH = { h ->
+                                viewModel.selectedJatuhTempoH.value = h
+                                viewModel.filterJatuhTempoOnly.value = true
+                            },
+                            onToggleJatuhTempoOnly = { viewModel.filterJatuhTempoOnly.value = !filterJatuhTempoOnly },
+                            loggedInPN = loggedInPN,
+                            onResetBayarFull = { viewModel.resetBayarFullTindakLanjut() },
+                            onOpenKunjungan = { viewModel.setBottomNav("RENCANA") },
+                            dailyDataMap = dailyDataMap,
+                            savingsMap = savingsMap
                         )
                     }
-                } else if (customersList.isEmpty() && selectedMenu != "KUNJUNGAN") {
-                    EmptyState()
-                } else if (selectedMenu == "KUNJUNGAN") {
-                    RencanaCustomerCardList(
-                        customersList = customersList,
-                        onCustomerClick = { showDetailDialogForCustomer = it },
-                        onSaveTindakLanjut = { cust, tl -> viewModel.saveTindakLanjut(cust, tl, isKunjungan = true) },
-                        onDeleteTindakLanjut = { cust -> viewModel.deleteTindakLanjut(cust, isKunjungan = true) },
-                        sortCol = sortCol,
-                        sortDir = sortDir,
-                        onSelectSort = { viewModel.selectSortColumn(it) },
-                        formatter = formatter,
-                        tindakLanjutMap = tindakLanjutMap,
-                        dailyDataMap = dailyDataMap
-                    )
-                } else {
-                    CustomerTable(
-                        customersList = customersList,
-                        selectedMenu = selectedMenu,
-                        sortCol = sortCol,
-                        sortDir = sortDir,
-                        onHeaderClick = { viewModel.toggleSort(it) },
-                        onCustomerClick = { showDetailDialogForCustomer = it },
-                        formatter = formatter,
-                        kunjunganKeys = kunjunganKeys,
-                        onToggleKunjungan = { viewModel.toggleKunjungan(it) },
-                        onShowTindakLanjutPopup = { showTindakLanjutPopupForCustomer = it },
-                        onSaveTindakLanjut = { cust, tl -> viewModel.saveTindakLanjut(cust, tl, isKunjungan = false) },
-                        onDeleteTindakLanjut = { cust -> viewModel.deleteTindakLanjut(cust, isKunjungan = false) },
-                        tindakLanjutMap = tindakLanjutMap,
-                        dueTodayCount = dueTodayCount,
-                        dueHCounts = dueHCounts,
-                        selectedJatuhTempoH = selectedJatuhTempoH,
-                        filterJatuhTempoOnly = filterJatuhTempoOnly,
-                        onSelectJatuhTempoH = { h ->
-                            viewModel.selectedJatuhTempoH.value = h
-                            viewModel.filterJatuhTempoOnly.value = true
-                        },
-                        onToggleJatuhTempoOnly = { viewModel.filterJatuhTempoOnly.value = !filterJatuhTempoOnly },
-                        loggedInPN = loggedInPN,
-                        onResetBayarFull = { viewModel.resetBayarFullTindakLanjut() },
-                        onOpenKunjungan = { viewModel.setBottomNav("RENCANA") },
-                        dailyDataMap = dailyDataMap,
-                        savingsMap = savingsMap
-                    )
                 }
             }
         }
@@ -6515,7 +6548,8 @@ fun DashboardScreen(
                                 val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
                                 val uniqueKey = rencanaCustomerKey(customer)
                                 val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
-                                androidx.compose.material3.OutlinedButton(
+                                ActionSwapKunjunganButton(
+                                    isChecked = isChecked,
                                     onClick = {
                                         viewModel.toggleKunjungan(customer)
                                         val toastMsg = if (isChecked) {
@@ -6525,33 +6559,10 @@ fun DashboardScreen(
                                         }
                                         android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
                                     },
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                                     modifier = Modifier
                                         .height(48.dp)
-                                        .testTag("detail_kunjungan_button"),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        containerColor = if (isChecked) Color(0xFFFEF2F2) else Color(0xFFF0F9FF),
-                                        contentColor = if (isChecked) Color(0xFFD32F2F) else Color(0xFF005FAF)
-                                    ),
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        1.dp,
-                                        if (isChecked) Color(0xFFD32F2F).copy(alpha = 0.6f) else Color(0xFF005FAF).copy(alpha = 0.65f)
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = if (isChecked) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(17.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isChecked) "Hapus" else "Kunjungan",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        maxLines = 1
-                                    )
-                                }
+                                        .testTag("detail_kunjungan_button")
+                                )
 
                                 androidx.compose.material3.Button(
                                     onClick = {
@@ -9674,15 +9685,17 @@ fun TabsHeader(
         listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN", "KELOLAAN", "KUNJUNGAN")
     }
     val selectedIndex = tabs.indexOf(selectedMenu).coerceAtLeast(0)
+    val density = LocalDensity.current
+    val tabBounds = remember(tabs) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val activeAccentColor by animateColorAsState(
         targetValue = when (selectedMenu) {
             "EKSTRAKOMP" -> Color(0xFFD32F2F)
             "SIMPANAN" -> Color(0xFF00796B)
             "INTRAKOMP" -> Color(0xFF005FAF)
-            else -> Color(0xFF1D1B20)
+            else -> Color(0xFF0F172A)
         },
-        animationSpec = tween(durationMillis = 240),
-        label = "tabs_header_accent"
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "uiarc_tabs_accent"
     )
 
     Box(
@@ -9694,84 +9707,113 @@ fun TabsHeader(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFFE7E0EC))
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFFF1F5F9))
+                .border(
+                    width = 1.dp,
+                    color = Color(0xFFE2E8F0),
+                    shape = RoundedCornerShape(14.dp)
+                )
                 .padding(4.dp)
         ) {
             val tabCount = tabs.size.coerceAtLeast(1)
-            val tabWidth = maxWidth / tabCount
-            val indicatorOffset by animateDpAsState(
-                targetValue = tabWidth * selectedIndex,
+            val fallbackWidthPx = with(density) { (maxWidth / tabCount).toPx() }
+            val activeBounds = tabBounds[selectedIndex]
+            val targetOffsetPx = activeBounds?.first ?: (fallbackWidthPx * selectedIndex)
+            val targetWidthPx = activeBounds?.second ?: fallbackWidthPx
+
+            val indicatorOffsetPx by animateFloatAsState(
+                targetValue = targetOffsetPx,
                 animationSpec = spring(
-                    dampingRatio = 0.72f,
-                    stiffness = Spring.StiffnessMediumLow
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMedium
                 ),
-                label = "monitoring_tab_indicator_offset"
+                label = "uiarc_tab_indicator_x"
             )
+            val indicatorWidthPx by animateFloatAsState(
+                targetValue = targetWidthPx,
+                animationSpec = spring(
+                    dampingRatio = 0.85f,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "uiarc_tab_indicator_w"
+            )
+            val indicatorWidthDp = with(density) { indicatorWidthPx.toDp() }
 
             Box(modifier = Modifier.fillMaxWidth()) {
-                // Sliding elevated pill indicator
+                // UI Arc Tabs style gliding trigger indicator pill + slim bottom accent hairline
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
-                        .width(tabWidth)
+                        .graphicsLayer {
+                            translationX = indicatorOffsetPx
+                        }
+                        .width(indicatorWidthDp)
                         .matchParentSize()
-                        .shadow(elevation = 3.dp, shape = RoundedCornerShape(20.dp), clip = false)
-                        .clip(RoundedCornerShape(20.dp))
+                        .shadow(elevation = 2.dp, shape = RoundedCornerShape(10.dp), clip = false)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.White)
                         .border(
-                            width = 1.dp,
-                            color = activeAccentColor.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(20.dp)
+                            width = 0.8.dp,
+                            color = activeAccentColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp)
                         )
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 2.dp)
+                            .width(24.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(activeAccentColor)
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    tabs.forEach { tab ->
+                    tabs.forEachIndexed { idx, tab ->
                         val active = selectedMenu == tab
                         val interactionSource = remember { MutableInteractionSource() }
                         val isPressed by interactionSource.collectIsPressedAsState()
-                        val tabScale by animateFloatAsState(
-                            targetValue = when {
-                                isPressed -> 0.93f
-                                active -> 1.04f
-                                else -> 0.98f
-                            },
+                        val pressScale by animateFloatAsState(
+                            targetValue = if (isPressed) 0.96f else 1f,
                             animationSpec = spring(
-                                dampingRatio = 0.58f,
+                                dampingRatio = 0.78f,
                                 stiffness = Spring.StiffnessMedium
                             ),
-                            label = "monitoring_tab_scale_$tab"
+                            label = "uiarc_tab_press_$tab"
                         )
-                        val targetTabColor = when {
+                        val targetTabTextColor = when {
                             active && tab == "EKSTRAKOMP" -> Color(0xFFD32F2F)
                             active && tab == "SIMPANAN" -> Color(0xFF00796B)
                             active && tab == "INTRAKOMP" -> Color(0xFF005FAF)
-                            active -> Color(0xFF1D1B20)
-                            else -> Color(0xFF49454F)
+                            active -> Color(0xFF0F172A)
+                            else -> Color(0xFF64748B)
                         }
                         val textCol by animateColorAsState(
-                            targetValue = targetTabColor,
-                            animationSpec = tween(durationMillis = 200),
-                            label = "monitoring_tab_text_color_$tab"
+                            targetValue = targetTabTextColor,
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                            label = "uiarc_tab_text_color_$tab"
                         )
 
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(20.dp))
+                                .onGloballyPositioned { coords ->
+                                    tabBounds[idx] = coords.positionInParent().x to coords.size.width.toFloat()
+                                }
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable(
                                     interactionSource = interactionSource,
                                     indication = LocalIndication.current,
                                     onClick = { onMenuSelect(tab) }
                                 )
-                                .padding(vertical = 8.dp)
+                                .padding(top = 7.dp, bottom = 9.dp, start = 4.dp, end = 4.dp)
                                 .graphicsLayer {
-                                    scaleX = tabScale
-                                    scaleY = tabScale
+                                    scaleX = pressScale
+                                    scaleY = pressScale
                                 }
                                 .testTag("tab_$tab"),
                             contentAlignment = Alignment.Center
@@ -9785,7 +9827,7 @@ fun TabsHeader(
                                     else -> "Simpanan"
                                 },
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 color = textCol,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -13802,11 +13844,6 @@ fun AnimatedCopyIconButton(
         ),
         label = "copy_btn_scale"
     )
-    val bgColor by animateColorAsState(
-        targetValue = if (isCopied) Color(0xFFDCFCE7) else Color.Transparent,
-        animationSpec = tween(durationMillis = 200),
-        label = "copy_btn_bg"
-    )
     val iconTint by animateColorAsState(
         targetValue = if (isCopied) Color(0xFF16A34A) else Color(0xFF005FAF),
         animationSpec = tween(durationMillis = 200),
@@ -13821,7 +13858,6 @@ fun AnimatedCopyIconButton(
                 scaleY = buttonScale
             }
             .clip(androidx.compose.foundation.shape.CircleShape)
-            .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current
@@ -13854,6 +13890,179 @@ fun AnimatedCopyIconButton(
                 modifier = Modifier.size(12.dp),
                 tint = iconTint
             )
+        }
+    }
+}
+
+@Composable
+fun ActionSwapKunjunganButton(
+    isChecked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var hasToggled by remember { mutableStateOf(false) }
+    val swapPulse = remember { Animatable(1f) }
+
+    LaunchedEffect(isChecked) {
+        if (hasToggled) {
+            swapPulse.snapTo(0.93f)
+            swapPulse.animateTo(
+                targetValue = 1.04f,
+                animationSpec = spring(
+                    dampingRatio = 0.52f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            swapPulse.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.58f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "action_swap_press_scale"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (isChecked) Color(0xFFFEF2F2) else Color(0xFFF0F9FF),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "action_swap_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (isChecked) Color(0xFFD32F2F) else Color(0xFF005FAF),
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "action_swap_fg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isChecked) Color(0xFFD32F2F).copy(alpha = 0.6f) else Color(0xFF005FAF).copy(alpha = 0.65f),
+        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+        label = "action_swap_border"
+    )
+
+    Surface(
+        modifier = modifier
+            .graphicsLayer {
+                val combinedScale = pressScale * swapPulse.value
+                scaleX = combinedScale
+                scaleY = combinedScale
+            }
+            .clip(RoundedCornerShape(50))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current
+            ) {
+                hasToggled = true
+                onClick()
+            },
+        shape = RoundedCornerShape(50),
+        color = containerColor,
+        contentColor = contentColor,
+        border = androidx.compose.foundation.BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxHeight()
+                .animateContentSize(
+                    animationSpec = spring(
+                        dampingRatio = 0.74f,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            // Action Swap Icon Slot: directional vertical roll + scale morph
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clipToBounds(),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = isChecked,
+                    transitionSpec = {
+                        val enteringUp = targetState
+                        val enterSpec = tween<IntOffset>(durationMillis = 240, easing = FastOutSlowInEasing)
+                        val exitSpec = tween<IntOffset>(durationMillis = 190, easing = FastOutSlowInEasing)
+                        (slideInVertically(animationSpec = enterSpec) { height ->
+                            if (enteringUp) height else -height
+                        } + scaleIn(
+                            initialScale = 0.65f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)
+                        ) + fadeIn(animationSpec = tween(200))) togetherWith
+                            (slideOutVertically(animationSpec = exitSpec) { height ->
+                                if (enteringUp) -height else height
+                            } + scaleOut(
+                                targetScale = 0.65f,
+                                animationSpec = tween(160)
+                            ) + fadeOut(animationSpec = tween(150))) using SizeTransform(clip = false)
+                    },
+                    label = "action_swap_kunjungan_icon"
+                ) { checked ->
+                    Icon(
+                        imageVector = if (checked) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                        contentDescription = if (checked) "Sudah masuk daftar kunjungan" else "Tambah ke daftar kunjungan",
+                        tint = contentColor,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(6.dp))
+
+            // Action Swap Label Slot: staggered vertical roll transition while preserving baseline cleanly
+            Box(
+                modifier = Modifier.clipToBounds(),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                AnimatedContent(
+                    targetState = isChecked,
+                    transitionSpec = {
+                        val enteringUp = targetState
+                        val enterSpec = tween<IntOffset>(
+                            durationMillis = 250,
+                            delayMillis = 35,
+                            easing = FastOutSlowInEasing
+                        )
+                        val exitSpec = tween<IntOffset>(
+                            durationMillis = 190,
+                            easing = FastOutSlowInEasing
+                        )
+                        (slideInVertically(animationSpec = enterSpec) { height ->
+                            if (enteringUp) (height * 0.85f).roundToInt() else -(height * 0.85f).roundToInt()
+                        } + scaleIn(
+                            initialScale = 0.90f,
+                            animationSpec = tween(220, delayMillis = 35, easing = FastOutSlowInEasing)
+                        ) + fadeIn(animationSpec = tween(210, delayMillis = 35))) togetherWith
+                            (slideOutVertically(animationSpec = exitSpec) { height ->
+                                if (enteringUp) -(height * 0.85f).roundToInt() else (height * 0.85f).roundToInt()
+                            } + scaleOut(
+                                targetScale = 0.90f,
+                                animationSpec = tween(160)
+                            ) + fadeOut(animationSpec = tween(150))) using SizeTransform(clip = false)
+                    },
+                    label = "action_swap_kunjungan_label"
+                ) { checked ->
+                    Text(
+                        text = if (checked) "Hapus" else "Kunjungan",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = contentColor,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }

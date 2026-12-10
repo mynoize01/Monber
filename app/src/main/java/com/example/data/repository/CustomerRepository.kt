@@ -313,6 +313,10 @@ class CustomerRepository(
         }
     }
 
+    suspend fun clearPeriodCustomers(periodMenuType: String) = withContext(Dispatchers.IO) {
+        customerDao.deleteAllByMenu(periodMenuType)
+    }
+
     suspend fun copyPeriodToMenu(
         periodMenuType: String,
         targetMenuType: String = "INTRAKOMP"

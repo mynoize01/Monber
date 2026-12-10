@@ -871,48 +871,60 @@ fun DashboardUnitView(
             if (blnPool.isEmpty() || akhirPool.isEmpty()) {
                 emptyList()
             } else {
+                fun mantriOwnerKey(cust: CustomerEntity): String {
+                    val cleanedName = cleanMantriNameOnly(cust.namaMantri).trim().uppercase()
+                    if (cleanedName.isNotBlank() &&
+                        cleanedName != "BLANK PN" &&
+                        cleanedName != "TANPA NAMA" &&
+                        cleanedName != "TIDAK TERIDENTIFIKASI"
+                    ) {
+                        return "NAME:$cleanedName"
+                    }
+                    val pnDigits = cust.pnMantri.trim().filter { it.isDigit() }.trimStart('0')
+                    if (pnDigits.isNotBlank()) return "PN:$pnDigits"
+                    val pnRaw = cust.pnMantri.trim().uppercase()
+                    return if (pnRaw.isNotBlank()) "PN:$pnRaw" else "UNKNOWN"
+                }
+
+                fun accountVariants(cust: CustomerEntity): List<String> {
+                    val rawRek = cust.noRekening.trim().uppercase()
+                    val cr = rawRek.filter { it.isDigit() }
+                    val noZero = cr.trimStart('0')
+                    val formattedRek = com.example.data.network.SpreadsheetService.formatRekening15(cust.noRekening).trim().uppercase()
+
+                    val variants = LinkedHashSet<String>(5)
+                    if (rawRek.isNotBlank()) variants.add("REK:$rawRek")
+                    if (cr.isNotBlank()) variants.add("REKD:$cr")
+                    if (noZero.isNotBlank()) variants.add("REKZ:$noZero")
+                    if (cr.length >= 15) variants.add("REK15:${cr.takeLast(15)}")
+                    if (formattedRek.isNotBlank()) variants.add("REKF:$formattedRek")
+
+                    if (variants.isEmpty()) {
+                        val rawCif = cust.cif.trim().uppercase()
+                        val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
+                        if (hasRealCif) {
+                            variants.add("CIF:$rawCif")
+                            val cc = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
+                            if (cc.isNotBlank()) {
+                                variants.add("CIFC:$cc")
+                            }
+                        }
+                    }
+                    return variants.toList()
+                }
+
                 val blnKeys = HashSet<String>(blnPool.size * 6)
                 for (bCust in blnPool) {
-                    val rawRek = bCust.noRekening.trim()
-                    if (rawRek.isNotBlank()) blnKeys.add(rawRek)
-                    val cr = rawRek.filter { it.isDigit() }
-                    if (cr.isNotBlank()) {
-                        blnKeys.add(cr)
-                        val noZero = cr.trimStart('0')
-                        if (noZero.isNotBlank()) blnKeys.add(noZero)
-                        if (cr.length >= 15) blnKeys.add(cr.takeLast(15))
-                    }
-                    val formattedRek = com.example.data.network.SpreadsheetService.formatRekening15(bCust.noRekening)
-                    if (formattedRek.isNotBlank()) blnKeys.add(formattedRek)
-                    val rawCif = bCust.cif.trim()
-                    val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
-                    if (hasRealCif) {
-                        blnKeys.add(rawCif)
-                        val cc = rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
-                        if (cc.isNotBlank()) {
-                            blnKeys.add(cc)
-                            blnKeys.add("CIF-$cc")
-                        }
+                    val owner = mantriOwnerKey(bCust)
+                    for (variant in accountVariants(bCust)) {
+                        blnKeys.add("$owner|$variant")
                     }
                 }
 
                 akhirPool.filter { aCust ->
-                    val rawRek = aCust.noRekening.trim()
-                    val cr = rawRek.filter { it.isDigit() }
-                    val noZero = cr.trimStart('0')
-                    val formattedRek = com.example.data.network.SpreadsheetService.formatRekening15(aCust.noRekening)
-                    val rawCif = aCust.cif.trim()
-                    val hasRealCif = rawCif.isNotBlank() && !rawCif.equals("CIF-382910", ignoreCase = true)
-                    val cc = if (hasRealCif) rawCif.filter { it.isLetterOrDigit() }.dropWhile { it == '0' } else ""
-
-                    val existsInBlnLalu = (rawRek.isNotBlank() && blnKeys.contains(rawRek)) ||
-                        (cr.isNotBlank() && blnKeys.contains(cr)) ||
-                        (noZero.isNotBlank() && blnKeys.contains(noZero)) ||
-                        (cr.length >= 15 && blnKeys.contains(cr.takeLast(15))) ||
-                        (formattedRek.isNotBlank() && blnKeys.contains(formattedRek)) ||
-                        (hasRealCif && (blnKeys.contains(rawCif) || (cc.isNotBlank() && (blnKeys.contains(cc) || blnKeys.contains("CIF-$cc")))))
-
-                    !existsInBlnLalu
+                    val owner = mantriOwnerKey(aCust)
+                    val variants = accountVariants(aCust)
+                    variants.isNotEmpty() && variants.none { variant -> blnKeys.contains("$owner|$variant") }
                 }
             }
         }

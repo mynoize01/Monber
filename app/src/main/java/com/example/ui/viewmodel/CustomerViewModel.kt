@@ -178,11 +178,21 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     private val sharedPrefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
     val customSpreadsheetUrl = MutableStateFlow(sharedPrefs.getString("custom_spreadsheet_url", "") ?: "")
     
+    private fun sanitizeSavedPeriodDate(prefKey: String): String {
+        val raw = sharedPrefs.getString(prefKey, "") ?: ""
+        return if (raw.equals("PERIODE", ignoreCase = true)) {
+            sharedPrefs.edit().remove(prefKey).apply()
+            ""
+        } else {
+            raw
+        }
+    }
+
     val selectedPeriodSource = MutableStateFlow("AKHIR_BULAN") // "BULAN_LALU", "AKHIR_BULAN", "DAILY"
-    val periodDateBulanLalu = MutableStateFlow(sharedPrefs.getString("period_date_bulan_lalu", "") ?: "")
-    val periodDateAkhirBulan = MutableStateFlow(sharedPrefs.getString("period_date_akhir_bulan", "") ?: "")
-    val periodDateDaily = MutableStateFlow(sharedPrefs.getString("period_date_daily", "") ?: "")
-    val periodDateLw325 = MutableStateFlow(sharedPrefs.getString("period_date_lw325", "") ?: "")
+    val periodDateBulanLalu = MutableStateFlow(sanitizeSavedPeriodDate("period_date_bulan_lalu"))
+    val periodDateAkhirBulan = MutableStateFlow(sanitizeSavedPeriodDate("period_date_akhir_bulan"))
+    val periodDateDaily = MutableStateFlow(sanitizeSavedPeriodDate("period_date_daily"))
+    val periodDateLw325 = MutableStateFlow(sanitizeSavedPeriodDate("period_date_lw325"))
     
     // Intrakomp category URLs
     val url1 = MutableStateFlow(sharedPrefs.getString("url_1", "") ?: "")
@@ -586,17 +596,62 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         sharedPrefs.edit().putString(key, trimmed).apply()
         when(key) {
             "url_1" -> {
+                val prev = url1.value
                 url1.value = trimmed
                 urlLw321BlnLalu.value = trimmed
                 sharedPrefs.edit().putString("url_lw321_bln_lalu", trimmed).apply()
+                if (prev != trimmed) {
+                    periodDateBulanLalu.value = ""
+                    sharedPrefs.edit().remove("period_date_bulan_lalu").apply()
+                    bulanLaluCustomers.value = emptyList()
+                    summaryBulanLalu.value = UnitSummaryData()
+                    kolekSummaryBulanLalu.value = KolekSummaryData()
+                    mantriSummaryBulanLalu.value = emptyMap()
+                    viewModelScope.launch(Dispatchers.IO) { repository.clearPeriodCustomers("PERIOD_BULAN_LALU") }
+                }
             }
-            "url_2" -> url2.value = trimmed
-            "url_3" -> url3.value = trimmed
+            "url_2" -> {
+                val prev = url2.value
+                url2.value = trimmed
+                if (prev != trimmed) {
+                    periodDateAkhirBulan.value = ""
+                    sharedPrefs.edit().remove("period_date_akhir_bulan").apply()
+                    akhirBulanCustomers.value = emptyList()
+                    summaryAkhirBulan.value = UnitSummaryData()
+                    kolekSummaryAkhirBulan.value = KolekSummaryData()
+                    mantriSummaryAkhirBulan.value = emptyMap()
+                    viewModelScope.launch(Dispatchers.IO) { repository.clearPeriodCustomers("PERIOD_AKHIR_BULAN") }
+                }
+            }
+            "url_3" -> {
+                val prev = url3.value
+                url3.value = trimmed
+                if (prev != trimmed) {
+                    periodDateDaily.value = ""
+                    sharedPrefs.edit().remove("period_date_daily").apply()
+                    dailyDataMap.value = emptyMap()
+                    dailyCustomers.value = emptyList()
+                    summaryDaily.value = UnitSummaryData()
+                    kolekSummaryDaily.value = KolekSummaryData()
+                    mantriSummaryDaily.value = emptyMap()
+                    viewModelScope.launch(Dispatchers.IO) { repository.clearPeriodCustomers("PERIOD_DAILY") }
+                }
+            }
             "url_4" -> url4.value = trimmed
             "url_lw321_bln_lalu" -> {
+                val prev = urlLw321BlnLalu.value
                 urlLw321BlnLalu.value = trimmed
                 url1.value = trimmed
                 sharedPrefs.edit().putString("url_1", trimmed).apply()
+                if (prev != trimmed) {
+                    periodDateBulanLalu.value = ""
+                    sharedPrefs.edit().remove("period_date_bulan_lalu").apply()
+                    bulanLaluCustomers.value = emptyList()
+                    summaryBulanLalu.value = UnitSummaryData()
+                    kolekSummaryBulanLalu.value = KolekSummaryData()
+                    mantriSummaryBulanLalu.value = emptyMap()
+                    viewModelScope.launch(Dispatchers.IO) { repository.clearPeriodCustomers("PERIOD_BULAN_LALU") }
+                }
             }
             "url_lw325" -> {
                 urlLw325.value = trimmed
@@ -635,6 +690,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             monthlyLw321TunggakanCache.remove(month)
             monthlyLw321OsCache.remove(month)
             monthlyCustomersByMonth.value = monthlyCustomersByMonth.value - month
+            dashboardMonthlySummary.value = dashboardMonthlySummary.value - month
+            dashboardMonthlyKolekSummary.value = dashboardMonthlyKolekSummary.value - month
+            dashboardMonthlyMantriSummary.value = dashboardMonthlyMantriSummary.value - month
             publishMonthlyKolekHistory()
             viewModelScope.launch(Dispatchers.IO) {
                 repository.clearMonthlyHistory(month)
@@ -2320,32 +2378,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun extractDateFromCsvContent(csvContent: String): String {
-        try {
-            val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.size >= 5) {
-                val delim = if (lines[0].count { it == ';' } > lines[0].count { it == ',' }) ";" else ","
-                val cols = lines[4].split(delim).map { it.replace("\"", "").trim() }
-                if (cols.size > 1) {
-                    val valB5 = cols[1]
-                    if (valB5.isNotBlank()) {
-                        return valB5
-                    }
-                }
-            }
-            for (i in 0 until lines.size.coerceAtMost(25)) {
-                val delim = if (lines[0].count { it == ';' } > lines[0].count { it == ',' }) ";" else ","
-                val cols = lines[i].split(delim).map { it.replace("\"", "").trim() }
-                if (cols.size > 1) {
-                    val valB = cols[1]
-                    if (valB.contains("/") && valB.length >= 8) {
-                        return valB
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.e("CustomerViewModel", "Failed to parse date from CSV", e)
-        }
-        return ""
+        return SpreadsheetService.extractPeriodeDateFromCsv(csvContent)
     }
 
     fun fetchPeriodDates() {
@@ -2524,32 +2557,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun extractB5FromCsvContent(csvContent: String): String {
-        try {
-            val lines = csvContent.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
-            if (lines.size >= 5) {
-                val delim = if (lines[0].count { it == ';' } > lines[0].count { it == ',' }) ";" else ","
-                val cols = lines[4].split(delim).map { it.replace("\"", "").trim() }
-                if (cols.size > 1) {
-                    val valB5 = cols[1]
-                    if (valB5.isNotBlank()) {
-                        return valB5
-                    }
-                }
-            }
-            for (i in 0 until lines.size.coerceAtMost(25)) {
-                val delim = if (lines[0].count { it == ';' } > lines[0].count { it == ',' }) ";" else ","
-                val cols = lines[i].split(delim).map { it.replace("\"", "").trim() }
-                if (cols.size > 1) {
-                    val valB = cols[1]
-                    if (valB.contains("/") && valB.length >= 8) {
-                        return valB
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            // ignore
-        }
-        return ""
+        return SpreadsheetService.extractPeriodeDateFromCsv(csvContent)
     }
 
     fun deleteCustomUrl() {
