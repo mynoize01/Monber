@@ -3308,4 +3308,152 @@ object SpreadsheetService {
             clean
         }
     }
+
+    data class MasterLinkEntry(
+        val key: String,
+        val nama: String,
+        val url: String
+    )
+
+    internal fun normalizeMasterLinkKey(rawKey: String, rawNama: String = ""): String? {
+        val k = rawKey.trim().lowercase()
+            .replace(" ", "_")
+            .replace("-", "_")
+            .replace(".", "_")
+            .replace(Regex("_+"), "_")
+            .trim('_')
+
+        val allRegex = Regex("""^(?:lw321_?all|all)_?0*(\d{1,2})$""")
+        allRegex.matchEntire(k)?.let { m ->
+            val month = m.groupValues[1].toIntOrNull()
+            if (month != null && month in 1..24) {
+                return "lw321_all_$month"
+            }
+        }
+
+        val directKey = when (k) {
+            "url_1", "url1", "url_lw321_bln_lalu", "lw321_bln_lalu", "lw321_bulan_lalu" -> "url_1"
+            "url_2", "url2", "url_lw321_akhir_bulan", "lw321_akhir_bulan" -> "url_2"
+            "url_3", "url3", "url_lw321_daily", "lw321_daily" -> "url_3"
+            "url_4", "url4", "database_lw321", "db_lw321", "link_database_url" -> "url_4"
+            "e_url_1", "eurl1", "url_lw325", "lw325_akhir_bulan" -> "e_url_1"
+            "e_url_2", "eurl2", "database_lw325", "db_lw325" -> "e_url_2"
+            "k_url_1", "kurl1" -> "k_url_1"
+            "di319_url", "di319" -> "di319_url"
+            "lw325_daily_url", "lw325_daily" -> "lw325_daily_url"
+            "collection_report_url", "collection_report", "coll_report_url" -> "collection_report_url"
+            else -> null
+        }
+        if (directKey != null) return directKey
+
+        // Fallback matching from friendly "nama" column (case-insensitive)
+        val n = rawNama.trim().lowercase().replace(Regex("""\s+"""), " ")
+        if (n.isBlank()) return null
+
+        val leadingNumMatch = Regex("""^(?:lw321\s*all\s*[-–:]?\s*)?0*(\d{1,2})(?:\s*[.\-–:]|\s|$)""").find(n)
+        if (leadingNumMatch != null && (n.contains("lw321") || n.contains("januari") || n.contains("februari") ||
+                n.contains("maret") || n.contains("april") || n.contains("mei") || n.contains("juni") ||
+                n.contains("juli") || n.contains("agustus") || n.contains("september") ||
+                n.contains("oktober") || n.contains("november") || n.contains("desember") || n.contains("bulan"))
+        ) {
+            val month = leadingNumMatch.groupValues[1].toIntOrNull()
+            if (month != null && month in 1..24) {
+                return "lw321_all_$month"
+            }
+        }
+
+        return when {
+            n.contains("lw321") && (n.contains("bulan lalu") || n.contains("bln lalu")) -> "url_1"
+            n.contains("lw321") && n.contains("akhir bulan") -> "url_2"
+            n.contains("lw321") && n.contains("daily") -> "url_3"
+            n.contains("database") && n.contains("lw321") -> "url_4"
+            n.contains("lw325") && n.contains("akhir bulan") -> "e_url_1"
+            n.contains("database") && n.contains("lw325") -> "e_url_2"
+            n.contains("di319") || n.contains("di 319") -> "di319_url"
+            n.contains("lw325") && n.contains("daily") -> "lw325_daily_url"
+            n.contains("collection report") -> "collection_report_url"
+            else -> null
+        }
+    }
+
+    /**
+     * Parses a 3-column (key, nama, url) or 2-column (key, url) Master Sheet CSV into normalized MasterLinkEntry items.
+     * Rows with empty or non-http(s) URLs are omitted so existing manually entered links are preserved.
+     */
+    fun parseMasterLinksCsv(csvContent: String): List<MasterLinkEntry> {
+        val records = splitCsvRecords(csvContent)
+        if (records.isEmpty()) return emptyList()
+        val (delim, lines) = detectDelimiterAndNormalizeRecords(records)
+        if (lines.isEmpty()) return emptyList()
+
+        var headerIdx = -1
+        var keyCol = -1
+        var namaCol = -1
+        var urlCol = -1
+
+        for (i in 0 until lines.size.coerceAtMost(15)) {
+            val cols = splitCsvLine(lines[i], delim).map { it.trim().lowercase() }
+            val foundUrl = cols.indexOfFirst {
+                it == "url" || it == "link" || it == "tautan" || it == "link spreadsheet" || it.contains("url") || it.contains("link")
+            }
+            val foundKey = cols.indexOfFirst {
+                it == "key" || it == "kode" || it == "kunci" || it == "id" || it == "key_input"
+            }
+            val foundNama = cols.indexOfFirst {
+                it == "nama" || it == "name" || it == "label" || it == "keterangan" || it == "menu" || it == "deskripsi"
+            }
+            // Ensure this row is an actual header row (not a data row containing an http URL)
+            val hasHttpInUrlCell = foundUrl != -1 && (cols.getOrNull(foundUrl)?.startsWith("http") == true)
+            if (foundUrl != -1 && !hasHttpInUrlCell && (foundKey != -1 || foundNama != -1)) {
+                headerIdx = i
+                keyCol = foundKey
+                namaCol = foundNama
+                urlCol = foundUrl
+                break
+            }
+        }
+
+        val startRow = if (headerIdx != -1) headerIdx + 1 else 0
+        val parsed = linkedMapOf<String, MasterLinkEntry>()
+
+        for (i in startRow until lines.size) {
+            val cols = splitCsvLine(lines[i], delim)
+            if (cols.isEmpty()) continue
+
+            val rawUrl: String
+            val rawKey: String
+            val rawNama: String
+
+            if (headerIdx != -1) {
+                rawUrl = cols.getOrNull(urlCol)?.trim() ?: ""
+                rawKey = if (keyCol != -1) cols.getOrNull(keyCol)?.trim() ?: "" else ""
+                rawNama = if (namaCol != -1) cols.getOrNull(namaCol)?.trim() ?: "" else ""
+            } else {
+                val detectedUrlIdx = cols.indexOfFirst {
+                    val trimmed = it.trim()
+                    trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)
+                }
+                if (detectedUrlIdx == -1) continue
+                rawUrl = cols[detectedUrlIdx].trim()
+                val nonUrlIndices = cols.indices.filter { it != detectedUrlIdx && cols[it].trim().isNotBlank() }
+                rawKey = nonUrlIndices.firstOrNull { idx ->
+                    normalizeMasterLinkKey(cols[idx], "") != null
+                }?.let { cols[it].trim() } ?: nonUrlIndices.firstOrNull()?.let { cols[it].trim() }.orEmpty()
+                rawNama = nonUrlIndices.firstOrNull { cols[it].trim() != rawKey }?.let { cols[it].trim() }.orEmpty()
+            }
+
+            if (!(rawUrl.startsWith("http://", ignoreCase = true) || rawUrl.startsWith("https://", ignoreCase = true))) {
+                continue
+            }
+
+            val normalizedKey = normalizeMasterLinkKey(rawKey, rawNama) ?: continue
+            parsed[normalizedKey] = MasterLinkEntry(
+                key = normalizedKey,
+                nama = rawNama.ifBlank { normalizedKey },
+                url = rawUrl
+            )
+        }
+
+        return parsed.values.toList()
+    }
 }

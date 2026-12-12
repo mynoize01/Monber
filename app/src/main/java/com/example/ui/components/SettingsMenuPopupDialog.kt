@@ -51,6 +51,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Delete
@@ -130,6 +131,7 @@ fun SettingsMenuPopupDialog(
     onDismiss: () -> Unit
 ) {
     var currentPage by remember { mutableStateOf(SettingsPopupPage.MENU) }
+    var showMasterLinkDialog by remember { mutableStateOf(false) }
 
     val loggedInPN by viewModel.loggedInPN.collectAsState()
     val loggedInMantriDetails by viewModel.loggedInMantriDetails.collectAsState()
@@ -298,6 +300,7 @@ fun SettingsMenuPopupDialog(
                                         "collection_report_url" to offlineNameCollectionReport
                                     ),
                                     onPickOfflineFile = onPickOfflineFile,
+                                    onOpenMasterLink = { showMasterLinkDialog = true },
                                     onOpenEditWa = onOpenEditWa,
                                     onBack = { currentPage = SettingsPopupPage.MENU }
                                 )
@@ -378,6 +381,13 @@ fun SettingsMenuPopupDialog(
                 }
             }
         }
+    }
+
+    if (showMasterLinkDialog) {
+        MasterLinkDialog(
+            viewModel = viewModel,
+            onDismiss = { showMasterLinkDialog = false }
+        )
     }
 }
 
@@ -753,6 +763,7 @@ private fun AppPreferencesSubPage(
     isOfflineModeEnabled: Boolean,
     offlineNames: Map<String, String>,
     onPickOfflineFile: (String) -> Unit,
+    onOpenMasterLink: () -> Unit,
     onOpenEditWa: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -896,7 +907,67 @@ private fun AppPreferencesSubPage(
                 }
             }
 
-            // 2. Pengaturan Edit Teks WA
+            // 2. Master Link (1 Link untuk semua kolom input)
+            val savedMasterUrl by viewModel.masterLinkUrl.collectAsState()
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(onClick = onOpenMasterLink)
+                    .testTag("open_master_link_from_popup"),
+                shape = RoundedCornerShape(14.dp),
+                color = Color(0xFFF8FAFC),
+                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                            contentDescription = "Master Link",
+                            tint = Color(0xFF005FAF),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Master Link",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF00386B)
+                            )
+                            Text(
+                                text = if (savedMasterUrl.isNotBlank()) {
+                                    "1 Link Master tersimpan • ketuk untuk kelola"
+                                } else {
+                                    "Isi semua kolom link dari 1 Master Sheet"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF64748B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Buka Master Link",
+                        modifier = Modifier.size(20.dp),
+                        tint = Color(0xFF005FAF)
+                    )
+                }
+            }
+
+            // 3. Pengaturan Edit Teks WA
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()

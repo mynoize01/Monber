@@ -46,6 +46,7 @@ import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.runtime.*
@@ -98,6 +99,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.ui.components.AnimatedFadeSlideDialog
 import com.example.ui.components.BriWaveHeaderBackground
+import com.example.ui.components.MasterLinkDialog
 import com.example.ui.components.CurvedAnimatedBottomBar
 import com.example.ui.components.HeaderPocketSearchBar
 import com.example.ui.components.HeaderPocketSearchButton
@@ -586,6 +588,7 @@ fun DashboardScreen(
     var showSettingsDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showOfflineDialog by remember { mutableStateOf(false) }
+    var showMasterLinkDialog by remember { mutableStateOf(false) }
     var showLoginDialog by remember { mutableStateOf(false) }
     var showConfirmLogoff by remember { mutableStateOf(false) }
     var showTusimPopup by remember { mutableStateOf(false) }
@@ -4159,7 +4162,8 @@ fun DashboardScreen(
 
         var selectedDetailTab by remember(customer) { mutableStateOf(0) }
         var showPrintMenu by remember(customer) { mutableStateOf(false) }
-        var showContactMethodDialog by remember(customer) { mutableStateOf(false) }
+        var isContactExpanded by remember(customer) { mutableStateOf(false) }
+        var isFabMenuExpanded by remember(customer) { mutableStateOf(false) }
         var showDialNumberDialog by remember(customer) { mutableStateOf(false) }
 
         val contactPhoneNumbers = remember(customer, monitoringMatchedCustomer, resolvedMasterCustomer) {
@@ -4269,10 +4273,14 @@ fun DashboardScreen(
         }
 
         BackHandler(
-            enabled = !showContactMethodDialog && !showDialNumberDialog && !showSpLetterDialog
+            enabled = !showDialNumberDialog && !showSpLetterDialog
         ) {
-            if (showPrintMenu) {
+            if (isContactExpanded) {
+                isContactExpanded = false
+            } else if (showPrintMenu) {
                 showPrintMenu = false
+            } else if (isFabMenuExpanded) {
+                isFabMenuExpanded = false
             } else {
                 showDetailDialogForCustomer = null
             }
@@ -4357,54 +4365,7 @@ fun DashboardScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Box {
-                                        IconButton(
-                                            onClick = { showPrintMenu = true },
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .testTag("detail_print_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Print,
-                                                contentDescription = "Cetak Surat",
-                                                tint = Color.White
-                                            )
-                                        }
-                                        androidx.compose.material3.DropdownMenu(
-                                            expanded = showPrintMenu,
-                                            onDismissRequest = { showPrintMenu = false },
-                                            modifier = Modifier.background(Color.White)
-                                        ) {
-                                            listOf("SP1", "SP2", "SP3", "Panggilan").forEach { spLabel ->
-                                                androidx.compose.material3.DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = if (spLabel == "Panggilan") "Surat Panggilan" else "Cetak $spLabel",
-                                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                            color = Color(0xFF0F172A)
-                                                        )
-                                                    },
-                                                    leadingIcon = {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Print,
-                                                            contentDescription = null,
-                                                            tint = Color(0xFF005FAF),
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    },
-                                                    onClick = {
-                                                        showPrintMenu = false
-                                                        selectedSpType = com.example.ui.util.SpType.fromLabel(spLabel)
-                                                        selectedSpCustomer = customer.copy(
-                                                            alamat = resolvedAddress,
-                                                            totalTunggakan = finalTotalTunggakan
-                                                        )
-                                                        showSpLetterDialog = true
-                                                    }
-                                                )
-                                            }
-                                        }
-                                    }
+                                    Spacer(modifier = Modifier.width(54.dp))
                                 }
 
                                 // Centered Avatar, Debtor Name, Address, and White No HP 1 / No HP 2 Bar
@@ -6524,238 +6485,474 @@ fun DashboardScreen(
                                 }
                             }
                         }
-                    }
-
-                    // Sticky Bottom Action Bar
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color.White,
-                        shadowElevation = 8.dp
-                    ) {
-                        Column(
+                        Spacer(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
-                        ) {
-                            HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 1.dp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val rawKey = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
-                                val uniqueKey = rencanaCustomerKey(customer)
-                                val isChecked = kunjunganKeys.contains(uniqueKey) || kunjunganKeys.contains(rawKey)
-                                ActionSwapKunjunganButton(
-                                    isChecked = isChecked,
-                                    onClick = {
-                                        viewModel.toggleKunjungan(customer)
-                                        val toastMsg = if (isChecked) {
-                                            "Dihapus dari daftar kunjungan"
-                                        } else {
-                                            "Ditambahkan ke daftar kunjungan"
-                                        }
-                                        android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
-                                    },
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("detail_kunjungan_button")
-                                )
+                                .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
+                }
+            }
 
-                                androidx.compose.material3.Button(
-                                    onClick = {
-                                        if (contactPhoneNumbers.isEmpty()) {
-                                            android.widget.Toast.makeText(context, "No HP tidak ditemukan", android.widget.Toast.LENGTH_LONG).show()
-                                        } else {
-                                            showContactMethodDialog = true
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF005FAF),
-                                        contentColor = Color.White
-                                    ),
-                                    shape = RoundedCornerShape(50),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("detail_contact_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Call,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(7.dp))
-                                    Text(
-                                        text = "Hubungi Nasabah",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.5.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+            // Unified scrim when top-right floating speed-dial or floating phone selection is open
+            AnimatedVisibility(
+                visible = isFabMenuExpanded || isContactExpanded,
+                enter = fadeIn(animationSpec = tween(durationMillis = 180)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 150))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.25f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {
+                                showPrintMenu = false
+                                isFabMenuExpanded = false
+                                isContactExpanded = false
+                            }
+                        )
+                )
+            }
+
+            // Top-Right Floating Speed-Dial Menu & Nested Floating Phone Selection Pills
+            val rawKeyFab = if (customer.noRekening.isNotBlank()) customer.noRekening else if (customer.cif.isNotBlank()) customer.cif else customer.namaNasabah
+            val uniqueKeyFab = rencanaCustomerKey(customer)
+            val isKunjunganChecked = kunjunganKeys.contains(uniqueKeyFab) || kunjunganKeys.contains(rawKeyFab)
+            val isAnyFloatingOpen = isFabMenuExpanded || isContactExpanded
+
+            val fabRotation by animateFloatAsState(
+                targetValue = if (isAnyFloatingOpen) 45f else 0f,
+                animationSpec = spring(
+                    dampingRatio = 0.68f,
+                    stiffness = 420f
+                ),
+                label = "detail_fab_rotation"
+            )
+            val mainFabContainerColor by animateColorAsState(
+                targetValue = if (isAnyFloatingOpen) Color(0xFF005FAF) else Color.White,
+                animationSpec = tween(durationMillis = 180),
+                label = "detail_fab_container_color"
+            )
+            val mainFabContentColor by animateColorAsState(
+                targetValue = if (isAnyFloatingOpen) Color.White else Color(0xFF005FAF),
+                animationSpec = tween(durationMillis = 180),
+                label = "detail_fab_content_color"
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(top = 2.dp, start = 16.dp, end = 8.dp),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(bounded = false, radius = 22.dp, color = Color.White),
+                            onClick = {
+                                if (isAnyFloatingOpen) {
+                                    showPrintMenu = false
+                                    isContactExpanded = false
+                                    isFabMenuExpanded = false
+                                } else {
+                                    showPrintMenu = false
+                                    isContactExpanded = false
+                                    isFabMenuExpanded = true
                                 }
                             }
-                            Spacer(
+                        )
+                        .testTag("detail_fab_menu"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = mainFabContainerColor,
+                        shadowElevation = 7.dp,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isAnyFloatingOpen) Color(0xFF005FAF) else Color.White.copy(alpha = 0.9f)
+                        ),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = if (isAnyFloatingOpen) "Tutup menu aksi" else "Buka menu aksi",
+                                tint = mainFabContentColor,
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .windowInsetsBottomHeight(WindowInsets.navigationBars)
+                                    .size(20.dp)
+                                    .graphicsLayer { rotationZ = fabRotation }
                             )
                         }
                     }
                 }
-            }
-        }
 
-        if (showContactMethodDialog) {
-            androidx.compose.ui.window.Dialog(
-                onDismissRequest = { showContactMethodDialog = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 420.dp)
-                        .padding(horizontal = 20.dp)
-                        .testTag("contact_dialog"),
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.White,
-                    shadowElevation = 14.dp
+                // 3 Floating Action Pills expanding downward
+                AnimatedVisibility(
+                    visible = isFabMenuExpanded,
+                    enter = expandVertically(
+                        expandFrom = Alignment.Top,
+                        animationSpec = spring(
+                            dampingRatio = 0.78f,
+                            stiffness = 420f
+                        )
+                    ) + fadeIn(animationSpec = tween(durationMillis = 180)) + scaleIn(
+                        initialScale = 0.88f,
+                        animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                    ),
+                    exit = shrinkVertically(
+                        shrinkTowards = Alignment.Top,
+                        animationSpec = spring(
+                            dampingRatio = 0.90f,
+                            stiffness = 500f
+                        )
+                    ) + fadeOut(animationSpec = tween(durationMillis = 130)) + scaleOut(
+                        targetScale = 0.90f,
+                        animationSpec = tween(durationMillis = 130)
+                    )
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        // BRI Wave Header
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            BriWaveHeaderBackground(
-                                modifier = Modifier.matchParentSize(),
-                                seamlessTopBlend = true,
-                                bottomCurveColor = Color(0xFF38BDF8).copy(alpha = 0.25f)
-                            )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        // 1. Cetak SP
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    isContactExpanded = false
+                                    showPrintMenu = true
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = Color.White,
+                                shadowElevation = 5.dp,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0))
                             ) {
+                                Text(
+                                    text = "Cetak SP",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = Color(0xFF0F172A),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                            Box {
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(48.dp)
                                         .clip(androidx.compose.foundation.shape.CircleShape)
-                                        .background(Color.White.copy(alpha = 0.18f))
-                                        .border(1.dp, Color.White.copy(alpha = 0.35f), androidx.compose.foundation.shape.CircleShape),
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = ripple(bounded = false, radius = 22.dp, color = Color(0xFF005FAF)),
+                                            onClick = {
+                                                isContactExpanded = false
+                                                showPrintMenu = true
+                                            }
+                                        )
+                                        .testTag("detail_print_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Call,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                                    Surface(
+                                        shape = androidx.compose.foundation.shape.CircleShape,
+                                        color = Color.White,
+                                        shadowElevation = 5.dp,
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.Print,
+                                                contentDescription = "Cetak Surat",
+                                                tint = Color(0xFF005FAF),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Hubungi Nasabah",
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            fontSize = 16.5.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = Color.White
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = customer.namaNasabah.uppercase(),
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = Color.White.copy(alpha = 0.88f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { showContactMethodDialog = false },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("contact_close_button")
+                                androidx.compose.material3.DropdownMenu(
+                                    expanded = showPrintMenu,
+                                    onDismissRequest = { showPrintMenu = false },
+                                    modifier = Modifier.background(Color.White)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Tutup",
-                                        tint = Color.White
-                                    )
+                                    listOf("SP1", "SP2", "SP3", "Panggilan").forEach { spLabel ->
+                                        androidx.compose.material3.DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = if (spLabel == "Panggilan") "Surat Panggilan" else "Cetak $spLabel",
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = Color(0xFF0F172A)
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.Print,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF005FAF),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                showPrintMenu = false
+                                                isContactExpanded = false
+                                                isFabMenuExpanded = false
+                                                selectedSpType = com.example.ui.util.SpType.fromLabel(spLabel)
+                                                selectedSpCustomer = customer.copy(
+                                                    alamat = resolvedAddress,
+                                                    totalTunggakan = finalTotalTunggakan
+                                                )
+                                                showSpLetterDialog = true
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        // Content Body
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        // 2. Kunjungan
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "Pilih nomor dan metode komunikasi yang diinginkan:",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = Color(0xFF64748B)
-                            )
+                            Surface(
+                                onClick = {
+                                    viewModel.toggleKunjungan(customer)
+                                    val toastMsg = if (isKunjunganChecked) {
+                                        "Dihapus dari daftar kunjungan"
+                                    } else {
+                                        "Ditambahkan ke daftar kunjungan"
+                                    }
+                                    android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = if (isKunjunganChecked) Color(0xFFECFDF5) else Color.White,
+                                shadowElevation = 5.dp,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isKunjunganChecked) Color(0xFF86EFAC) else Color(0xFFE2E8F0)
+                                )
+                            ) {
+                                Text(
+                                    text = if (isKunjunganChecked) "Sudah Kunjungan" else "Kunjungan",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (isKunjunganChecked) Color(0xFF15803D) else Color(0xFF0F172A),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier.size(48.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = if (isKunjunganChecked) Color(0xFF15803D) else Color.White,
+                                    shadowElevation = 5.dp,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isKunjunganChecked) Color(0xFF16A34A) else Color(0xFFE2E8F0)
+                                    ),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        ActionSwapKunjunganIconButton(
+                                            isChecked = isKunjunganChecked,
+                                            onClick = {
+                                                viewModel.toggleKunjungan(customer)
+                                                val toastMsg = if (isKunjunganChecked) {
+                                                    "Dihapus dari daftar kunjungan"
+                                                } else {
+                                                    "Ditambahkan ke daftar kunjungan"
+                                                }
+                                                android.widget.Toast.makeText(context, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
+                                            },
+                                            checkedTint = Color.White,
+                                            uncheckedTint = Color(0xFF005FAF),
+                                            rippleColor = if (isKunjunganChecked) Color.White else Color(0xFF005FAF),
+                                            iconSize = 18.dp,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .testTag("detail_kunjungan_button")
+                                        )
+                                    }
+                                }
+                            }
+                        }
 
+                        // 3. Telepon
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = {
+                                    if (contactPhoneNumbers.isEmpty()) {
+                                        android.widget.Toast.makeText(context, "No HP tidak ditemukan", android.widget.Toast.LENGTH_LONG).show()
+                                    } else {
+                                        showPrintMenu = false
+                                        isContactExpanded = !isContactExpanded
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = if (isContactExpanded) Color(0xFFEFF6FF) else Color.White,
+                                shadowElevation = 5.dp,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isContactExpanded) Color(0xFF93C5FD) else Color(0xFFE2E8F0)
+                                )
+                            ) {
+                                Text(
+                                    text = "Telepon",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = if (isContactExpanded) Color(0xFF005FAF) else Color(0xFF0F172A),
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(androidx.compose.foundation.shape.CircleShape)
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = ripple(bounded = false, radius = 22.dp, color = Color(0xFF005FAF)),
+                                        onClick = {
+                                            if (contactPhoneNumbers.isEmpty()) {
+                                                android.widget.Toast.makeText(context, "No HP tidak ditemukan", android.widget.Toast.LENGTH_LONG).show()
+                                            } else {
+                                                showPrintMenu = false
+                                                isContactExpanded = !isContactExpanded
+                                            }
+                                        }
+                                    )
+                                    .testTag("detail_contact_button"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = if (isContactExpanded) Color(0xFF005FAF) else Color.White,
+                                    shadowElevation = 5.dp,
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (isContactExpanded) Color(0xFF005FAF) else Color(0xFFE2E8F0)
+                                    ),
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = "Hubungi Nasabah",
+                                            tint = if (isContactExpanded) Color.White else Color(0xFF005FAF),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Downward-expanding floating phone number pills directly below the Telepon button
+                        AnimatedVisibility(
+                            visible = isContactExpanded,
+                            enter = expandVertically(
+                                expandFrom = Alignment.Top,
+                                animationSpec = spring(
+                                    dampingRatio = 0.78f,
+                                    stiffness = 420f
+                                )
+                            ) + fadeIn(animationSpec = tween(durationMillis = 180)) + scaleIn(
+                                initialScale = 0.90f,
+                                animationSpec = spring(dampingRatio = 0.78f, stiffness = 420f)
+                            ),
+                            exit = shrinkVertically(
+                                shrinkTowards = Alignment.Top,
+                                animationSpec = spring(
+                                    dampingRatio = 0.90f,
+                                    stiffness = 500f
+                                )
+                            ) + fadeOut(animationSpec = tween(durationMillis = 130)) + scaleOut(
+                                targetScale = 0.92f,
+                                animationSpec = tween(durationMillis = 130)
+                            )
+                        ) {
                             Column(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = 340.dp)
-                                    .verticalScroll(rememberScrollState()),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    .widthIn(max = 315.dp)
+                                    .heightIn(max = 380.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(top = 6.dp, bottom = 2.dp)
+                                    .testTag("contact_dialog"),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 contactPhoneNumbers.forEachIndexed { idx, phone ->
                                     val formattedPhone = formatStringValueClean(phone)
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = Color(0xFFF8FAFC),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                        modifier = Modifier.fillMaxWidth()
+                                    Column(
+                                        horizontalAlignment = Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Column(
+                                        // Floating oval/lonjong nomor HP
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = Color.White,
+                                            shadowElevation = 7.dp,
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFBAE6FD)),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(14.dp),
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                .clickable(
+                                                    interactionSource = remember { MutableInteractionSource() },
+                                                    indication = null,
+                                                    onClick = {}
+                                                )
                                         ) {
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 8.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Box(
                                                     modifier = Modifier
-                                                        .size(38.dp)
+                                                        .size(32.dp)
                                                         .clip(androidx.compose.foundation.shape.CircleShape)
-                                                        .background(Color(0xFFE0F2FE)),
+                                                        .background(Color(0xFF005FAF).copy(alpha = 0.12f)),
                                                     contentAlignment = Alignment.Center
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Outlined.PhoneAndroid,
                                                         contentDescription = null,
                                                         tint = Color(0xFF005FAF),
-                                                        modifier = Modifier.size(19.dp)
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
-                                                Spacer(modifier = Modifier.width(10.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = "No HP ${idx + 1}",
                                                         style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 10.5.sp,
+                                                            fontSize = 10.sp,
                                                             fontWeight = FontWeight.SemiBold
                                                         ),
-                                                        color = Color(0xFF64748B)
+                                                        color = Color(0xFF0284C7)
                                                     )
                                                     Text(
                                                         text = formattedPhone,
                                                         style = MaterialTheme.typography.titleSmall.copy(
-                                                            fontSize = 14.5.sp,
+                                                            fontSize = 13.5.sp,
                                                             fontWeight = FontWeight.ExtraBold
                                                         ),
                                                         color = Color(0xFF0F172A),
@@ -6769,120 +6966,118 @@ fun DashboardScreen(
                                                         android.widget.Toast.makeText(context, "No HP ${idx + 1} disalin!", android.widget.Toast.LENGTH_SHORT).show()
                                                     },
                                                     modifier = Modifier
-                                                        .size(48.dp)
+                                                        .size(44.dp)
                                                         .testTag("contact_copy_button_$idx")
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.ContentCopy,
                                                         contentDescription = "Salin $formattedPhone",
                                                         tint = Color(0xFF005FAF),
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                            ) {
-                                                androidx.compose.material3.OutlinedButton(
-                                                    onClick = {
-                                                        showContactMethodDialog = false
-                                                        sendWhatsAppMessage(
-                                                            context = context,
-                                                            targetHp = phone,
-                                                            customer = customer.copy(alamat = resolvedAddress),
-                                                            formatter = formatter,
-                                                            loggedInDetails = loggedInDetails,
-                                                            overrideTotalTunggakan = overrideTunggakanForContact,
-                                                            customTemplate = templateWaDetailDebitur
-                                                        )
-                                                    },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    colors = ButtonDefaults.outlinedButtonColors(
-                                                        containerColor = Color(0xFFECFDF5),
-                                                        contentColor = Color(0xFF15803D)
-                                                    ),
-                                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC)),
-                                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(48.dp)
-                                                        .testTag("contact_wa_button_$idx")
-                                                ) {
-                                                    Icon(
-                                                        painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_whatsapp),
-                                                        contentDescription = null,
-                                                        tint = Color.Unspecified,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = "WhatsApp",
-                                                        style = MaterialTheme.typography.labelLarge.copy(
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        maxLines = 1
-                                                    )
-                                                }
-
-                                                androidx.compose.material3.Button(
-                                                    onClick = {
-                                                        showContactMethodDialog = false
-                                                        val cleanDial = phone.replace(Regex("[^0-9+]"), "")
-                                                        val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanDial"))
-                                                        try {
-                                                            context.startActivity(dialIntent)
-                                                        } catch (_: Exception) {
-                                                            android.widget.Toast.makeText(context, "Tidak dapat membuka aplikasi telepon", android.widget.Toast.LENGTH_SHORT).show()
-                                                        }
-                                                    },
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = Color(0xFF005FAF),
-                                                        contentColor = Color.White
-                                                    ),
-                                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .height(48.dp)
-                                                        .testTag("contact_call_button_$idx")
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Call,
-                                                        contentDescription = null,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = "Telepon",
-                                                        style = MaterialTheme.typography.labelLarge.copy(
-                                                            fontSize = 13.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        maxLines = 1
+                                                        modifier = Modifier.size(16.dp)
                                                     )
                                                 }
                                             }
                                         }
+
+                                        // Floating horizontal capsule buttons: Kirim Pesan & Telepon
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            androidx.compose.material3.Button(
+                                                onClick = {
+                                                    isContactExpanded = false
+                                                    isFabMenuExpanded = false
+                                                    sendWhatsAppMessage(
+                                                        context = context,
+                                                        targetHp = phone,
+                                                        customer = customer.copy(alamat = resolvedAddress),
+                                                        formatter = formatter,
+                                                        loggedInDetails = loggedInDetails,
+                                                        overrideTotalTunggakan = overrideTunggakanForContact,
+                                                        customTemplate = templateWaDetailDebitur
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFFECFDF5),
+                                                    contentColor = Color(0xFF15803D)
+                                                ),
+                                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF86EFAC)),
+                                                elevation = ButtonDefaults.buttonElevation(
+                                                    defaultElevation = 6.dp,
+                                                    pressedElevation = 8.dp
+                                                ),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("contact_wa_button_$idx")
+                                            ) {
+                                                Icon(
+                                                    painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.ic_whatsapp),
+                                                    contentDescription = null,
+                                                    tint = Color.Unspecified,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Kirim Pesan",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+
+                                            androidx.compose.material3.Button(
+                                                onClick = {
+                                                    isContactExpanded = false
+                                                    isFabMenuExpanded = false
+                                                    val cleanDial = phone.replace(Regex("[^0-9+]"), "")
+                                                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanDial"))
+                                                    try {
+                                                        context.startActivity(dialIntent)
+                                                    } catch (_: Exception) {
+                                                        android.widget.Toast.makeText(context, "Tidak dapat membuka aplikasi telepon", android.widget.Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(50),
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = Color(0xFF005FAF),
+                                                    contentColor = Color.White
+                                                ),
+                                                elevation = ButtonDefaults.buttonElevation(
+                                                    defaultElevation = 6.dp,
+                                                    pressedElevation = 8.dp
+                                                ),
+                                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(48.dp)
+                                                    .testTag("contact_call_button_$idx")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Call,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Telepon",
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    ),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
-                            }
-
-                            androidx.compose.material3.OutlinedButton(
-                                onClick = { showContactMethodDialog = false },
-                                shape = RoundedCornerShape(50),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF475569)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                            ) {
-                                Text(
-                                    text = "Tutup",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                                )
                             }
                         }
                     }
@@ -8352,86 +8547,158 @@ fun DashboardScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     
                     // 3. Sidebar Footer (Settings Buttons)
-                    Row(
+                    val savedMasterUrl by viewModel.masterLinkUrl.collectAsState()
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
                             .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Online URL Button
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .background(
-                                    if (!isOfflineModeEnabled) MaterialTheme.colorScheme.primaryContainer 
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), 
-                                    shape = RoundedCornerShape(8.dp)
-                                )
-                                .clickable {
-                                    showSettingsDialog = true
-                                }
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Wifi,
-                                contentDescription = "Online URL",
-                                tint = if (!isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column {
-                                Text(
-                                    text = "Online URL",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (!isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            // Online URL Button
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (!isOfflineModeEnabled) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        showSettingsDialog = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Start
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Wifi,
+                                    contentDescription = "Online URL",
+                                    tint = if (!isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Text(
-                                    text = "Masukan Link spreadsheet",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
-                                    color = (if (!isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.8f)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = "Online URL",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (!isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Masukan Link spreadsheet",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                                        color = (if (!isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.8f)
+                                    )
+                                }
+                            }
+
+                            // Mode Offline Button
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isOfflineModeEnabled) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .clickable {
+                                        showOfflineDialog = true
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Start
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SdCard,
+                                    contentDescription = "Mode Offline",
+                                    tint = if (isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column {
+                                    Text(
+                                        text = "Mode Offline",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Pilih file dari penyimpanan",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                                        color = (if (isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.8f)
+                                    )
+                                }
                             }
                         }
 
-                        // Mode Offline Button
+                        // Master Link Button (directly below Mode Offline)
                         Row(
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(
-                                    if (isOfflineModeEnabled) MaterialTheme.colorScheme.primaryContainer 
-                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), 
+                                    if (savedMasterUrl.isNotBlank()) Color(0xFFEBF4FF)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (savedMasterUrl.isNotBlank()) Color(0xFF93C5FD) else Color(0xFFCBD5E1).copy(alpha = 0.6f),
                                     shape = RoundedCornerShape(8.dp)
                                 )
                                 .clickable {
-                                    showOfflineDialog = true
+                                    showMasterLinkDialog = true
                                 }
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .testTag("sidebar_master_link_button"),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Start
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                                    contentDescription = "Master Link",
+                                    tint = Color(0xFF005FAF),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "Master Link",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF00386B)
+                                    )
+                                    Text(
+                                        text = if (savedMasterUrl.isNotBlank()) {
+                                            "1 Link Master tersimpan • Isi otomatis semua kolom"
+                                        } else {
+                                            "Masukan 1 link untuk isi semua kolom link"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                                        color = Color(0xFF475569),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                             Icon(
-                                imageVector = Icons.Default.SdCard,
-                                contentDescription = "Mode Offline",
-                                tint = if (isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = Color(0xFF005FAF),
                                 modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Column {
-                                Text(
-                                    text = "Mode Offline",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Pilih file dari penyimpanan",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
-                                    color = (if (isOfflineModeEnabled) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.8f)
-                                )
-                            }
                         }
                     }
                 }
@@ -9215,6 +9482,13 @@ fun DashboardScreen(
         )
     }
 
+    if (showMasterLinkDialog) {
+        MasterLinkDialog(
+            viewModel = viewModel,
+            onDismiss = { showMasterLinkDialog = false }
+        )
+    }
+
     if (showUpdateDialog) {
         when (val state = appUpdateState) {
             is AppUpdateState.UpdateAvailable -> {
@@ -9687,6 +9961,11 @@ fun TabsHeader(
     val selectedIndex = tabs.indexOf(selectedMenu).coerceAtLeast(0)
     val density = LocalDensity.current
     val tabBounds = remember(tabs) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    var rowHeightPx by remember { mutableIntStateOf(0) }
+    val offsetXAnim = remember { Animatable(0f) }
+    val widthAnim = remember { Animatable(0f) }
+    var hasInitializedIndicator by remember { mutableStateOf(false) }
+
     val activeAccentColor by animateColorAsState(
         targetValue = when (selectedMenu) {
             "EKSTRAKOMP" -> Color(0xFFD32F2F)
@@ -9694,9 +9973,27 @@ fun TabsHeader(
             "INTRAKOMP" -> Color(0xFF005FAF)
             else -> Color(0xFF0F172A)
         },
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "uiarc_tabs_accent"
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "uiarc_segmented_accent"
     )
+
+    val activeBounds = tabBounds[selectedIndex]
+    LaunchedEffect(selectedIndex, activeBounds) {
+        val target = activeBounds ?: return@LaunchedEffect
+        val (targetX, targetW) = target
+        if (!hasInitializedIndicator) {
+            offsetXAnim.snapTo(targetX)
+            widthAnim.snapTo(targetW)
+            hasInitializedIndicator = true
+        } else {
+            val cellSpring = spring<Float>(
+                dampingRatio = 0.86f,
+                stiffness = 460f
+            )
+            launch { offsetXAnim.animateTo(targetX, animationSpec = cellSpring) }
+            launch { widthAnim.animateTo(targetW, animationSpec = cellSpring) }
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -9704,135 +10001,116 @@ fun TabsHeader(
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        BoxWithConstraints(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFFF1F5F9))
+                .background(Color(0xFFE2E8F0).copy(alpha = 0.72f))
                 .border(
                     width = 1.dp,
-                    color = Color(0xFFE2E8F0),
+                    color = Color(0xFFCBD5E1).copy(alpha = 0.8f),
                     shape = RoundedCornerShape(14.dp)
                 )
                 .padding(4.dp)
         ) {
-            val tabCount = tabs.size.coerceAtLeast(1)
-            val fallbackWidthPx = with(density) { (maxWidth / tabCount).toPx() }
-            val activeBounds = tabBounds[selectedIndex]
-            val targetOffsetPx = activeBounds?.first ?: (fallbackWidthPx * selectedIndex)
-            val targetWidthPx = activeBounds?.second ?: fallbackWidthPx
-
-            val indicatorOffsetPx by animateFloatAsState(
-                targetValue = targetOffsetPx,
-                animationSpec = spring(
-                    dampingRatio = 0.85f,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "uiarc_tab_indicator_x"
-            )
-            val indicatorWidthPx by animateFloatAsState(
-                targetValue = targetWidthPx,
-                animationSpec = spring(
-                    dampingRatio = 0.85f,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "uiarc_tab_indicator_w"
-            )
-            val indicatorWidthDp = with(density) { indicatorWidthPx.toDp() }
-
-            Box(modifier = Modifier.fillMaxWidth()) {
-                // UI Arc Tabs style gliding trigger indicator pill + slim bottom accent hairline
+            // Sliding white segmented box ("kotak pada tulisan")
+            if (hasInitializedIndicator && rowHeightPx > 0 && widthAnim.value > 0f) {
+                val boxWidthDp = with(density) { widthAnim.value.toDp() }
+                val boxHeightDp = with(density) { rowHeightPx.toDp() }
                 Box(
                     modifier = Modifier
-                        .graphicsLayer {
-                            translationX = indicatorOffsetPx
-                        }
-                        .width(indicatorWidthDp)
-                        .matchParentSize()
-                        .shadow(elevation = 2.dp, shape = RoundedCornerShape(10.dp), clip = false)
+                        .offset { IntOffset(offsetXAnim.value.roundToInt(), 0) }
+                        .width(boxWidthDp)
+                        .height(boxHeightDp)
+                        .shadow(
+                            elevation = 3.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            ambientColor = Color.Black.copy(alpha = 0.08f),
+                            spotColor = Color.Black.copy(alpha = 0.12f),
+                            clip = false
+                        )
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White)
                         .border(
-                            width = 0.8.dp,
-                            color = activeAccentColor.copy(alpha = 0.16f),
+                            width = 0.9.dp,
+                            color = activeAccentColor.copy(alpha = 0.2f),
                             shape = RoundedCornerShape(10.dp)
                         )
-                ) {
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        rowHeightPx = coords.size.height
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { idx, tab ->
+                    val active = selectedMenu == tab
+                    val interactionSource = remember { MutableInteractionSource() }
+                    val isPressed by interactionSource.collectIsPressedAsState()
+                    val pressScale by animateFloatAsState(
+                        targetValue = if (isPressed) 0.96f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = 0.8f,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "uiarc_segmented_press_$tab"
+                    )
+                    val targetTabTextColor = when {
+                        active && tab == "EKSTRAKOMP" -> Color(0xFFD32F2F)
+                        active && tab == "SIMPANAN" -> Color(0xFF00796B)
+                        active && tab == "INTRAKOMP" -> Color(0xFF005FAF)
+                        active -> Color(0xFF0F172A)
+                        else -> Color(0xFF475569)
+                    }
+                    val textCol by animateColorAsState(
+                        targetValue = targetTabTextColor,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "uiarc_segmented_text_color_$tab"
+                    )
+
                     Box(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 2.dp)
-                            .width(24.dp)
-                            .height(2.5.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(activeAccentColor)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    tabs.forEachIndexed { idx, tab ->
-                        val active = selectedMenu == tab
-                        val interactionSource = remember { MutableInteractionSource() }
-                        val isPressed by interactionSource.collectIsPressedAsState()
-                        val pressScale by animateFloatAsState(
-                            targetValue = if (isPressed) 0.96f else 1f,
-                            animationSpec = spring(
-                                dampingRatio = 0.78f,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "uiarc_tab_press_$tab"
-                        )
-                        val targetTabTextColor = when {
-                            active && tab == "EKSTRAKOMP" -> Color(0xFFD32F2F)
-                            active && tab == "SIMPANAN" -> Color(0xFF00796B)
-                            active && tab == "INTRAKOMP" -> Color(0xFF005FAF)
-                            active -> Color(0xFF0F172A)
-                            else -> Color(0xFF64748B)
-                        }
-                        val textCol by animateColorAsState(
-                            targetValue = targetTabTextColor,
-                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                            label = "uiarc_tab_text_color_$tab"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .onGloballyPositioned { coords ->
-                                    tabBounds[idx] = coords.positionInParent().x to coords.size.width.toFloat()
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 36.dp)
+                            .onGloballyPositioned { coords ->
+                                val newBounds = coords.positionInParent().x to coords.size.width.toFloat()
+                                if (tabBounds[idx] != newBounds) {
+                                    tabBounds[idx] = newBounds
                                 }
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable(
-                                    interactionSource = interactionSource,
-                                    indication = LocalIndication.current,
-                                    onClick = { onMenuSelect(tab) }
-                                )
-                                .padding(top = 7.dp, bottom = 9.dp, start = 4.dp, end = 4.dp)
-                                .graphicsLayer {
-                                    scaleX = pressScale
-                                    scaleY = pressScale
-                                }
-                                .testTag("tab_$tab"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = when (tab) {
-                                    "INTRAKOMP" -> "Intrakomp"
-                                    "EKSTRAKOMP" -> "Ekstrakomp"
-                                    "KELOLAAN" -> "Kelolaan"
-                                    "KUNJUNGAN" -> "Kunjungan"
-                                    else -> "Simpanan"
-                                },
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 11.5.sp,
-                                color = textCol,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            }
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(
+                                interactionSource = interactionSource,
+                                indication = LocalIndication.current,
+                                onClick = { onMenuSelect(tab) }
                             )
-                        }
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                            .graphicsLayer {
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }
+                            .testTag("tab_$tab"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = when (tab) {
+                                "INTRAKOMP" -> "Intrakomp"
+                                "EKSTRAKOMP" -> "Ekstrakomp"
+                                "KELOLAAN" -> "Kelolaan"
+                                "KUNJUNGAN" -> "Kunjungan"
+                                else -> "Simpanan"
+                            },
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 12.sp,
+                            letterSpacing = (-0.1).sp,
+                            color = textCol,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
@@ -13890,6 +14168,110 @@ fun AnimatedCopyIconButton(
                 modifier = Modifier.size(12.dp),
                 tint = iconTint
             )
+        }
+    }
+}
+
+@Composable
+fun ActionSwapKunjunganIconButton(
+    isChecked: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    checkedTint: Color = Color(0xFFFFD54F),
+    uncheckedTint: Color = Color.White,
+    rippleColor: Color = Color.White,
+    iconSize: Dp = 24.dp
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    var hasToggled by remember { mutableStateOf(false) }
+    val swapPulse = remember { Animatable(1f) }
+
+    LaunchedEffect(isChecked) {
+        if (hasToggled) {
+            swapPulse.snapTo(0.86f)
+            swapPulse.animateTo(
+                targetValue = 1.12f,
+                animationSpec = spring(
+                    dampingRatio = 0.5f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            swapPulse.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.72f,
+                    stiffness = Spring.StiffnessMediumLow
+                )
+            )
+        }
+    }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.88f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.58f,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "action_swap_icon_press_scale"
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (isChecked) checkedTint else uncheckedTint,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "action_swap_icon_tint"
+    )
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                val combinedScale = pressScale * swapPulse.value
+                scaleX = combinedScale
+                scaleY = combinedScale
+            }
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = ripple(bounded = false, radius = 22.dp, color = rippleColor)
+            ) {
+                hasToggled = true
+                onClick()
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(iconSize)
+                .clipToBounds(),
+            contentAlignment = Alignment.Center
+        ) {
+            AnimatedContent(
+                targetState = isChecked,
+                transitionSpec = {
+                    val enteringUp = targetState
+                    val enterSpec = tween<IntOffset>(durationMillis = 240, easing = FastOutSlowInEasing)
+                    val exitSpec = tween<IntOffset>(durationMillis = 190, easing = FastOutSlowInEasing)
+                    (slideInVertically(animationSpec = enterSpec) { height ->
+                        if (enteringUp) height else -height
+                    } + scaleIn(
+                        initialScale = 0.65f,
+                        animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium)
+                    ) + fadeIn(animationSpec = tween(200))) togetherWith
+                        (slideOutVertically(animationSpec = exitSpec) { height ->
+                            if (enteringUp) -height else height
+                        } + scaleOut(
+                            targetScale = 0.65f,
+                            animationSpec = tween(160)
+                        ) + fadeOut(animationSpec = tween(150))) using SizeTransform(clip = false)
+                },
+                label = "action_swap_kunjungan_top_icon"
+            ) { checked ->
+                Icon(
+                    imageVector = if (checked) Icons.Default.BookmarkAdded else Icons.Default.BookmarkAdd,
+                    contentDescription = if (checked) "Hapus dari daftar kunjungan" else "Tambah ke daftar kunjungan",
+                    tint = iconTint,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
         }
     }
 }

@@ -218,6 +218,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         MutableStateFlow(sharedPrefs.getString("lw321_all_$month", "") ?: "")
     }
 
+    // Master Link (1-Link 3-column config sheet)
+    val masterLinkUrl = MutableStateFlow(sharedPrefs.getString("master_link_url", "") ?: "")
+    val isApplyingMasterLink = MutableStateFlow(false)
+    val masterLinkStatusMessage = MutableStateFlow<Pair<Boolean, String>?>(null)
+
     // 5 Bottom Nav Menus: "BERANDA", "KELOLAAN", "MONITORING", "DASHBOARD", "SETTING" (plus "RENCANA" sub-route from Beranda)
     val selectedBottomNav = MutableStateFlow(
         sharedPrefs.getString("last_selected_bottom_nav", "BERANDA")?.let {
@@ -696,6 +701,105 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             publishMonthlyKolekHistory()
             viewModelScope.launch(Dispatchers.IO) {
                 repository.clearMonthlyHistory(month)
+            }
+        }
+    }
+
+    fun saveMasterLinkUrl(url: String) {
+        val trimmed = url.trim()
+        masterLinkUrl.value = trimmed
+        sharedPrefs.edit().putString("master_link_url", trimmed).apply()
+    }
+
+    fun clearMasterLinkStatus() {
+        masterLinkStatusMessage.value = null
+    }
+
+    private fun getCurrentLinkValue(normalizedKey: String): String {
+        if (normalizedKey.startsWith("lw321_all_")) {
+            val month = normalizedKey.removePrefix("lw321_all_").toIntOrNull()
+            return if (month != null) lw321AllUrls[month]?.value.orEmpty() else ""
+        }
+        return when (normalizedKey) {
+            "url_1" -> url1.value
+            "url_2" -> url2.value
+            "url_3" -> url3.value
+            "url_4" -> url4.value
+            "e_url_1" -> eUrl1.value
+            "e_url_2" -> eUrl2.value
+            "k_url_1" -> kUrl1.value
+            "di319_url" -> di319Url.value
+            "lw325_daily_url" -> lw325DailyUrl.value
+            "collection_report_url" -> collectionReportUrl.value
+            else -> ""
+        }
+    }
+
+    fun applyMasterLinksFromUrl(
+        rawUrl: String,
+        overwriteExisting: Boolean = true,
+        syncAfterApply: Boolean = false
+    ) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isBlank()) {
+            masterLinkStatusMessage.value = false to "Harap masukkan link Master Spreadsheet terlebih dahulu."
+            return
+        }
+        saveMasterLinkUrl(trimmed)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            isApplyingMasterLink.value = true
+            masterLinkStatusMessage.value = null
+            try {
+                val csv = SpreadsheetService.downloadSpreadsheetCsv(trimmed)
+                if (csv.isBlank()) {
+                    masterLinkStatusMessage.value = false to "Gagal mengunduh Master Sheet. Pastikan link Google Sheets valid dan aksesnya 'Siapa saja yang memiliki link (Viewer)'."
+                    return@launch
+                }
+
+                val entries = SpreadsheetService.parseMasterLinksCsv(csv)
+                if (entries.isEmpty()) {
+                    masterLinkStatusMessage.value = false to "Format 3 kolom (key, nama, url) tidak terbaca atau belum ada URL valid di Master Sheet."
+                    return@launch
+                }
+
+                var updatedCount = 0
+                var skippedExistingCount = 0
+
+                entries.forEach { entry ->
+                    val current = getCurrentLinkValue(entry.key)
+                    if (!overwriteExisting && current.isNotBlank()) {
+                        skippedExistingCount++
+                        return@forEach
+                    }
+                    if (entry.key.startsWith("lw321_all_")) {
+                        val month = entry.key.removePrefix("lw321_all_").toIntOrNull()
+                        if (month != null && month in 1..24) {
+                            saveLw321AllLink(month, entry.url)
+                            updatedCount++
+                        }
+                    } else {
+                        saveLink(entry.key, entry.url)
+                        updatedCount++
+                    }
+                }
+
+                val msg = buildString {
+                    append("$updatedCount kolom link berhasil diisi dari Master Sheet")
+                    if (skippedExistingCount > 0) {
+                        append(" ($skippedExistingCount kolom yang sudah terisi dipertahankan)")
+                    }
+                    append(".")
+                }
+                masterLinkStatusMessage.value = true to msg
+
+                if (syncAfterApply && updatedCount > 0 && !isOfflineModeEnabled.value) {
+                    refreshSpreadsheetData(force = true)
+                }
+            } catch (e: Exception) {
+                masterLinkStatusMessage.value = false to "Terjadi kesalahan saat membaca Master Link: ${e.message ?: "Unknown error"}"
+            } finally {
+                isApplyingMasterLink.value = false
             }
         }
     }
