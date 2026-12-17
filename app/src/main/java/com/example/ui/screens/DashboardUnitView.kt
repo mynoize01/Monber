@@ -2085,34 +2085,63 @@ fun DashboardUnitView(
     }
 }
 
+private val DASHBOARD_MANTRI_PREFIX_REGEX = Regex("^(?i)(pn|ao|petugas|pic)\\s*[-/:]*\\s*")
+private val DASHBOARD_MANTRI_LEADING_NUM_REGEX = Regex("^[0-9\\s-/.]+\\s*")
+private val DASHBOARD_MANTRI_PARENS_REGEX = Regex("\\([0-9\\s-]+\\)")
+private val DASHBOARD_MANTRI_BRACKETS_REGEX = Regex("\\[[0-9\\s-]+\\]")
+private val DASHBOARD_MANTRI_LEADING_NON_ALPHA_REGEX = Regex("^[^a-zA-Z]+")
+private val dashboardMantriNameCache = java.util.concurrent.ConcurrentHashMap<String, String>(512)
+
 /**
  * Pembersih nama mantri pengelola agar tidak menampilkan No PN di depannya.
  */
 fun cleanMantriNameOnly(raw: String): String {
     if (raw.isBlank() || raw.equals("SEMUA", ignoreCase = true)) return raw
+    dashboardMantriNameCache[raw]?.let { return it }
     var name = raw.trim()
-    if (name.equals("Blank PN", ignoreCase = true) || name.equals("TANPA NAMA", ignoreCase = true)) {
-        return "Blank PN"
-    }
-    name = name.replace(Regex("^(?i)(pn|ao|petugas|pic)\\s*[-/:]*\\s*"), "")
-    if (name.contains("-")) {
-        val parts = name.split("-").map { it.trim() }
-        val textPart = parts.firstOrNull { part ->
-            part.any { it.isLetter() } && !part.all { it.isDigit() || it.isWhitespace() }
-        } ?: parts.lastOrNull { part -> part.any { it.isLetter() } }
-        if (!textPart.isNullOrBlank()) {
-            name = textPart
-        }
-    }
-    name = name.replace(Regex("^[0-9\\s-/.]+\\s*"), "")
-    name = name.replace(Regex("\\([0-9\\s-]+\\)"), "")
-    name = name.replace(Regex("\\[[0-9\\s-]+\\]"), "")
-    name = name.replace(Regex("^[^a-zA-Z]+"), "").trim()
-    return if (name.isBlank() || name.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) || name.equals("MIKRO", ignoreCase = true) || name.equals("BLANK PN", ignoreCase = true)) {
+    val result = if (name.equals("Blank PN", ignoreCase = true) || name.equals("TANPA NAMA", ignoreCase = true)) {
         "Blank PN"
     } else {
-        name.uppercase()
+        name = name.replace(DASHBOARD_MANTRI_PREFIX_REGEX, "")
+        if (name.contains("-")) {
+            val parts = name.split("-")
+            var firstText: String? = null
+            var lastText: String? = null
+            for (rawPart in parts) {
+                val part = rawPart.trim()
+                var hasLetter = false
+                var onlyDigitOrWs = true
+                for (ch in part) {
+                    if (ch.isLetter()) hasLetter = true
+                    if (!ch.isDigit() && !ch.isWhitespace()) onlyDigitOrWs = false
+                }
+                if (hasLetter) {
+                    lastText = part
+                    if (firstText == null && !onlyDigitOrWs) {
+                        firstText = part
+                    }
+                }
+            }
+            val textPart = firstText ?: lastText
+            if (!textPart.isNullOrBlank()) {
+                name = textPart
+            }
+        }
+        name = name.replace(DASHBOARD_MANTRI_LEADING_NUM_REGEX, "")
+        name = name.replace(DASHBOARD_MANTRI_PARENS_REGEX, "")
+        name = name.replace(DASHBOARD_MANTRI_BRACKETS_REGEX, "")
+        name = name.replace(DASHBOARD_MANTRI_LEADING_NON_ALPHA_REGEX, "").trim()
+        if (name.isBlank() || name.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) || name.equals("MIKRO", ignoreCase = true) || name.equals("BLANK PN", ignoreCase = true)) {
+            "Blank PN"
+        } else {
+            name.uppercase()
+        }
     }
+    if (dashboardMantriNameCache.size > 2000) {
+        dashboardMantriNameCache.clear()
+    }
+    dashboardMantriNameCache.putIfAbsent(raw, result)
+    return result
 }
 
 fun extractMonthAndYear(dateStr: String): Pair<String, String> {

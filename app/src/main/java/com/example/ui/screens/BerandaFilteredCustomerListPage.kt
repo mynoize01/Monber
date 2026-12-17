@@ -190,6 +190,12 @@ private enum class PipelineSegmenFilter(val key: String, val label: String) {
     LUPUS("lupus", "Lupus")
 }
 
+private enum class PipelineTenorFilter(val key: String, val label: String) {
+    SEMUA("semua", "Semua Tenor"),
+    UNDER_6("under_6", "< 6 Bln"),
+    HALF_TENOR("half_tenor", "1/2 Jangka Waktu")
+}
+
 private data class ProcessedBerandaCustomerList(
     val categoryCount: Int = 0,
     val filteredCustomers: List<CustomerEntity> = emptyList(),
@@ -222,6 +228,9 @@ fun BerandaFilteredCustomerListPage(
     var searchQuery by remember(request.filterType, request.filterValue, request.scopeLabel) { mutableStateOf("") }
     var pipelineSegmenFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
         mutableStateOf(PipelineSegmenFilter.SEMUA)
+    }
+    var pipelineTenorFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
+        mutableStateOf(PipelineTenorFilter.SEMUA)
     }
     var sortOption by remember(request.filterType, request.filterValue, request.scopeLabel) {
         mutableStateOf(
@@ -284,7 +293,7 @@ fun BerandaFilteredCustomerListPage(
             }
             BerandaListFilterType.SEGMEN -> "Daftar Nasabah Segmen"
             BerandaListFilterType.REALISASI -> "Daftar Debitur Realisasi Kredit"
-            BerandaListFilterType.PIPELINE -> "Kolek Akhir Bln Lancar • Top-Up & Lupus"
+            BerandaListFilterType.PIPELINE -> "Kolek Lancar • <6 Bln, 1/2 Jangka Waktu & Lupus"
             BerandaListFilterType.TUSIM -> "Tunggakan dengan Saldo Tabungan > Rp 25.000"
             BerandaListFilterType.TUCIL -> "Nominal Tunggakan di Bawah Rp 100.000"
             BerandaListFilterType.TUNGGAKAN_UNDER_6 -> "Pinjaman Usia < 6 Bulan yang Menunggak"
@@ -302,11 +311,12 @@ fun BerandaFilteredCustomerListPage(
         mutableStateOf(true)
     }
 
-    LaunchedEffect(request, searchQuery, sortOption, pipelineSegmenFilter) {
+    LaunchedEffect(request, searchQuery, sortOption, pipelineSegmenFilter, pipelineTenorFilter) {
         isProcessing = processedState.filteredCustomers.isEmpty() && processedState.categoryCount == 0
         val result = withContext(Dispatchers.Default) {
+            val nowDate = LocalDate.now()
             val targetValueUpper = request.filterValue.trim().uppercase()
-            val categoryMatched = when (request.filterType) {
+            val segmentMatched = when (request.filterType) {
                 BerandaListFilterType.KUALITAS -> request.customers.filter { cust ->
                     val k = cust.kolek.trim().uppercase()
                     when (targetValueUpper) {
@@ -353,6 +363,34 @@ fun BerandaFilteredCustomerListPage(
                 }
             }
 
+            val categoryMatched = if (
+                isPipeline &&
+                pipelineTenorFilter != PipelineTenorFilter.SEMUA &&
+                pipelineSegmenFilter != PipelineSegmenFilter.KUR &&
+                pipelineSegmenFilter != PipelineSegmenFilter.LUPUS
+            ) {
+                segmentMatched.filter { cust ->
+                    if (containsCustomerInKeySet(request.pipelineLupusKeys, cust)) return@filter false
+                    val seg = cust.segmen.trim().uppercase()
+                    val isKur = seg.contains("KUR") && !seg.contains("KUPRA")
+                    val elapsedMonths = DateTenorUtils.monthsElapsedSince(cust.tglReal, nowDate)
+                    val effTenor = DateTenorUtils.effectiveTenor(cust.tenor, cust.tglReal, cust.tglLunas)
+                    val rawRem = DateTenorUtils.monthsRemainingUntil(cust.tglLunas, nowDate)
+                    val remMonths = rawRem ?: if (elapsedMonths != null && effTenor != null) {
+                        (effTenor - elapsedMonths).coerceAtLeast(0)
+                    } else null
+                    val hasHalfTenor = elapsedMonths != null && effTenor != null &&
+                        effTenor > 0 && (elapsedMonths * 2 >= effTenor)
+                    when (pipelineTenorFilter) {
+                        PipelineTenorFilter.SEMUA -> true
+                        PipelineTenorFilter.UNDER_6 -> remMonths != null && remMonths in 0..5
+                        PipelineTenorFilter.HALF_TENOR -> !isKur && hasHalfTenor
+                    }
+                }
+            } else {
+                segmentMatched
+            }
+
             val q = searchQuery.trim()
             val filtered = if (q.isEmpty()) {
                 categoryMatched
@@ -368,7 +406,6 @@ fun BerandaFilteredCustomerListPage(
                 }
             }
 
-            val nowDate = LocalDate.now()
             val sorted = when (sortOption) {
                 BerandaListSortOption.SALDO_DESC -> filtered.sortedWith(
                     compareByDescending<CustomerEntity> { lookupDoubleByCustomer(request.savingsSaldoByKey, it) ?: 0.0 }
@@ -428,7 +465,7 @@ fun BerandaFilteredCustomerListPage(
 
     val listState = rememberLazyListState()
     val paginationResetKey = Triple(
-        "${request.filterType}_${request.filterValue}_${request.scopeLabel}_${pipelineSegmenFilter.key}",
+        "${request.filterType}_${request.filterValue}_${request.scopeLabel}_${pipelineSegmenFilter.key}_${pipelineTenorFilter.key}",
         searchQuery.trim(),
         sortOption
     )
@@ -760,7 +797,12 @@ fun BerandaFilteredCustomerListPage(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(999.dp))
-                                    .clickable { pipelineSegmenFilter = segFilter }
+                                    .clickable {
+                                        pipelineSegmenFilter = segFilter
+                                        if (segFilter == PipelineSegmenFilter.KUR || segFilter == PipelineSegmenFilter.LUPUS) {
+                                            pipelineTenorFilter = PipelineTenorFilter.SEMUA
+                                        }
+                                    }
                                     .testTag("beranda_pipeline_segmen_${segFilter.key}"),
                                 shape = RoundedCornerShape(999.dp),
                                 color = chipBg,
@@ -773,6 +815,58 @@ fun BerandaFilteredCustomerListPage(
                                     color = chipTextColor,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    if (pipelineSegmenFilter != PipelineSegmenFilter.KUR && pipelineSegmenFilter != PipelineSegmenFilter.LUPUS) {
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            PipelineTenorFilter.entries.forEach { tenorFilter ->
+                                val selected = pipelineTenorFilter == tenorFilter
+                                val isHalfChip = tenorFilter == PipelineTenorFilter.HALF_TENOR
+                                val chipBg = when {
+                                    selected && isHalfChip -> Color(0xFF4338CA)
+                                    selected -> Color(0xFF0F766E)
+                                    isHalfChip -> Color(0xFFEEF2FF)
+                                    else -> Color.White
+                                }
+                                val chipBorder = when {
+                                    selected && isHalfChip -> Color(0xFF4338CA)
+                                    selected -> Color(0xFF0F766E)
+                                    isHalfChip -> Color(0xFFC7D2FE)
+                                    else -> Color(0xFFCBD5E1)
+                                }
+                                val chipText = when {
+                                    selected -> Color.White
+                                    isHalfChip -> Color(0xFF4338CA)
+                                    else -> Color(0xFF475569)
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { pipelineTenorFilter = tenorFilter }
+                                        .testTag("beranda_pipeline_tenor_${tenorFilter.key}"),
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = chipBg,
+                                    border = BorderStroke(1.dp, chipBorder)
+                                ) {
+                                    Text(
+                                        text = tenorFilter.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = chipText,
+                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1253,18 +1347,27 @@ private fun BerandaFilteredCustomerCard(
                             }
                         } else {
                             val nowDate = remember { LocalDate.now() }
-                            val remMonths = remember(customer.tglLunas, customer.tglReal, customer.tenor) {
+                            val rawRemMonths = remember(customer.tglLunas, nowDate) {
                                 DateTenorUtils.monthsRemainingUntil(customer.tglLunas, nowDate)
                             }
-                            val elapsedMonths = remember(customer.tglReal) {
+                            val elapsedMonths = remember(customer.tglReal, nowDate) {
                                 DateTenorUtils.monthsElapsedSince(customer.tglReal, nowDate)
                             }
                             val effTenor = remember(customer.tenor, customer.tglReal, customer.tglLunas) {
                                 DateTenorUtils.effectiveTenor(customer.tenor, customer.tglReal, customer.tglLunas)
                             }
+                            val remMonths = rawRemMonths ?: if (elapsedMonths != null && effTenor != null) {
+                                (effTenor - elapsedMonths).coerceAtLeast(0)
+                            } else null
+                            val hasHalfTenor = elapsedMonths != null && effTenor != null &&
+                                effTenor > 0 && (elapsedMonths * 2 >= effTenor)
+                            val isKurSeg = remember(customer.segmen) {
+                                val seg = customer.segmen.trim().uppercase()
+                                seg.contains("KUR") && !seg.contains("KUPRA")
+                            }
                             val remLabel = when (remMonths) {
                                 0 -> "JT Bln Ini"
-                                null -> "<6 Bln"
+                                null -> if (!isKurSeg && hasHalfTenor) "1/2 Jangka Waktu" else "<6 Bln"
                                 else -> "Sisa $remMonths Bln"
                             }
                             Surface(
@@ -1291,6 +1394,21 @@ private fun BerandaFilteredCustomerCard(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF1D4ED8),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            if (!isKurSeg && hasHalfTenor && remLabel != "1/2 Jangka Waktu") {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color(0xFFEEF2FF),
+                                    border = BorderStroke(0.8.dp, Color(0xFFC7D2FE))
+                                ) {
+                                    Text(
+                                        text = "1/2 Jangka Waktu",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF4338CA),
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }

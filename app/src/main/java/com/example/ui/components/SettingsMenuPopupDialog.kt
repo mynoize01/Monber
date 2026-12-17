@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -208,32 +209,101 @@ fun SettingsMenuPopupDialog(
                 .fillMaxSize()
                 .testTag("settings_menu_popup_dialog"),
             shape = RectangleShape,
-            color = Color.White,
+            color = Color(0xFFF3F6FB),
             shadowElevation = 0.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
+                    .imePadding()
             ) {
-                // Top Curved Layered Wave Header (dengan tombol kembali, tanpa logo bulat dan tanpa nama mantri / PN)
-                SettingsWaveProfileHeader(
-                    displayName = "",
-                    subtitle = "",
-                    onProfileClick = {},
-                    seamlessTopBlend = true,
-                    topInset = statusBarTopPadding,
-                    showProfileInfo = false,
-                    onBackClick = {
-                        if (currentPage != SettingsPopupPage.MENU) {
-                            currentPage = SettingsPopupPage.MENU
-                        } else {
-                            onDismiss()
+                // Top Gradient Header with Back Navigation (matching Input Link / SpreadsheetLinksPage)
+                val headerTitle = when (currentPage) {
+                    SettingsPopupPage.MENU -> "Menu Pengaturan"
+                    SettingsPopupPage.APP_PREFERENCES -> "Pengaturan Aplikasi"
+                    SettingsPopupPage.HELP_GUIDE -> "Bantuan & Panduan"
+                    SettingsPopupPage.ABOUT_MONBER -> "Tentang Monber"
+                }
+                val headerSubtitle = when (currentPage) {
+                    SettingsPopupPage.MENU -> if (loggedInPN.isNotBlank()) {
+                        "$displayName • $displaySubtitle"
+                    } else {
+                        "Navigasi, preferensi & informasi aplikasi"
+                    }
+                    SettingsPopupPage.APP_PREFERENCES -> "Kelola mode offline, Master Link & teks WA"
+                    SettingsPopupPage.HELP_GUIDE -> "Panduan singkat penggunaan fitur Monber"
+                    SettingsPopupPage.ABOUT_MONBER -> "Informasi versi, sinkronisasi & pembaruan"
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF003B73), Color(0xFF005FAF))
+                            ),
+                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                        )
+                        .padding(top = statusBarTopPadding + 6.dp, bottom = 16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 640.dp)
+                            .align(Alignment.Center)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                if (currentPage != SettingsPopupPage.MENU) {
+                                    currentPage = SettingsPopupPage.MENU
+                                } else {
+                                    onDismiss()
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("settings_popup_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = if (currentPage != SettingsPopupPage.MENU) {
+                                    "Kembali ke Menu"
+                                } else {
+                                    "Kembali ke Setting"
+                                },
+                                tint = Color.White
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = headerTitle,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = headerSubtitle,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
-                )
+                }
 
-                // Body Section (Main Menu or Sub-pages)
+                // Body Section (Main Menu or Sub-pages inside elevated white card matching Input Link)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -301,15 +371,12 @@ fun SettingsMenuPopupDialog(
                                     ),
                                     onPickOfflineFile = onPickOfflineFile,
                                     onOpenMasterLink = { showMasterLinkDialog = true },
-                                    onOpenEditWa = onOpenEditWa,
-                                    onBack = { currentPage = SettingsPopupPage.MENU }
+                                    onOpenEditWa = onOpenEditWa
                                 )
                             }
 
                             SettingsPopupPage.HELP_GUIDE -> {
-                                HelpGuideSubPage(
-                                    onBack = { currentPage = SettingsPopupPage.MENU }
-                                )
+                                HelpGuideSubPage()
                             }
 
                             SettingsPopupPage.ABOUT_MONBER -> {
@@ -320,31 +387,29 @@ fun SettingsMenuPopupDialog(
                                     appUpdateState = appUpdateState,
                                     notificationPermissionLauncher = notificationPermissionLauncher,
                                     installPermissionLauncher = installPermissionLauncher,
-                                    onMarkManualUpdateCheck = onMarkManualUpdateCheck,
-                                    onBack = { currentPage = SettingsPopupPage.MENU }
+                                    onMarkManualUpdateCheck = onMarkManualUpdateCheck
                                 )
                             }
                         }
                     }
                 }
 
-                // Bottom Soft-Red Pill Action Button ("Keluar" / "Tutup")
-                Box(
+                // Bottom Action Button ("Keluar" / "Tutup") aligned with Input Link card width
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 18.dp)
+                        .padding(horizontal = 16.dp)
+                        .padding(top = 4.dp, bottom = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val isSubPage = currentPage != SettingsPopupPage.MENU
-                    val bottomLabel = when {
-                        isSubPage -> "Tutup"
-                        loggedInPN.isNotBlank() -> "Keluar"
-                        else -> "Keluar"
-                    }
+                    val bottomLabel = if (isSubPage) "Tutup" else "Keluar"
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                            .widthIn(max = 640.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 if (!isSubPage && loggedInPN.isNotBlank()) {
                                     onConfirmLogoff()
@@ -353,13 +418,14 @@ fun SettingsMenuPopupDialog(
                                 }
                             }
                             .testTag("popup_menu_keluar_button"),
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFFDECEC)
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFFDECEC),
+                        border = BorderStroke(1.dp, Color(0xFFFECACA))
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -367,12 +433,12 @@ fun SettingsMenuPopupDialog(
                                 imageVector = Icons.AutoMirrored.Filled.ExitToApp,
                                 contentDescription = bottomLabel,
                                 tint = Color(0xFFD32F2F),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = bottomLabel,
-                                fontSize = 15.sp,
+                                fontSize = 14.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFFD32F2F)
                             )
@@ -607,53 +673,107 @@ private fun MainPopupMenuList(
 ) {
     Column(
         modifier = Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 16.dp)
+            .padding(top = 14.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        PopupMenuRowItem(
-            icon = Icons.Default.Home,
-            label = "Beranda",
-            isSelected = selectedBottomNav == "BERANDA" || selectedBottomNav == "RENCANA",
-            onClick = onSelectBeranda,
-            testTag = "popup_menu_beranda"
-        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 640.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            shadowElevation = 2.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = null,
+                        tint = Color(0xFF005FAF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Menu Pengaturan",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00386B)
+                    )
+                }
+                Text(
+                    text = "Pilih menu navigasi, preferensi, atau informasi aplikasi:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF535F70)
+                )
 
-        PopupMenuRowItem(
-            icon = Icons.Default.BarChart,
-            label = "Analitik",
-            badgeText = "Detail Unit",
-            isSelected = false,
-            onClick = onSelectAnalitik,
-            testTag = "popup_menu_analitik"
-        )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    PopupMenuRowItem(
+                        icon = Icons.Default.Home,
+                        label = "Beranda",
+                        subtitle = "Ringkasan portofolio & kualitas kredit",
+                        isSelected = selectedBottomNav == "BERANDA" || selectedBottomNav == "RENCANA",
+                        onClick = onSelectBeranda,
+                        testTag = "popup_menu_beranda"
+                    )
 
-        PopupMenuRowItem(
-            icon = Icons.Default.Settings,
-            label = "Pengaturan Aplikasi",
-            isSelected = selectedBottomNav == "SETTING",
-            onClick = onSelectAppPreferences,
-            testTag = "popup_menu_app_preferences"
-        )
+                    PopupMenuRowItem(
+                        icon = Icons.Default.BarChart,
+                        label = "Analitik",
+                        subtitle = "Grafik & performa unit kerja",
+                        badgeText = "Detail Unit",
+                        isSelected = false,
+                        onClick = onSelectAnalitik,
+                        testTag = "popup_menu_analitik"
+                    )
 
-        PopupMenuRowItem(
-            icon = Icons.AutoMirrored.Filled.Help,
-            label = "Bantuan & Panduan",
-            isSelected = false,
-            onClick = onSelectHelpGuide,
-            testTag = "popup_menu_bantuan"
-        )
+                    PopupMenuRowItem(
+                        icon = Icons.Default.Settings,
+                        label = "Pengaturan Aplikasi",
+                        subtitle = "Mode offline, Master Link & edit teks WA",
+                        isSelected = selectedBottomNav == "SETTING",
+                        showChevron = true,
+                        onClick = onSelectAppPreferences,
+                        testTag = "popup_menu_app_preferences"
+                    )
 
-        PopupMenuRowItem(
-            icon = Icons.Default.Info,
-            label = "Tentang Monber",
-            badgeText = if (hasAvailableUpdate) "Update" else null,
-            badgeIsAlert = hasAvailableUpdate,
-            isSelected = false,
-            onClick = onSelectAbout,
-            testTag = "popup_menu_tentang"
-        )
+                    PopupMenuRowItem(
+                        icon = Icons.AutoMirrored.Filled.Help,
+                        label = "Bantuan & Panduan",
+                        subtitle = "Langkah penggunaan fitur aplikasi",
+                        isSelected = false,
+                        showChevron = true,
+                        onClick = onSelectHelpGuide,
+                        testTag = "popup_menu_bantuan"
+                    )
+
+                    PopupMenuRowItem(
+                        icon = Icons.Default.Info,
+                        label = "Tentang Monber",
+                        subtitle = "Versi aplikasi, sinkronisasi & pembaruan",
+                        badgeText = if (hasAvailableUpdate) "Update" else null,
+                        badgeIsAlert = hasAvailableUpdate,
+                        isSelected = false,
+                        showChevron = true,
+                        onClick = onSelectAbout,
+                        testTag = "popup_menu_tentang"
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -661,51 +781,74 @@ private fun MainPopupMenuList(
 private fun PopupMenuRowItem(
     icon: ImageVector,
     label: String,
+    subtitle: String,
     isSelected: Boolean,
     onClick: () -> Unit,
     testTag: String,
     badgeText: String? = null,
-    badgeIsAlert: Boolean = false
+    badgeIsAlert: Boolean = false,
+    showChevron: Boolean = false
 ) {
-    val containerColor = if (isSelected) Color(0xFFEBF4FF) else Color.Transparent
-    val textColor = if (isSelected) Color(0xFF005FAF) else Color(0xFF1E293B)
+    val containerColor = if (isSelected) Color(0xFFEBF4FF) else Color(0xFFF8FAFC)
+    val borderColor = if (isSelected) Color(0xFF005FAF).copy(alpha = 0.45f) else Color(0xFFE2E8F0)
+    val textColor = if (isSelected) Color(0xFF00386B) else Color(0xFF1E293B)
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag(testTag),
-        shape = RoundedCornerShape(16.dp),
-        color = containerColor
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = Color(0xFF005FAF),
-                modifier = Modifier.size(22.dp)
-            )
-            Text(
-                text = label,
-                fontSize = 15.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                color = textColor,
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isSelected) Color(0xFF005FAF).copy(alpha = 0.14f) else Color(0xFFEBF4FF)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = Color(0xFF005FAF),
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column(
                 modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF64748B),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
             if (!badgeText.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = if (badgeIsAlert) Color(0xFFFFF3E0) else Color(0xFFF1F5F9)
+                    color = if (badgeIsAlert) Color(0xFFFFF3E0) else Color(0xFFE2E8F0)
                 ) {
                     Text(
                         text = badgeText,
@@ -716,44 +859,15 @@ private fun PopupMenuRowItem(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun SubPageHeader(
-    title: String,
-    onBack: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("popup_subpage_back")
-            ) {
+            if (showChevron) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Kembali ke Menu",
-                    tint = Color(0xFF005FAF)
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = Color(0xFF64748B),
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Text(
-                text = title,
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF00386B),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
-        HorizontalDivider(color = Color(0xFFE2E8F0))
     }
 }
 
@@ -764,140 +878,175 @@ private fun AppPreferencesSubPage(
     offlineNames: Map<String, String>,
     onPickOfflineFile: (String) -> Unit,
     onOpenMasterLink: () -> Unit,
-    onOpenEditWa: () -> Unit,
-    onBack: () -> Unit
+    onOpenEditWa: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SubPageHeader(title = "Pengaturan Aplikasi", onBack = onBack)
-
-        Column(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 14.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .widthIn(max = 640.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            shadowElevation = 2.dp
         ) {
-            // 1. Mode Offline Switch + CSV Pickers
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = null,
+                        tint = Color(0xFF005FAF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Preferensi Aplikasi",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00386B)
+                    )
+                }
+                Text(
+                    text = "Atur mode sumber data, Master Link, dan template pesan WhatsApp:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF535F70)
+                )
+
+                // 1. Mode Offline Switch + CSV Pickers
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.SdCard,
-                                contentDescription = "Mode Offline",
-                                tint = Color(0xFF005FAF),
-                                modifier = Modifier.size(20.dp)
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SdCard,
+                                    contentDescription = "Mode Offline",
+                                    tint = Color(0xFF005FAF),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Mode Offline",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF00386B)
+                                    )
+                                    Text(
+                                        text = if (isOfflineModeEnabled) {
+                                            "Menggunakan file CSV lokal"
+                                        } else {
+                                            "Mengambil spreadsheet online"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color(0xFF64748B)
+                                    )
+                                }
+                            }
+
+                            Switch(
+                                checked = isOfflineModeEnabled,
+                                onCheckedChange = { viewModel.toggleOfflineMode(it) },
+                                modifier = Modifier.testTag("popup_offline_mode_switch")
                             )
-                            Column {
+                        }
+
+                        AnimatedVisibility(visible = isOfflineModeEnabled) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HorizontalDivider(color = Color(0xFFE2E8F0))
                                 Text(
-                                    text = "Mode Offline",
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = "Pilih File CSV Lokal:",
+                                    style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF00386B)
                                 )
-                                Text(
-                                    text = if (isOfflineModeEnabled) {
-                                        "Menggunakan file CSV lokal"
-                                    } else {
-                                        "Mengambil spreadsheet online"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFF64748B)
+
+                                val fileEntries = listOf(
+                                    "url_1" to "LW321 Bulan Lalu",
+                                    "url_2" to "LW321 Akhir Bulan",
+                                    "url_3" to "LW321 Daily",
+                                    "url_4" to "Database LW321",
+                                    "e_url_1" to "LW325 Akhir Bulan",
+                                    "e_url_2" to "Database LW325",
+                                    "di319_url" to "DI319",
+                                    "lw325_daily_url" to "LW325 Daily",
+                                    "collection_report_url" to "Collection Report"
                                 )
-                            }
-                        }
 
-                        Switch(
-                            checked = isOfflineModeEnabled,
-                            onCheckedChange = { viewModel.toggleOfflineMode(it) },
-                            modifier = Modifier.testTag("popup_offline_mode_switch")
-                        )
-                    }
-
-                    AnimatedVisibility(visible = isOfflineModeEnabled) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            HorizontalDivider(color = Color(0xFFE2E8F0))
-                            Text(
-                                text = "Pilih File CSV Lokal:",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF00386B)
-                            )
-
-                            val fileEntries = listOf(
-                                "url_1" to "LW321 Bulan Lalu",
-                                "url_2" to "LW321 Akhir Bulan",
-                                "url_3" to "LW321 Daily",
-                                "url_4" to "Database LW321",
-                                "e_url_1" to "LW325 Akhir Bulan",
-                                "e_url_2" to "Database LW325",
-                                "di319_url" to "DI319",
-                                "lw325_daily_url" to "LW325 Daily",
-                                "collection_report_url" to "Collection Report"
-                            )
-
-                            fileEntries.forEach { (key, label) ->
-                                val currentName = offlineNames[key].orEmpty()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF334155)
-                                        )
-                                        Text(
-                                            text = currentName.ifBlank { "Belum ada file" },
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                            color = if (currentName.isNotBlank()) Color(0xFF005FAF) else Color.Gray,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Button(
-                                        onClick = { onPickOfflineFile(key) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.heightIn(min = 40.dp)
+                                fileEntries.forEach { (key, label) ->
+                                    val currentName = offlineNames[key].orEmpty()
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text("Pilih", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                    if (currentName.isNotBlank()) {
-                                        IconButton(
-                                            onClick = { viewModel.deleteOfflineFile(key) },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Delete,
-                                                contentDescription = "Hapus $label",
-                                                tint = Color(0xFFD32F2F),
-                                                modifier = Modifier.size(16.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(0xFF334155)
                                             )
+                                            Text(
+                                                text = currentName.ifBlank { "Belum ada file" },
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                color = if (currentName.isNotBlank()) Color(0xFF005FAF) else Color.Gray,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onPickOfflineFile(key) },
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Text("Pilih", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                        if (currentName.isNotBlank()) {
+                                            IconButton(
+                                                onClick = { viewModel.deleteOfflineFile(key) },
+                                                modifier = Modifier.size(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Hapus $label",
+                                                    tint = Color(0xFFD32F2F),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -905,117 +1054,118 @@ private fun AppPreferencesSubPage(
                         }
                     }
                 }
-            }
 
-            // 2. Master Link (1 Link untuk semua kolom input)
-            val savedMasterUrl by viewModel.masterLinkUrl.collectAsState()
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenMasterLink)
-                    .testTag("open_master_link_from_popup"),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Row(
+                // 2. Master Link (1 Link untuk semua kolom input)
+                val savedMasterUrl by viewModel.masterLinkUrl.collectAsState()
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenMasterLink)
+                        .testTag("open_master_link_from_popup"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.PlaylistAddCheck,
-                            contentDescription = "Master Link",
-                            tint = Color(0xFF005FAF),
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Master Link",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF00386B)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                                contentDescription = "Master Link",
+                                tint = Color(0xFF005FAF),
+                                modifier = Modifier.size(22.dp)
                             )
-                            Text(
-                                text = if (savedMasterUrl.isNotBlank()) {
-                                    "1 Link Master tersimpan • ketuk untuk kelola"
-                                } else {
-                                    "Isi semua kolom link dari 1 Master Sheet"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF64748B),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column {
+                                Text(
+                                    text = "Master Link",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00386B)
+                                )
+                                Text(
+                                    text = if (savedMasterUrl.isNotBlank()) {
+                                        "1 Link Master tersimpan • ketuk untuk kelola"
+                                    } else {
+                                        "Isi semua kolom link dari 1 Master Sheet"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = "Buka Master Link",
+                            modifier = Modifier.size(20.dp),
+                            tint = Color(0xFF005FAF)
+                        )
                     }
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "Buka Master Link",
-                        modifier = Modifier.size(20.dp),
-                        tint = Color(0xFF005FAF)
-                    )
                 }
-            }
 
-            // 3. Pengaturan Edit Teks WA
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenEditWa)
-                    .testTag("open_edit_wa_from_popup"),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF8FAFC),
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0))
-            ) {
-                Row(
+                // 3. Pengaturan Edit Teks WA
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = onOpenEditWa)
+                        .testTag("open_edit_wa_from_popup"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color(0xFFF8FAFC),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            painter = painterResource(id = R.drawable.ic_whatsapp),
-                            contentDescription = "WhatsApp",
-                            tint = Color.Unspecified,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Column {
-                            Text(
-                                text = "Pengaturan Edit Teks WA",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF00386B)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_whatsapp),
+                                contentDescription = "WhatsApp",
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(24.dp)
                             )
-                            Text(
-                                text = "Edit template pesan WA Menu Rencana & Detail",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF64748B)
-                            )
+                            Column {
+                                Text(
+                                    text = "Pengaturan Edit Teks WA",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF00386B)
+                                )
+                                Text(
+                                    text = "Edit template pesan WA Menu Rencana & Detail",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF64748B)
+                                )
+                            }
                         }
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit Teks WA",
+                            modifier = Modifier.size(20.dp),
+                            tint = Color(0xFF005FAF)
+                        )
                     }
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Edit Teks WA",
-                        modifier = Modifier.size(20.dp),
-                        tint = Color(0xFF005FAF)
-                    )
                 }
             }
         }
@@ -1023,9 +1173,7 @@ private fun AppPreferencesSubPage(
 }
 
 @Composable
-private fun HelpGuideSubPage(
-    onBack: () -> Unit
-) {
+private fun HelpGuideSubPage() {
     val guides = remember {
         listOf(
             "1. Akses PN Mantri" to "Masuk menggunakan nomor PN pada profil header atau menu Setting untuk menampilkan portofolio Kelolaan dan Rencana kunjungan pribadi.",
@@ -1035,42 +1183,78 @@ private fun HelpGuideSubPage(
         )
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SubPageHeader(title = "Bantuan & Panduan", onBack = onBack)
-
-        Column(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 14.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .widthIn(max = 640.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            shadowElevation = 2.dp
         ) {
-            guides.forEach { (title, desc) ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFF8FAFC),
-                    border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Help,
+                        contentDescription = null,
+                        tint = Color(0xFF005FAF),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Panduan Penggunaan",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00386B)
+                    )
+                }
+                Text(
+                    text = "Ringkasan fitur utama untuk penggunaan harian:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF535F70)
+                )
+
+                guides.forEach { (title, desc) ->
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                     ) {
-                        Text(
-                            text = title,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00386B)
-                        )
-                        Text(
-                            text = desc,
-                            fontSize = 12.sp,
-                            lineHeight = 17.sp,
-                            color = Color(0xFF475569)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF00386B)
+                            )
+                            Text(
+                                text = desc,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = Color(0xFF475569)
+                            )
+                        }
                     }
                 }
             }
@@ -1086,24 +1270,35 @@ private fun AboutMonberSubPage(
     appUpdateState: AppUpdateState,
     notificationPermissionLauncher: ActivityResultLauncher<String>,
     installPermissionLauncher: ActivityResultLauncher<Intent>,
-    onMarkManualUpdateCheck: () -> Unit,
-    onBack: () -> Unit
+    onMarkManualUpdateCheck: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        SubPageHeader(title = "Tentang Monber", onBack = onBack)
-
-        Column(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 14.dp, bottom = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .widthIn(max = 640.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            shadowElevation = 2.dp
         ) {
-            // App Identity Card
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // App Identity Card
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
                 color = Color(0xFF005FAF)
             ) {
                 Row(
@@ -1206,75 +1401,76 @@ private fun AboutMonberSubPage(
                         }
                     }
                 },
-                enabled = !isUpdateBusy,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF005FAF),
-                    disabledContainerColor = Color(0xFF005FAF).copy(alpha = 0.7f)
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("about_check_update_button")
-            ) {
-                when (appUpdateState) {
-                    is AppUpdateState.Checking -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Memeriksa Pembaruan...", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    is AppUpdateState.Downloading -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Mengunduh ${appUpdateState.progressPercent}%...", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    is AppUpdateState.Installing -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Menyiapkan Instalasi...", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    is AppUpdateState.NeedsInstallPermission -> {
-                        Icon(
-                            imageVector = Icons.Default.SystemUpdate,
-                            contentDescription = "Izinkan Instalasi",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Izinkan & Instal Update", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    is AppUpdateState.ReadyToInstall -> {
-                        Icon(
-                            imageVector = Icons.Default.SystemUpdate,
-                            contentDescription = "Instal Update",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Instal Update ${appUpdateState.release.tagName}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                    else -> {
-                        Icon(
-                            imageVector = Icons.Default.SystemUpdate,
-                            contentDescription = "Check for Update",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Check for Update",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                    enabled = !isUpdateBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF005FAF),
+                        disabledContainerColor = Color(0xFF005FAF).copy(alpha = 0.7f)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("about_check_update_button")
+                ) {
+                    when (appUpdateState) {
+                        is AppUpdateState.Checking -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Memeriksa Pembaruan...", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        is AppUpdateState.Downloading -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Mengunduh ${appUpdateState.progressPercent}%...", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        is AppUpdateState.Installing -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Menyiapkan Instalasi...", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        is AppUpdateState.NeedsInstallPermission -> {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = "Izinkan Instalasi",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Izinkan & Instal Update", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        is AppUpdateState.ReadyToInstall -> {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = "Instal Update",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Instal Update ${appUpdateState.release.tagName}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = "Check for Update",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Check for Update",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

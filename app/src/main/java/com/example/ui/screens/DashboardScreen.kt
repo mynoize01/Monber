@@ -622,25 +622,26 @@ fun DashboardScreen(
             var str = row.cif.trim().uppercase()
             if (str.startsWith("CIF")) str = str.substring(3).trim()
             if (str.startsWith("-")) str = str.substring(1).trim()
-            str.replace(Regex("[^A-Z0-9]"), "").dropWhile { it == '0' }
+            str.filter { it.isLetterOrDigit() }.dropWhile { it == '0' }
         }.mapValues { entry ->
             entry.value.map { com.example.data.model.SavingsAccount(noRekening = it.noRekening, saldo = it.saldo) }
         }
     }
-    val tusimPopupItems = remember(allCustomers, savingsMap, loggedInPN) {
+    val tusimPopupItems = remember(showTusimPopup, allCustomers, savingsMap, loggedInPN) {
+        if (!showTusimPopup) return@remember emptyList()
         val result = mutableListOf<TusimPopupItem>()
         val filteredCustomers = allCustomers.filter { cust ->
             cust.menuType == "INTRAKOMP" && (
-                loggedInPN.isBlank() || 
-                cust.pnMantri.trim() == loggedInPN.trim() || 
-                cust.namaMantri.contains(loggedInPN, ignoreCase = true)
-            )
+                loggedInPN.isBlank() ||
+                    cust.pnMantri.trim() == loggedInPN.trim() ||
+                    cust.namaMantri.contains(loggedInPN, ignoreCase = true)
+                )
         }
         for (cust in filteredCustomers) {
-            val clean = cust.cif.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
+            val clean = cust.cif.trim().uppercase().filter { it.isLetterOrDigit() }
             val customerCifKey = clean.dropWhile { it == '0' }
             val savingsList = savingsMap[customerCifKey] ?: emptyList()
-            
+
             val matchedSavings = savingsList.filter { it.saldo > 25000.0 }
             for (saving in matchedSavings) {
                 result.add(
@@ -12724,7 +12725,10 @@ fun TableRow(
                 // OS Pinjaman
                 Text(
                     text = formatDoubleClean(customer.osPinjaman, formatter),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    ),
                     textAlign = TextAlign.End,
                     maxLines = 1,
                     modifier = Modifier.width(62.dp).padding(horizontal = 2.dp),

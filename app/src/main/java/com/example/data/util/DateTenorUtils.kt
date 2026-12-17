@@ -28,6 +28,9 @@ object DateTenorUtils {
         return if (rawYear <= 79) 2000 + rawYear else 1900 + rawYear
     }
 
+    private val parsedDateCache = java.util.concurrent.ConcurrentHashMap<String, Triple<Int, Int, Int>>(1024)
+    private val invalidDateCache = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     /**
      * Parses common spreadsheet date formats into (year, month 1..12, day 1..31).
      * Supports dd/MM/yyyy, d/M/yyyy, dd-MM-yyyy, yyyy-MM-dd, dd.MM.yyyy,
@@ -39,6 +42,21 @@ object DateTenorUtils {
         if (clean.isBlank() || clean == "-" || clean.equals("N/A", ignoreCase = true) || clean.equals("NULL", ignoreCase = true)) {
             return null
         }
+        parsedDateCache[clean]?.let { return it }
+        if (clean in invalidDateCache) return null
+
+        val computed = parseYearMonthDayUncached(clean)
+        if (computed != null) {
+            if (parsedDateCache.size > 4096) parsedDateCache.clear()
+            parsedDateCache.putIfAbsent(clean, computed)
+        } else {
+            if (invalidDateCache.size > 2048) invalidDateCache.clear()
+            invalidDateCache.add(clean)
+        }
+        return computed
+    }
+
+    private fun parseYearMonthDayUncached(clean: String): Triple<Int, Int, Int>? {
 
         // 1. Numeric Excel serial date (days since 1899-12-30)
         if (clean.all { it.isDigit() || it == '.' || it == ',' } && !clean.contains('/') && !clean.contains('-')) {

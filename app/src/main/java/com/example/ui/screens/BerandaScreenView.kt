@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.LocalSummaryCache
 import com.example.data.model.CustomerEntity
 import com.example.data.util.DateTenorUtils
 import com.example.ui.components.LazyLoadingFooterRow
@@ -157,6 +158,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val BERANDA_PN_DIGITS_REGEX = Regex("""\d{4,9}""")
+
+private fun extractBerandaExtraField(extraColumns: String, vararg prefixes: String): String {
+    if (extraColumns.isEmpty()) return ""
+    for (prefix in prefixes) {
+        var searchFrom = 0
+        while (searchFrom < extraColumns.length) {
+            val idx = extraColumns.indexOf(prefix, startIndex = searchFrom, ignoreCase = true)
+            if (idx < 0) break
+            val isStartOfToken = idx == 0 || (idx >= 2 && extraColumns[idx - 1] == '|' && extraColumns[idx - 2] == '|')
+            if (isStartOfToken) {
+                val valStart = idx + prefix.length
+                val endIdx = extraColumns.indexOf("||", startIndex = valStart)
+                val raw = if (endIdx < 0) extraColumns.substring(valStart) else extraColumns.substring(valStart, endIdx)
+                return raw.trim()
+            }
+            searchFrom = idx + prefix.length
+        }
+    }
+    return ""
+}
 
 private data class MonthlyRealisasiPoint(
     val monthNumber: Int,
@@ -304,7 +327,24 @@ private class BerandaUnitBaseCacheEntry(
     val result: BerandaUnitBaseDerived
 )
 
-private data class BerandaPortfolioDerived(
+private data class BerandaPipelineCandidate(
+    val customer: CustomerEntity,
+    val rawRek: String,
+    val digitsRek: String,
+    val noZeroRek: String,
+    val fmt15Rek: String,
+    val last15Rek: String,
+    val rawCifUpper: String,
+    val normCif: String,
+    val rawBlnLaluKolek: String,
+    val rawAkhirBulanKolek: String,
+    val rawTglReal: String,
+    val rawTglLunas: String,
+    val isKurSeg: Boolean,
+    val pipelineKolekStr: String
+)
+
+private data class BerandaCorePortfolioDerived(
     val kelolaanSegmenSource: List<CustomerEntity> = emptyList(),
     val resolvedBerandaCustomers: List<CustomerEntity> = emptyList(),
     val segmenKelolaanGroups: List<Triple<String, Double, Int>> = emptyList(),
@@ -313,21 +353,19 @@ private data class BerandaPortfolioDerived(
     val tunggakanUnder6Data: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val newSmlData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
     val newNplData: BerandaAlertCategoryData = BerandaAlertCategoryData(),
-    val pipelineCustomers: List<CustomerEntity> = emptyList(),
-    val pipelineSummary: UnitSummaryData = UnitSummaryData(),
-    val pipelineKurCount: Int = 0,
-    val pipelineKupedesCount: Int = 0,
-    val pipelineKupedesKuningCount: Int = 0,
-    val pipelineLupusCount: Int = 0,
-    val pipelineKupedesKuningKeys: Set<String> = emptySet(),
-    val pipelineLupusKeys: Set<String> = emptySet(),
-    val pipelineLupusPaidLabelByKey: Map<String, String> = emptyMap(),
     val savingsSaldoByKey: Map<String, Double> = emptyMap(),
     val kolekTransitionByKey: Map<String, String> = emptyMap(),
-    val notificationCustomers: List<BerandaNotificationCustomerItem> = emptyList()
+    val notificationCustomers: List<BerandaNotificationCustomerItem> = emptyList(),
+    val mainByRek: Map<String, CustomerEntity> = emptyMap(),
+    val mainByCif: Map<String, CustomerEntity> = emptyMap(),
+    val activeLoanKeys: Set<String> = emptySet(),
+    val pipelineActiveCandidates: List<BerandaPipelineCandidate> = emptyList(),
+    val refYear: Int = 0,
+    val refMonth: Int = 0,
+    val nowDate: LocalDate = LocalDate.now()
 )
 
-private class BerandaPortfolioCacheEntry(
+private class BerandaCorePortfolioCacheEntry(
     val monitoring: List<CustomerEntity>,
     val daily: List<CustomerEntity>,
     val akhir: List<CustomerEntity>,
@@ -335,8 +373,6 @@ private class BerandaPortfolioCacheEntry(
     val kelolaanCustomers: List<CustomerEntity>,
     val dailyDataMap: Map<String, CustomerEntity>,
     val priorMonthLw321KolekMap: Map<String, String>,
-    val monthlyKolekHistoryByMonth: Map<Int, Map<String, String>>,
-    val monthlyCustomersByMonth: Map<Int, List<CustomerEntity>>,
     val periodDateDaily: String,
     val periodDateAkhirBulan: String,
     val periodDateBulanLalu: String,
@@ -346,12 +382,40 @@ private class BerandaPortfolioCacheEntry(
     val cleanPnDigits: String,
     val displayName: String,
     val effectiveScope: BerandaScope,
-    val result: BerandaPortfolioDerived
+    val result: BerandaCorePortfolioDerived
+)
+
+private data class BerandaPipelineDerived(
+    val pipelineCustomers: List<CustomerEntity> = emptyList(),
+    val pipelineSummary: UnitSummaryData = UnitSummaryData(),
+    val pipelineKurCount: Int = 0,
+    val pipelineKupedesCount: Int = 0,
+    val pipelineKupedesKuningCount: Int = 0,
+    val pipelineLupusCount: Int = 0,
+    val pipelineKupedesKuningKeys: Set<String> = emptySet(),
+    val pipelineLupusKeys: Set<String> = emptySet(),
+    val pipelineLupusPaidLabelByKey: Map<String, String> = emptyMap()
+)
+
+private class BerandaPipelineCacheEntry(
+    val coreResult: BerandaCorePortfolioDerived,
+    val monthlyKolekHistoryByMonth: Map<Int, Map<String, String>>,
+    val monthlyCustomersByMonth: Map<Int, List<CustomerEntity>>,
+    val daily: List<CustomerEntity>,
+    val akhir: List<CustomerEntity>,
+    val bulanLalu: List<CustomerEntity>,
+    val periodDateBulanLalu: String,
+    val loggedInPN: String,
+    val cleanPnDigits: String,
+    val displayName: String,
+    val effectiveScope: BerandaScope,
+    val result: BerandaPipelineDerived
 )
 
 @Volatile private var cachedBerandaBgBitmap: ImageBitmap? = null
 @Volatile private var cachedUnitBaseEntry: BerandaUnitBaseCacheEntry? = null
-@Volatile private var cachedPortfolioEntry: BerandaPortfolioCacheEntry? = null
+@Volatile private var cachedCorePortfolioEntry: BerandaCorePortfolioCacheEntry? = null
+@Volatile private var cachedPipelineEntry: BerandaPipelineCacheEntry? = null
 
 @Composable
 fun BerandaScreenView(
@@ -388,6 +452,7 @@ fun BerandaScreenView(
     val dashboardMonthlyKolekSummary by viewModel.dashboardMonthlyKolekSummary.collectAsState()
     val dashboardMonthlyMantriSummary by viewModel.dashboardMonthlyMantriSummary.collectAsState()
     val dashboardMonthlyRealisasi by viewModel.dashboardMonthlyRealisasi.collectAsState()
+    val berandaQuickSnapshots by viewModel.berandaQuickSnapshots.collectAsState()
 
     val periodDateDaily by viewModel.periodDateDaily.collectAsState()
     val periodDateAkhirBulan by viewModel.periodDateAkhirBulan.collectAsState()
@@ -411,13 +476,12 @@ fun BerandaScreenView(
     val appUpdateState by viewModel.appUpdateState.collectAsState()
 
     LaunchedEffect(Unit) {
-        delay(220)
         viewModel.loadAllMonthlyChartData()
         viewModel.ensureMonthlyKolekHistoryLoaded()
-        if (summaryDaily.debtors == 0) {
+        if (summaryDaily.debtors == 0 && dailyCustomers.isEmpty()) {
             viewModel.loadSummaryForPeriod("DAILY")
         }
-        if (summaryAkhirBulan.debtors == 0) {
+        if (summaryAkhirBulan.debtors == 0 && akhirBulanCustomers.isEmpty()) {
             viewModel.loadSummaryForPeriod("AKHIR_BULAN")
         }
         if (summaryBulanLalu.debtors == 0 && bulanLaluCustomers.isEmpty()) {
@@ -426,13 +490,14 @@ fun BerandaScreenView(
     }
 
     LaunchedEffect(dailyCustomers.size, akhirBulanCustomers.size, monitoringCustomers.size) {
-        delay(240)
-        viewModel.refreshMonthlyRealisasiChart()
+        if (dailyCustomers.isNotEmpty() || akhirBulanCustomers.isNotEmpty() || monitoringCustomers.isNotEmpty()) {
+            viewModel.refreshMonthlyRealisasiChart()
+        }
     }
 
     val cleanPnDigits = remember(loggedInPN) {
         val raw = loggedInPN.trim()
-        val digits = Regex("""\d{4,9}""").find(raw)?.value ?: raw
+        val digits = BERANDA_PN_DIGITS_REGEX.find(raw)?.value ?: raw
         digits.trimStart('0').ifEmpty { digits }
     }
 
@@ -851,8 +916,9 @@ fun BerandaScreenView(
     val nplDeb = activeScopeKolek.npl.debtors
     val nplOsPct = if (totalOs > 0.0) (nplOs / totalOs) * 100.0 else 0.0
 
-    // Coalesce heavy customer resolution, segmen grouping, alert categories, and notifications onto Dispatchers.Default
-    val matchedPortfolioCache = remember(
+    // 1. Core portfolio computation (Segmen, Tusim, Tucil <100 rb, Tunggakan <6 bln, New SML, New NPL, Notifications)
+    //    Completely decoupled from 24-month history streams so monthly emissions never cancel or delay these cards!
+    val matchedCorePortfolioCache = remember(
         monitoringCustomers,
         dailyCustomers,
         akhirBulanCustomers,
@@ -860,8 +926,6 @@ fun BerandaScreenView(
         kelolaanCustomers,
         dailyDataMap,
         priorMonthLw321KolekMap,
-        monthlyKolekHistoryByMonth,
-        monthlyCustomersByMonth,
         periodDateDaily,
         periodDateAkhirBulan,
         periodDateBulanLalu,
@@ -872,7 +936,7 @@ fun BerandaScreenView(
         displayName,
         effectiveScope
     ) {
-        val cached = cachedPortfolioEntry
+        val cached = cachedCorePortfolioEntry
         if (cached != null &&
             cached.monitoring === monitoringCustomers &&
             cached.daily === dailyCustomers &&
@@ -881,8 +945,6 @@ fun BerandaScreenView(
             cached.kelolaanCustomers === kelolaanCustomers &&
             cached.dailyDataMap === dailyDataMap &&
             cached.priorMonthLw321KolekMap === priorMonthLw321KolekMap &&
-            cached.monthlyKolekHistoryByMonth === monthlyKolekHistoryByMonth &&
-            cached.monthlyCustomersByMonth === monthlyCustomersByMonth &&
             cached.periodDateDaily == periodDateDaily &&
             cached.periodDateAkhirBulan == periodDateAkhirBulan &&
             cached.periodDateBulanLalu == periodDateBulanLalu &&
@@ -899,8 +961,8 @@ fun BerandaScreenView(
         }
     }
 
-    val portfolioDerived by produceState(
-        initialValue = matchedPortfolioCache ?: cachedPortfolioEntry?.result ?: BerandaPortfolioDerived(),
+    val corePortfolioDerived by produceState(
+        initialValue = matchedCorePortfolioCache ?: cachedCorePortfolioEntry?.result ?: BerandaCorePortfolioDerived(),
         monitoringCustomers,
         dailyCustomers,
         akhirBulanCustomers,
@@ -908,8 +970,6 @@ fun BerandaScreenView(
         kelolaanCustomers,
         dailyDataMap,
         priorMonthLw321KolekMap,
-        monthlyKolekHistoryByMonth,
-        monthlyCustomersByMonth,
         periodDateDaily,
         periodDateAkhirBulan,
         periodDateBulanLalu,
@@ -920,8 +980,8 @@ fun BerandaScreenView(
         displayName,
         effectiveScope
     ) {
-        if (matchedPortfolioCache != null) {
-            value = matchedPortfolioCache
+        if (matchedCorePortfolioCache != null) {
+            value = matchedCorePortfolioCache
             return@produceState
         }
         val computed = withContext(Dispatchers.Default) {
@@ -936,9 +996,10 @@ fun BerandaScreenView(
                 if (cifKey.isNotBlank()) mainByCif[cifKey] = m
             }
 
+            val targetCleanName = cleanMantriNameOnly(displayName)
             fun matchMantri(list: List<CustomerEntity>): List<CustomerEntity> {
                 if (loggedInPN.isBlank()) return emptyList()
-                val targetCleanName = cleanMantriNameOnly(displayName)
+                val trimmedLoginPn = loggedInPN.trim()
                 return list.filter { cust ->
                     val rawRek = cust.noRekening.trim()
                     val cleanRek = rawRek.replace("-", "").replace(".", "").trim()
@@ -952,9 +1013,9 @@ fun BerandaScreenView(
                     val mainMantriClean = mainCust?.let { cleanMantriNameOnly(it.namaMantri) } ?: ""
 
                     (cleanPnDigits.isNotBlank() && (custPnDigits == cleanPnDigits || mainPnDigits == cleanPnDigits)) ||
-                        cust.pnMantri.trim().equals(loggedInPN.trim(), ignoreCase = true) ||
-                        (mainCust != null && mainCust.pnMantri.trim().equals(loggedInPN.trim(), ignoreCase = true)) ||
-                        cust.namaMantri.contains(loggedInPN.trim(), ignoreCase = true) ||
+                        cust.pnMantri.trim().equals(trimmedLoginPn, ignoreCase = true) ||
+                        (mainCust != null && mainCust.pnMantri.trim().equals(trimmedLoginPn, ignoreCase = true)) ||
+                        cust.namaMantri.contains(trimmedLoginPn, ignoreCase = true) ||
                         cust.namaMantri.contains(displayName, ignoreCase = true) ||
                         (targetCleanName.isNotBlank() && (
                             custMantriClean.equals(targetCleanName, ignoreCase = true) ||
@@ -1018,6 +1079,7 @@ fun BerandaScreenView(
             }
 
             val hasDailySnapshot = dailyCustomers.isNotEmpty() || dailyDataMap.isNotEmpty()
+            val hasAkhirBulanSnapshot = akhirBulanCustomers.isNotEmpty()
 
             val savingsMaxByNormCif = HashMap<String, Double>(di319Rows.size)
             for (row in di319Rows) {
@@ -1035,8 +1097,6 @@ fun BerandaScreenView(
                 ?: DateTenorUtils.parseYearMonthDay(periodDateBulanLalu)
             val refYear = refYmParsed?.first ?: nowDate.year
             val refMonth = refYmParsed?.second ?: nowDate.monthValue
-            val refKey = if (refYear % 2 == 0) refMonth + 12 else refMonth
-            val hasRefMonthSnapshot = !monthlyKolekHistoryByMonth[refKey].isNullOrEmpty() || !monthlyKolekHistoryByMonth[refMonth].isNullOrEmpty()
 
             val resolvedCustomers = ArrayList<CustomerEntity>(segmenSource.size)
             val segmenBuckets = HashMap<String, Pair<Double, Int>>()
@@ -1061,20 +1121,10 @@ fun BerandaScreenView(
             var newNplCount = 0
             val newNplList = mutableListOf<BerandaAlertCustomerItem>()
 
-            var pipelineOs = 0.0
-            var pipelineKurCount = 0
-            var pipelineKupedesCount = 0
-            var pipelineKupedesKuningCount = 0
-            var pipelineLupusCount = 0
-            val pipelineList = mutableListOf<CustomerEntity>()
-            val pipelineLupusList = mutableListOf<CustomerEntity>()
-            val pipelineKupedesKuningKeys = HashSet<String>()
-            val pipelineLupusKeys = HashSet<String>()
-            val pipelineLupusPaidLabelByKey = HashMap<String, String>()
             val activeLoanKeys = HashSet<String>(segmenSource.size * 6)
-            val hasAkhirBulanSnapshot = akhirBulanCustomers.isNotEmpty()
             val savingsSaldoByKey = HashMap<String, Double>(segmenSource.size * 4)
             val kolekTransitionByKey = HashMap<String, String>(64)
+            val pipelineActiveCandidates = mutableListOf<BerandaPipelineCandidate>()
 
             fun registerActiveLoanKeys(c: CustomerEntity) {
                 if (c.osPinjaman <= 0.0 || c.flag.trim().equals("LUNAS", ignoreCase = true)) return
@@ -1220,27 +1270,10 @@ fun BerandaScreenView(
                 }
 
                 val rawTglReal = resolvedCust.tglReal.ifBlank {
-                    resolvedCust.extraColumns.split("||")
-                        .firstOrNull { part ->
-                            part.startsWith("Tgl Real::", ignoreCase = true) ||
-                                part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
-                                part.startsWith("TGL_REAL::", ignoreCase = true)
-                        }
-                        ?.substringAfter("::")
-                        ?.trim()
-                        ?: ""
+                    extractBerandaExtraField(resolvedCust.extraColumns, "Tgl Real::", "Tgl Realisasi::", "TGL_REAL::")
                 }
                 val rawTglLunas = resolvedCust.tglLunas.ifBlank {
-                    resolvedCust.extraColumns.split("||")
-                        .firstOrNull { part ->
-                            part.startsWith("Tgl Lunas::", ignoreCase = true) ||
-                                part.startsWith("Jatuh Tempo::", ignoreCase = true) ||
-                                part.startsWith("Tgl JT::", ignoreCase = true) ||
-                                part.startsWith("TGL_LUNAS::", ignoreCase = true)
-                        }
-                        ?.substringAfter("::")
-                        ?.trim()
-                        ?: ""
+                    extractBerandaExtraField(resolvedCust.extraColumns, "Tgl Lunas::", "Jatuh Tempo::", "Tgl JT::", "TGL_LUNAS::")
                 }
                 val elapsedMonths = DateTenorUtils.monthsElapsedSince(rawTglReal, nowDate)
 
@@ -1308,19 +1341,12 @@ fun BerandaScreenView(
 
                 registerActiveLoanKeys(resolvedCust)
 
-                val prevKolekGroup = classifyBerandaKolekGroup(rawBlnLaluKolek)
+                // Collect already-eligible active pipeline candidates so 24-month history filtering stays tiny & fast
                 val pipelineKolekStr = if (hasAkhirBulanSnapshot) rawAkhirBulanKolek else currentKolek
-                val pipelineKolekGroup = classifyBerandaKolekGroup(pipelineKolekStr)
-
-                // Pipeline Pinjaman (menggunakan posisi kolek Akhir Bulan):
-                // 1) Akan lunas < 6 bulan (0..5 bulan tersisa)
-                // 2) Sudah >= 1/2 jangka waktu
-                // 3) KUR: riwayat 1 tahun (12 bulan) Lancar; Kupedes (semua kecuali KUR & PUMK): 6 bulan terakhir Lancar;
-                //    Kupedes (kuning): Kupedes yang selama 12 bulan terakhir pernah SML (posisi Akhir Bulan Lancar)
-                if (currentOs > 0.0 && pipelineKolekGroup == "LANCAR") {
-                    val isKurSeg = segKey.contains("KUR") && !segKey.contains("KUPRA")
+                if (currentOs > 0.0 && classifyBerandaKolekGroup(pipelineKolekStr) == "LANCAR") {
                     val isPumkSeg = segKey.contains("PUMK")
                     if (!isPumkSeg) {
+                        val isKurSeg = segKey.contains("KUR") && !segKey.contains("KUPRA")
                         val effectiveTenor = DateTenorUtils.effectiveTenor(resolvedCust.tenor, rawTglReal, rawTglLunas)
                         val lunasParsed = DateTenorUtils.parseYearMonthDay(rawTglLunas)
                         val signedRemainingMonths = when {
@@ -1331,96 +1357,31 @@ fun BerandaScreenView(
                         val willPayOffUnder6 = signedRemainingMonths != null && signedRemainingMonths in 0..5
                         val hasHalfTenor = elapsedMonths != null && effectiveTenor != null &&
                             effectiveTenor > 0 && (elapsedMonths * 2 >= effectiveTenor)
-
-                        if (willPayOffUnder6 && hasHalfTenor) {
-                            val realParsed = DateTenorUtils.parseYearMonthDay(rawTglReal)
-                            val realTotalMonths = realParsed?.let { it.first * 12 + (it.second - 1) }
-
-                            fun lookupMonthKolek(offset: Int): String? {
-                                val targetTotalMonths = refYear * 12 + (refMonth - 1) + offset
-                                if (realTotalMonths != null && targetTotalMonths < realTotalMonths) {
-                                    return null
-                                }
-                                val targetYr = targetTotalMonths.floorDiv(12)
-                                val targetMo = (targetTotalMonths % 12 + 12) % 12 + 1
-                                val targetKey = if (targetYr % 2 == 0) targetMo + 12 else targetMo
-                                val monthMap = monthlyKolekHistoryByMonth[targetKey]
-                                    ?: monthlyKolekHistoryByMonth[targetMo]
-                                    ?: return null
-                                return monthMap[rawRek]
-                                    ?: (if (digitsRek.isNotBlank()) monthMap[digitsRek] else null)
-                                    ?: (if (noZeroRek.isNotBlank()) monthMap[noZeroRek] else null)
-                                    ?: (if (fmt15Rek.isNotBlank()) monthMap[fmt15Rek] else null)
-                                    ?: (if (last15Rek.isNotBlank()) monthMap[last15Rek] else null)
-                                    ?: (if (rawCifUpper.isNotBlank()) monthMap[rawCifUpper] else null)
-                                    ?: (if (normCif.isNotBlank()) monthMap[normCif] ?: monthMap["CIF-$normCif"] else null)
-                            }
-
-                            val pipelineCustItem = resolvedCust.copy(
-                                kolek = pipelineKolekStr.ifBlank { currentKolek }
+                        if (isEligiblePipelineActiveLoan(
+                                isKurSeg = isKurSeg,
+                                willPayOffUnder6 = willPayOffUnder6,
+                                hasHalfTenor = hasHalfTenor,
+                                signedRemainingMonths = signedRemainingMonths
                             )
-
-                            if (isKurSeg) {
-                                var historyAllLancar = prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR"
-                                if (historyAllLancar) {
-                                    val offsetsRange = if (hasRefMonthSnapshot) -11..0 else -12..-1
-                                    for (offset in offsetsRange) {
-                                        val foundHistKolek = lookupMonthKolek(offset)
-                                        if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
-                                            if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
-                                                historyAllLancar = false
-                                                break
-                                            }
-                                        }
-                                    }
-                                }
-                                if (historyAllLancar) {
-                                    pipelineOs += currentOs
-                                    pipelineList.add(pipelineCustItem)
-                                    pipelineKurCount++
-                                }
-                            } else {
-                                val offsetsRange12 = if (hasRefMonthSnapshot) -11..0 else -12..-1
-                                val offsetsRange6 = if (hasRefMonthSnapshot) -5..0 else -6..-1
-                                var last6AllLancar = prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR"
-                                for (offset in offsetsRange6) {
-                                    val foundHistKolek = lookupMonthKolek(offset)
-                                    if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
-                                        if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
-                                            last6AllLancar = false
-                                            break
-                                        }
-                                    }
-                                }
-                                var everSmlIn12Months = prevKolekGroup == "SML" || akhirKolekGroup == "SML"
-                                if (!everSmlIn12Months) {
-                                    for (offset in offsetsRange12) {
-                                        val foundHistKolek = lookupMonthKolek(offset)
-                                        if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
-                                            if (classifyBerandaKolekGroup(foundHistKolek) == "SML") {
-                                                everSmlIn12Months = true
-                                                break
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (everSmlIn12Months) {
-                                    pipelineOs += currentOs
-                                    pipelineList.add(pipelineCustItem)
-                                    pipelineKupedesKuningCount++
-                                    if (rawRek.isNotBlank()) pipelineKupedesKuningKeys.add(rawRek)
-                                    if (digitsRek.isNotBlank()) pipelineKupedesKuningKeys.add(digitsRek)
-                                    if (noZeroRek.isNotBlank()) pipelineKupedesKuningKeys.add(noZeroRek)
-                                    if (resolvedCust.cif.isNotBlank()) pipelineKupedesKuningKeys.add(resolvedCust.cif.trim())
-                                    if (normCif.isNotBlank()) pipelineKupedesKuningKeys.add(normCif)
-                                    if (resolvedCust.namaNasabah.isNotBlank()) pipelineKupedesKuningKeys.add(resolvedCust.namaNasabah.trim())
-                                } else if (last6AllLancar) {
-                                    pipelineOs += currentOs
-                                    pipelineList.add(pipelineCustItem)
-                                    pipelineKupedesCount++
-                                }
-                            }
+                        ) {
+                            pipelineActiveCandidates.add(
+                                BerandaPipelineCandidate(
+                                    customer = resolvedCust,
+                                    rawRek = rawRek,
+                                    digitsRek = digitsRek,
+                                    noZeroRek = noZeroRek,
+                                    fmt15Rek = fmt15Rek,
+                                    last15Rek = last15Rek,
+                                    rawCifUpper = rawCifUpper,
+                                    normCif = normCif,
+                                    rawBlnLaluKolek = rawBlnLaluKolek,
+                                    rawAkhirBulanKolek = rawAkhirBulanKolek,
+                                    rawTglReal = rawTglReal,
+                                    rawTglLunas = rawTglLunas,
+                                    isKurSeg = isKurSeg,
+                                    pipelineKolekStr = pipelineKolekStr
+                                )
+                            )
                         }
                     }
                 }
@@ -1463,10 +1424,294 @@ fun BerandaScreenView(
                 }
             }
 
+            val itemComparator = compareByDescending<BerandaAlertCustomerItem> { it.totalTunggakan }
+                .thenByDescending { it.osPinjaman }
+                .thenBy { it.namaNasabah.lowercase() }
+
+            val sortedSegmen = segmenBuckets.entries
+                .map { (name, pair) -> Triple(name, pair.first, pair.second) }
+                .sortedByDescending { it.second }
+
+            val sortedNotifications = notifResult.sortedWith(
+                compareByDescending<BerandaNotificationCustomerItem> { it.isActivityToday && it.isJatuhTempo }
+                    .thenByDescending { it.isActivityToday }
+                    .thenByDescending { it.activityTodayAmount }
+                    .thenByDescending { it.totalTunggakan }
+                    .thenByDescending { it.osPinjaman }
+                    .thenBy { it.namaNasabah.lowercase() }
+            )
+
+            BerandaCorePortfolioDerived(
+                kelolaanSegmenSource = segmenSource,
+                resolvedBerandaCustomers = resolvedCustomers,
+                segmenKelolaanGroups = sortedSegmen,
+                tusimData = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = tusimOs, debtors = tusimCount),
+                    customers = tusimList.sortedWith(
+                        compareByDescending<BerandaAlertCustomerItem> { it.saldoTabungan }
+                            .thenByDescending { it.totalTunggakan }
+                            .thenByDescending { it.osPinjaman }
+                            .thenBy { it.namaNasabah.lowercase() }
+                    )
+                ),
+                tucilData = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = tucilOs, debtors = tucilCount),
+                    customers = tucilList.sortedWith(itemComparator)
+                ),
+                tunggakanUnder6Data = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = tg6Os, debtors = tg6Count),
+                    customers = tg6List.sortedWith(itemComparator)
+                ),
+                newSmlData = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = newSmlOs, debtors = newSmlCount),
+                    customers = newSmlList.sortedWith(itemComparator)
+                ),
+                newNplData = BerandaAlertCategoryData(
+                    summary = UnitSummaryData(os = newNplOs, debtors = newNplCount),
+                    customers = newNplList.sortedWith(itemComparator)
+                ),
+                savingsSaldoByKey = savingsSaldoByKey,
+                kolekTransitionByKey = kolekTransitionByKey,
+                notificationCustomers = sortedNotifications,
+                mainByRek = mainByRek,
+                mainByCif = mainByCif,
+                activeLoanKeys = activeLoanKeys,
+                pipelineActiveCandidates = pipelineActiveCandidates,
+                refYear = refYear,
+                refMonth = refMonth,
+                nowDate = nowDate
+            )
+        }
+
+        cachedCorePortfolioEntry = BerandaCorePortfolioCacheEntry(
+            monitoring = monitoringCustomers,
+            daily = dailyCustomers,
+            akhir = akhirBulanCustomers,
+            bulanLalu = bulanLaluCustomers,
+            kelolaanCustomers = kelolaanCustomers,
+            dailyDataMap = dailyDataMap,
+            priorMonthLw321KolekMap = priorMonthLw321KolekMap,
+            periodDateDaily = periodDateDaily,
+            periodDateAkhirBulan = periodDateAkhirBulan,
+            periodDateBulanLalu = periodDateBulanLalu,
+            di319Rows = di319Rows,
+            collectionReportMap = collectionReportMap,
+            loggedInPN = loggedInPN,
+            cleanPnDigits = cleanPnDigits,
+            displayName = displayName,
+            effectiveScope = effectiveScope,
+            result = computed
+        )
+        value = computed
+    }
+
+    // 2. Pipeline Pinjaman computation (depends on corePortfolioDerived + 24-month history)
+    val matchedPipelineCache = remember(
+        corePortfolioDerived,
+        monthlyKolekHistoryByMonth,
+        monthlyCustomersByMonth,
+        dailyCustomers,
+        akhirBulanCustomers,
+        bulanLaluCustomers,
+        periodDateBulanLalu,
+        loggedInPN,
+        cleanPnDigits,
+        displayName,
+        effectiveScope
+    ) {
+        val cached = cachedPipelineEntry
+        if (cached != null &&
+            cached.coreResult === corePortfolioDerived &&
+            cached.monthlyKolekHistoryByMonth === monthlyKolekHistoryByMonth &&
+            cached.monthlyCustomersByMonth === monthlyCustomersByMonth &&
+            cached.daily === dailyCustomers &&
+            cached.akhir === akhirBulanCustomers &&
+            cached.bulanLalu === bulanLaluCustomers &&
+            cached.periodDateBulanLalu == periodDateBulanLalu &&
+            cached.loggedInPN == loggedInPN &&
+            cached.cleanPnDigits == cleanPnDigits &&
+            cached.displayName == displayName &&
+            cached.effectiveScope == effectiveScope
+        ) {
+            cached.result
+        } else {
+            null
+        }
+    }
+
+    val pipelineDerived by produceState(
+        initialValue = matchedPipelineCache ?: cachedPipelineEntry?.result ?: BerandaPipelineDerived(),
+        corePortfolioDerived,
+        monthlyKolekHistoryByMonth,
+        monthlyCustomersByMonth,
+        dailyCustomers,
+        akhirBulanCustomers,
+        bulanLaluCustomers,
+        periodDateBulanLalu,
+        loggedInPN,
+        cleanPnDigits,
+        displayName,
+        effectiveScope
+    ) {
+        if (matchedPipelineCache != null) {
+            value = matchedPipelineCache
+            return@produceState
+        }
+        val computed = withContext(Dispatchers.Default) {
+            val resolvedCustomers = corePortfolioDerived.resolvedBerandaCustomers
+            val mainByRek = corePortfolioDerived.mainByRek
+            val mainByCif = corePortfolioDerived.mainByCif
+            val activeLoanKeys = corePortfolioDerived.activeLoanKeys
+            val nowDate = corePortfolioDerived.nowDate
+            val refYear = corePortfolioDerived.refYear.takeIf { it > 0 } ?: nowDate.year
+            val refMonth = corePortfolioDerived.refMonth.takeIf { it > 0 } ?: nowDate.monthValue
+            val refKey = if (refYear % 2 == 0) refMonth + 12 else refMonth
+            val hasRefMonthSnapshot = !monthlyKolekHistoryByMonth[refKey].isNullOrEmpty() || !monthlyKolekHistoryByMonth[refMonth].isNullOrEmpty()
+
+            var pipelineOs = 0.0
+            var pipelineKurCount = 0
+            var pipelineKupedesCount = 0
+            var pipelineKupedesKuningCount = 0
+            var pipelineLupusCount = 0
+            val pipelineList = mutableListOf<CustomerEntity>()
+            val pipelineLupusList = mutableListOf<CustomerEntity>()
+            val pipelineKupedesKuningKeys = HashSet<String>()
+            val pipelineLupusKeys = HashSet<String>()
+            val pipelineLupusPaidLabelByKey = HashMap<String, String>()
+
+            val offsetsRange12 = if (hasRefMonthSnapshot) -11..0 else -12..-1
+            val offsetsRange6 = if (hasRefMonthSnapshot) -5..0 else -6..-1
+
+            for (cand in corePortfolioDerived.pipelineActiveCandidates) {
+                val resolvedCust = cand.customer
+                val rawRek = cand.rawRek
+                val digitsRek = cand.digitsRek
+                val noZeroRek = cand.noZeroRek
+                val fmt15Rek = cand.fmt15Rek
+                val last15Rek = cand.last15Rek
+                val rawCifUpper = cand.rawCifUpper
+                val normCif = cand.normCif
+                val prevKolekGroup = classifyBerandaKolekGroup(cand.rawBlnLaluKolek)
+                val akhirKolekGroup = classifyBerandaKolekGroup(cand.rawAkhirBulanKolek)
+                val realParsed = DateTenorUtils.parseYearMonthDay(cand.rawTglReal)
+                val realTotalMonths = realParsed?.let { it.first * 12 + (it.second - 1) }
+
+                fun lookupMonthKolek(offset: Int): String? {
+                    val targetTotalMonths = refYear * 12 + (refMonth - 1) + offset
+                    if (realTotalMonths != null && targetTotalMonths < realTotalMonths) {
+                        return null
+                    }
+                    val targetYr = targetTotalMonths.floorDiv(12)
+                    val targetMo = (targetTotalMonths % 12 + 12) % 12 + 1
+                    val targetKey = if (targetYr % 2 == 0) targetMo + 12 else targetMo
+                    val monthMap = monthlyKolekHistoryByMonth[targetKey]
+                        ?: monthlyKolekHistoryByMonth[targetMo]
+                        ?: return null
+                    return monthMap[rawRek]
+                        ?: (if (digitsRek.isNotBlank()) monthMap[digitsRek] else null)
+                        ?: (if (noZeroRek.isNotBlank()) monthMap[noZeroRek] else null)
+                        ?: (if (fmt15Rek.isNotBlank()) monthMap[fmt15Rek] else null)
+                        ?: (if (last15Rek.isNotBlank()) monthMap[last15Rek] else null)
+                        ?: (if (rawCifUpper.isNotBlank()) monthMap[rawCifUpper] else null)
+                        ?: (if (normCif.isNotBlank()) monthMap[normCif] ?: monthMap["CIF-$normCif"] else null)
+                }
+
+                val pipelineCustItem = resolvedCust.copy(
+                    kolek = cand.pipelineKolekStr.ifBlank { resolvedCust.kolek }
+                )
+
+                if (cand.isKurSeg) {
+                    var historyAllLancar = prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR"
+                    if (historyAllLancar) {
+                        for (offset in offsetsRange12) {
+                            val foundHistKolek = lookupMonthKolek(offset)
+                            if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
+                                if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
+                                    historyAllLancar = false
+                                    break
+                                }
+                            }
+                        }
+                    }
+                    if (historyAllLancar) {
+                        pipelineOs += resolvedCust.osPinjaman
+                        pipelineList.add(pipelineCustItem)
+                        pipelineKurCount++
+                    }
+                } else {
+                    var last6AllLancar = prevKolekGroup.isBlank() || prevKolekGroup == "LANCAR"
+                    for (offset in offsetsRange6) {
+                        val foundHistKolek = lookupMonthKolek(offset)
+                        if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
+                            if (classifyBerandaKolekGroup(foundHistKolek) != "LANCAR") {
+                                last6AllLancar = false
+                                break
+                            }
+                        }
+                    }
+                    var everSmlIn12Months = prevKolekGroup == "SML" || akhirKolekGroup == "SML"
+                    if (!everSmlIn12Months) {
+                        for (offset in offsetsRange12) {
+                            val foundHistKolek = lookupMonthKolek(offset)
+                            if (!foundHistKolek.isNullOrBlank() && foundHistKolek.trim() != "-") {
+                                if (classifyBerandaKolekGroup(foundHistKolek) == "SML") {
+                                    everSmlIn12Months = true
+                                    break
+                                }
+                            }
+                        }
+                    }
+
+                    if (everSmlIn12Months) {
+                        pipelineOs += resolvedCust.osPinjaman
+                        pipelineList.add(pipelineCustItem)
+                        pipelineKupedesKuningCount++
+                        if (rawRek.isNotBlank()) pipelineKupedesKuningKeys.add(rawRek)
+                        if (digitsRek.isNotBlank()) pipelineKupedesKuningKeys.add(digitsRek)
+                        if (noZeroRek.isNotBlank()) pipelineKupedesKuningKeys.add(noZeroRek)
+                        if (resolvedCust.cif.isNotBlank()) pipelineKupedesKuningKeys.add(resolvedCust.cif.trim())
+                        if (normCif.isNotBlank()) pipelineKupedesKuningKeys.add(normCif)
+                        if (resolvedCust.namaNasabah.isNotBlank()) pipelineKupedesKuningKeys.add(resolvedCust.namaNasabah.trim())
+                    } else if (last6AllLancar) {
+                        pipelineOs += resolvedCust.osPinjaman
+                        pipelineList.add(pipelineCustItem)
+                        pipelineKupedesCount++
+                    }
+                }
+            }
+
             // Evaluate Lupus: nasabah sudah lunas dalam 6 bulan terakhir dengan posisi kolek Lancar
             val shortMonthLabelsLupus = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des")
             val refTotalMonthsIndex = refYear * 12 + (refMonth - 1)
             val seenLupusAcctKeys = HashSet<String>(256)
+            val targetCleanName = cleanMantriNameOnly(displayName)
+
+            fun matchMantriLocal(list: List<CustomerEntity>): List<CustomerEntity> {
+                if (loggedInPN.isBlank()) return emptyList()
+                val trimmedLoginPn = loggedInPN.trim()
+                return list.filter { cust ->
+                    val rawRek = cust.noRekening.trim()
+                    val cleanRek = rawRek.replace("-", "").replace(".", "").trim()
+                    val mainCust = mainByRek[rawRek]
+                        ?: mainByRek[cleanRek]
+                        ?: (if (cust.cif.isNotBlank()) mainByCif[cust.cif.trim().uppercase()] else null)
+
+                    val custPnDigits = cust.pnMantri.filter { it.isDigit() }.trimStart('0')
+                    val mainPnDigits = mainCust?.pnMantri?.filter { it.isDigit() }?.trimStart('0') ?: ""
+                    val custMantriClean = cleanMantriNameOnly(cust.namaMantri)
+                    val mainMantriClean = mainCust?.let { cleanMantriNameOnly(it.namaMantri) } ?: ""
+
+                    (cleanPnDigits.isNotBlank() && (custPnDigits == cleanPnDigits || mainPnDigits == cleanPnDigits)) ||
+                        cust.pnMantri.trim().equals(trimmedLoginPn, ignoreCase = true) ||
+                        (mainCust != null && mainCust.pnMantri.trim().equals(trimmedLoginPn, ignoreCase = true)) ||
+                        cust.namaMantri.contains(trimmedLoginPn, ignoreCase = true) ||
+                        cust.namaMantri.contains(displayName, ignoreCase = true) ||
+                        (targetCleanName.isNotBlank() && (
+                            custMantriClean.equals(targetCleanName, ignoreCase = true) ||
+                                mainMantriClean.equals(targetCleanName, ignoreCase = true)
+                            ))
+                }
+            }
 
             fun shiftRefYm(deltaMonths: Int): Pair<Int, Int> {
                 val tm = refTotalMonthsIndex + deltaMonths
@@ -1482,7 +1727,7 @@ fun BerandaScreenView(
             ) {
                 if (rawSnapshot.isEmpty()) return
                 val scopedList = if (effectiveScope == BerandaScope.KELOLAAN && loggedInPN.isNotBlank()) {
-                    matchMantri(rawSnapshot)
+                    matchMantriLocal(rawSnapshot)
                 } else {
                     rawSnapshot
                 }
@@ -1659,52 +1904,7 @@ fun BerandaScreenView(
             )
             val combinedPipelineList = sortedActivePipeline + sortedLupusPipeline
 
-            val itemComparator = compareByDescending<BerandaAlertCustomerItem> { it.totalTunggakan }
-                .thenByDescending { it.osPinjaman }
-                .thenBy { it.namaNasabah.lowercase() }
-
-            val sortedSegmen = segmenBuckets.entries
-                .map { (name, pair) -> Triple(name, pair.first, pair.second) }
-                .sortedByDescending { it.second }
-
-            val sortedNotifications = notifResult.sortedWith(
-                compareByDescending<BerandaNotificationCustomerItem> { it.isActivityToday && it.isJatuhTempo }
-                    .thenByDescending { it.isActivityToday }
-                    .thenByDescending { it.activityTodayAmount }
-                    .thenByDescending { it.totalTunggakan }
-                    .thenByDescending { it.osPinjaman }
-                    .thenBy { it.namaNasabah.lowercase() }
-            )
-
-            BerandaPortfolioDerived(
-                kelolaanSegmenSource = segmenSource,
-                resolvedBerandaCustomers = resolvedCustomers,
-                segmenKelolaanGroups = sortedSegmen,
-                tusimData = BerandaAlertCategoryData(
-                    summary = UnitSummaryData(os = tusimOs, debtors = tusimCount),
-                    customers = tusimList.sortedWith(
-                        compareByDescending<BerandaAlertCustomerItem> { it.saldoTabungan }
-                            .thenByDescending { it.totalTunggakan }
-                            .thenByDescending { it.osPinjaman }
-                            .thenBy { it.namaNasabah.lowercase() }
-                    )
-                ),
-                tucilData = BerandaAlertCategoryData(
-                    summary = UnitSummaryData(os = tucilOs, debtors = tucilCount),
-                    customers = tucilList.sortedWith(itemComparator)
-                ),
-                tunggakanUnder6Data = BerandaAlertCategoryData(
-                    summary = UnitSummaryData(os = tg6Os, debtors = tg6Count),
-                    customers = tg6List.sortedWith(itemComparator)
-                ),
-                newSmlData = BerandaAlertCategoryData(
-                    summary = UnitSummaryData(os = newSmlOs, debtors = newSmlCount),
-                    customers = newSmlList.sortedWith(itemComparator)
-                ),
-                newNplData = BerandaAlertCategoryData(
-                    summary = UnitSummaryData(os = newNplOs, debtors = newNplCount),
-                    customers = newNplList.sortedWith(itemComparator)
-                ),
+            BerandaPipelineDerived(
                 pipelineCustomers = combinedPipelineList,
                 pipelineSummary = UnitSummaryData(os = pipelineOs, debtors = combinedPipelineList.size),
                 pipelineKurCount = pipelineKurCount,
@@ -1713,28 +1913,18 @@ fun BerandaScreenView(
                 pipelineLupusCount = pipelineLupusCount,
                 pipelineKupedesKuningKeys = pipelineKupedesKuningKeys,
                 pipelineLupusKeys = pipelineLupusKeys,
-                pipelineLupusPaidLabelByKey = pipelineLupusPaidLabelByKey,
-                savingsSaldoByKey = savingsSaldoByKey,
-                kolekTransitionByKey = kolekTransitionByKey,
-                notificationCustomers = sortedNotifications
+                pipelineLupusPaidLabelByKey = pipelineLupusPaidLabelByKey
             )
         }
 
-        cachedPortfolioEntry = BerandaPortfolioCacheEntry(
-            monitoring = monitoringCustomers,
+        cachedPipelineEntry = BerandaPipelineCacheEntry(
+            coreResult = corePortfolioDerived,
+            monthlyKolekHistoryByMonth = monthlyKolekHistoryByMonth,
+            monthlyCustomersByMonth = monthlyCustomersByMonth,
             daily = dailyCustomers,
             akhir = akhirBulanCustomers,
             bulanLalu = bulanLaluCustomers,
-            kelolaanCustomers = kelolaanCustomers,
-            dailyDataMap = dailyDataMap,
-            priorMonthLw321KolekMap = priorMonthLw321KolekMap,
-            monthlyKolekHistoryByMonth = monthlyKolekHistoryByMonth,
-            monthlyCustomersByMonth = monthlyCustomersByMonth,
-            periodDateDaily = periodDateDaily,
-            periodDateAkhirBulan = periodDateAkhirBulan,
             periodDateBulanLalu = periodDateBulanLalu,
-            di319Rows = di319Rows,
-            collectionReportMap = collectionReportMap,
             loggedInPN = loggedInPN,
             cleanPnDigits = cleanPnDigits,
             displayName = displayName,
@@ -1744,34 +1934,82 @@ fun BerandaScreenView(
         value = computed
     }
 
-    val resolvedBerandaCustomers = portfolioDerived.resolvedBerandaCustomers
-    val segmenKelolaanGroups = portfolioDerived.segmenKelolaanGroups
-    val tusimData = portfolioDerived.tusimData
-    val tucilData = portfolioDerived.tucilData
-    val tunggakanUnder6Data = portfolioDerived.tunggakanUnder6Data
-    val newSmlData = portfolioDerived.newSmlData
-    val newNplData = portfolioDerived.newNplData
-    val pipelineCustomers = portfolioDerived.pipelineCustomers
-    val pipelineSummary = portfolioDerived.pipelineSummary
-    val pipelineKurCount = portfolioDerived.pipelineKurCount
-    val pipelineKupedesCount = portfolioDerived.pipelineKupedesCount
-    val pipelineKupedesKuningCount = portfolioDerived.pipelineKupedesKuningCount
-    val pipelineLupusCount = portfolioDerived.pipelineLupusCount
-    val pipelineKupedesKuningKeys = portfolioDerived.pipelineKupedesKuningKeys
-    val pipelineLupusKeys = portfolioDerived.pipelineLupusKeys
-    val pipelineLupusPaidLabelByKey = portfolioDerived.pipelineLupusPaidLabelByKey
-    val savingsSaldoByKey = portfolioDerived.savingsSaldoByKey
-    val kolekTransitionByKey = portfolioDerived.kolekTransitionByKey
-    val tusimSummary = tusimData.summary
-    val tucilSummary = tucilData.summary
-    val tunggakanUnder6Summary = tunggakanUnder6Data.summary
-    val newSmlSummary = newSmlData.summary
-    val newNplSummary = newNplData.summary
-    val notificationCustomers = portfolioDerived.notificationCustomers
+    val scopeCacheKey = if (effectiveScope == BerandaScope.KELOLAAN && cleanPnDigits.isNotBlank()) {
+        "KELOLAAN_$cleanPnDigits"
+    } else {
+        "UNIT"
+    }
+    val quickFallback = berandaQuickSnapshots[scopeCacheKey]
+    val hasCorePortfolio = corePortfolioDerived.resolvedBerandaCustomers.isNotEmpty()
+    val hasPipelinePortfolio = hasCorePortfolio || pipelineDerived.pipelineCustomers.isNotEmpty()
 
-    val bellBadgeCount = notificationCustomers.size +
+    val resolvedBerandaCustomers = corePortfolioDerived.resolvedBerandaCustomers
+    val segmenKelolaanGroups = if (hasCorePortfolio || quickFallback == null) {
+        corePortfolioDerived.segmenKelolaanGroups
+    } else {
+        quickFallback.segmenGroups
+    }
+    val tusimData = corePortfolioDerived.tusimData
+    val tucilData = corePortfolioDerived.tucilData
+    val tunggakanUnder6Data = corePortfolioDerived.tunggakanUnder6Data
+    val newSmlData = corePortfolioDerived.newSmlData
+    val newNplData = corePortfolioDerived.newNplData
+    val pipelineCustomers = pipelineDerived.pipelineCustomers
+    val pipelineSummary = if (hasPipelinePortfolio || quickFallback == null) {
+        pipelineDerived.pipelineSummary
+    } else {
+        quickFallback.pipelineSummary
+    }
+    val pipelineKurCount = if (hasPipelinePortfolio || quickFallback == null) pipelineDerived.pipelineKurCount else quickFallback.pipelineKurCount
+    val pipelineKupedesCount = if (hasPipelinePortfolio || quickFallback == null) pipelineDerived.pipelineKupedesCount else quickFallback.pipelineKupedesCount
+    val pipelineKupedesKuningCount = if (hasPipelinePortfolio || quickFallback == null) pipelineDerived.pipelineKupedesKuningCount else quickFallback.pipelineKupedesKuningCount
+    val pipelineLupusCount = if (hasPipelinePortfolio || quickFallback == null) pipelineDerived.pipelineLupusCount else quickFallback.pipelineLupusCount
+    val pipelineKupedesKuningKeys = pipelineDerived.pipelineKupedesKuningKeys
+    val pipelineLupusKeys = pipelineDerived.pipelineLupusKeys
+    val pipelineLupusPaidLabelByKey = pipelineDerived.pipelineLupusPaidLabelByKey
+    val savingsSaldoByKey = corePortfolioDerived.savingsSaldoByKey
+    val kolekTransitionByKey = corePortfolioDerived.kolekTransitionByKey
+    val tusimSummary = if (hasCorePortfolio || quickFallback == null) tusimData.summary else quickFallback.tusimSummary
+    val tucilSummary = if (hasCorePortfolio || quickFallback == null) tucilData.summary else quickFallback.tucilSummary
+    val tunggakanUnder6Summary = if (hasCorePortfolio || quickFallback == null) tunggakanUnder6Data.summary else quickFallback.tunggakanUnder6Summary
+    val newSmlSummary = if (hasCorePortfolio || quickFallback == null) newSmlData.summary else quickFallback.newSmlSummary
+    val newNplSummary = if (hasCorePortfolio || quickFallback == null) newNplData.summary else quickFallback.newNplSummary
+    val notificationCustomers = corePortfolioDerived.notificationCustomers
+
+    val baseNotifCount = if (hasCorePortfolio || quickFallback == null) {
+        notificationCustomers.size
+    } else {
+        quickFallback.notificationCount
+    }
+    val bellBadgeCount = baseNotifCount +
         (if (hasUpdateAvailable) 1 else 0) +
         (if (isShowingCachedOfflineData) 1 else 0)
+
+    LaunchedEffect(
+        scopeCacheKey,
+        corePortfolioDerived,
+        pipelineDerived
+    ) {
+        if (corePortfolioDerived.resolvedBerandaCustomers.isNotEmpty()) {
+            viewModel.saveBerandaQuickSnapshot(
+                LocalSummaryCache.BerandaQuickSnapshot(
+                    scopeKey = scopeCacheKey,
+                    segmenGroups = corePortfolioDerived.segmenKelolaanGroups,
+                    tusimSummary = corePortfolioDerived.tusimData.summary,
+                    tucilSummary = corePortfolioDerived.tucilData.summary,
+                    tunggakanUnder6Summary = corePortfolioDerived.tunggakanUnder6Data.summary,
+                    newSmlSummary = corePortfolioDerived.newSmlData.summary,
+                    newNplSummary = corePortfolioDerived.newNplData.summary,
+                    pipelineSummary = pipelineDerived.pipelineSummary,
+                    pipelineKurCount = pipelineDerived.pipelineKurCount,
+                    pipelineKupedesCount = pipelineDerived.pipelineKupedesCount,
+                    pipelineKupedesKuningCount = pipelineDerived.pipelineKupedesKuningCount,
+                    pipelineLupusCount = pipelineDerived.pipelineLupusCount,
+                    notificationCount = corePortfolioDerived.notificationCustomers.size
+                )
+            )
+        }
+    }
 
     val bgBitmap by produceState<ImageBitmap?>(initialValue = cachedBerandaBgBitmap, context) {
         if (value != null) return@produceState
@@ -6826,4 +7064,18 @@ private fun calculateKolekSummaryFromList(customers: List<com.example.data.model
         npl = UnitSummaryData(nOs, nDeb),
         lainnya = UnitSummaryData(oOs, oDeb)
     )
+}
+
+internal fun isEligiblePipelineActiveLoan(
+    isKurSeg: Boolean,
+    willPayOffUnder6: Boolean,
+    hasHalfTenor: Boolean,
+    signedRemainingMonths: Int?
+): Boolean {
+    return if (isKurSeg) {
+        willPayOffUnder6 && hasHalfTenor
+    } else {
+        val isActiveUnexpired = signedRemainingMonths == null || signedRemainingMonths >= 0
+        (willPayOffUnder6 && hasHalfTenor) || (hasHalfTenor && isActiveUnexpired)
+    }
 }

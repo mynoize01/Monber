@@ -195,6 +195,93 @@ object LocalSummaryCache {
         }
     }
 
+    data class BerandaQuickSnapshot(
+        val scopeKey: String = "",
+        val segmenGroups: List<Triple<String, Double, Int>> = emptyList(),
+        val tusimSummary: UnitSummaryData = UnitSummaryData(),
+        val tucilSummary: UnitSummaryData = UnitSummaryData(),
+        val tunggakanUnder6Summary: UnitSummaryData = UnitSummaryData(),
+        val newSmlSummary: UnitSummaryData = UnitSummaryData(),
+        val newNplSummary: UnitSummaryData = UnitSummaryData(),
+        val pipelineSummary: UnitSummaryData = UnitSummaryData(),
+        val pipelineKurCount: Int = 0,
+        val pipelineKupedesCount: Int = 0,
+        val pipelineKupedesKuningCount: Int = 0,
+        val pipelineLupusCount: Int = 0,
+        val notificationCount: Int = 0
+    )
+
+    fun serializeBerandaQuickSnapshots(map: Map<String, BerandaQuickSnapshot>): String {
+        val root = JSONObject()
+        map.forEach { (scopeKey, snap) ->
+            val obj = JSONObject().apply {
+                put("scopeKey", snap.scopeKey)
+                val segArr = JSONArray()
+                snap.segmenGroups.forEach { (name, os, deb) ->
+                    segArr.put(JSONObject().apply {
+                        put("n", name)
+                        put("o", os)
+                        put("d", deb)
+                    })
+                }
+                put("segmenGroups", segArr)
+                put("tusim", unitSummaryToJson(snap.tusimSummary))
+                put("tucil", unitSummaryToJson(snap.tucilSummary))
+                put("tg6", unitSummaryToJson(snap.tunggakanUnder6Summary))
+                put("newSml", unitSummaryToJson(snap.newSmlSummary))
+                put("newNpl", unitSummaryToJson(snap.newNplSummary))
+                put("pipeline", unitSummaryToJson(snap.pipelineSummary))
+                put("pKur", snap.pipelineKurCount)
+                put("pKup", snap.pipelineKupedesCount)
+                put("pKupKun", snap.pipelineKupedesKuningCount)
+                put("pLup", snap.pipelineLupusCount)
+                put("notifCount", snap.notificationCount)
+            }
+            root.put(scopeKey, obj)
+        }
+        return root.toString()
+    }
+
+    fun deserializeBerandaQuickSnapshots(jsonText: String): Map<String, BerandaQuickSnapshot> {
+        return try {
+            if (jsonText.isBlank()) return emptyMap()
+            val root = JSONObject(jsonText)
+            val result = mutableMapOf<String, BerandaQuickSnapshot>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val scopeKey = keys.next()
+                val obj = root.optJSONObject(scopeKey) ?: continue
+                val segArr = obj.optJSONArray("segmenGroups")
+                val segs = ArrayList<Triple<String, Double, Int>>(segArr?.length() ?: 0)
+                if (segArr != null) {
+                    for (i in 0 until segArr.length()) {
+                        val sObj = segArr.optJSONObject(i) ?: continue
+                        segs.add(Triple(sObj.optString("n", ""), sObj.optDouble("o", 0.0), sObj.optInt("d", 0)))
+                    }
+                }
+                result[scopeKey] = BerandaQuickSnapshot(
+                    scopeKey = obj.optString("scopeKey", scopeKey),
+                    segmenGroups = segs,
+                    tusimSummary = jsonToUnitSummary(obj.optJSONObject("tusim")),
+                    tucilSummary = jsonToUnitSummary(obj.optJSONObject("tucil")),
+                    tunggakanUnder6Summary = jsonToUnitSummary(obj.optJSONObject("tg6")),
+                    newSmlSummary = jsonToUnitSummary(obj.optJSONObject("newSml")),
+                    newNplSummary = jsonToUnitSummary(obj.optJSONObject("newNpl")),
+                    pipelineSummary = jsonToUnitSummary(obj.optJSONObject("pipeline")),
+                    pipelineKurCount = obj.optInt("pKur", 0),
+                    pipelineKupedesCount = obj.optInt("pKup", 0),
+                    pipelineKupedesKuningCount = obj.optInt("pKupKun", 0),
+                    pipelineLupusCount = obj.optInt("pLup", 0),
+                    notificationCount = obj.optInt("notifCount", 0)
+                )
+            }
+            result
+        } catch (e: Exception) {
+            android.util.Log.e("LocalSummaryCache", "Error deserializing beranda quick snapshots", e)
+            emptyMap()
+        }
+    }
+
     // --- 24-Month Kolek History Cache ---
 
     fun saveMonthlyKolekMap(context: Context, month: Int, map: Map<String, String>) {

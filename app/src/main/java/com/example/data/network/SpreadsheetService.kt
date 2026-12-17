@@ -53,9 +53,31 @@ object SpreadsheetService {
     private const val TAG = "SpreadsheetService"
 
     private val okHttpDispatcher = Dispatcher().apply {
-        maxRequests = 16
-        maxRequestsPerHost = 6
+        maxRequests = 24
+        maxRequestsPerHost = 10
     }
+
+    private val DATE_TOKEN_REGEX = Regex("""^(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2})$""")
+    private val NON_ALNUM_REGEX = Regex("[^A-Z0-9]")
+    private val DIGITS_REGEX = Regex("[0-9]")
+    private val LEADING_DASH_SPACE_REGEX = Regex("^[- ]+")
+    private val LEADING_DASH_UNDERSCORE_SPACE_REGEX = Regex("^[-_\\s]+")
+    private val LEADING_DASH_DOT_SPACE_REGEX = Regex("^[- .]+")
+    private val MULTI_WHITESPACE_REGEX = Regex("\\s+")
+    private val WORD_RATE_REGEX = Regex("\\brate\\b")
+    private val INVALID_MANTRI_WORDS = setOf(
+        "MIKRO", "UNIT", "KREDIT", "KUR", "KUPEDES", "BRITAMA", "SIMPEDES",
+        "AO", "MANTRI", "PETUGAS", "PENGELOLA", "SINGLEPN", "STATUS",
+        "AKTIF", "PASIF", "TIDAK TERIDENTIFIKASI", "DEBITUR", "NASABAH"
+    )
+    private val SEGMEN_MAPPING = mapOf(
+        "4E" to "KUR", "4J" to "KUR", "1L" to "KUPRA", "1K" to "KUPRA",
+        "SX" to "KUR", "P2" to "KUR", "1H" to "KUPEDES", "8F" to "KUPEDES",
+        "HU" to "KUPEDES", "HY" to "KUPEDES", "LQ" to "KUPEDES", "LI" to "KUPEDES",
+        "1G" to "KUPEDES", "2R" to "KUR", "2F" to "KUR", "2I" to "KUR",
+        "5G" to "PUMK", "5T" to "KUPEDES", "5S" to "KUPEDES", "8E" to "KUPEDES",
+        "5R" to "KUPEDES", "5Q" to "KUPEDES", "2J" to "KUR", "1Q" to "CASH COLLATERAL"
+    )
 
     private val client = OkHttpClient.Builder()
         .dispatcher(okHttpDispatcher)
@@ -146,10 +168,10 @@ object SpreadsheetService {
     /**
      * Splits CSV text into logical records while keeping multiline quoted cells (e.g. "Tanggal Realisasi...\nDate Printed...") on a single logical row.
      */
-    internal fun splitCsvRecords(csvContent: String): List<String> {
-        val clean = csvContent.removePrefix("\uFEFF")
+    internal fun splitCsvRecords(csvContent: String, maxRecords: Int = Int.MAX_VALUE): List<String> {
+        val clean = if (csvContent.startsWith("\uFEFF")) csvContent.substring(1) else csvContent
         if (clean.isBlank()) return emptyList()
-        val records = ArrayList<String>(128)
+        val records = ArrayList<String>(if (maxRecords < 128) maxRecords else 128)
         val current = StringBuilder(256)
         var inQuotes = false
         var i = 0
@@ -182,6 +204,9 @@ object SpreadsheetService {
                         val row = current.toString().trim()
                         if (row.isNotEmpty()) {
                             records.add(row)
+                            if (records.size >= maxRecords) {
+                                return records
+                            }
                         }
                         current.setLength(0)
                     }
@@ -191,7 +216,7 @@ object SpreadsheetService {
             i++
         }
         val last = current.toString().trim()
-        if (last.isNotEmpty()) {
+        if (last.isNotEmpty() && records.size < maxRecords) {
             records.add(last)
         }
         return records
@@ -312,10 +337,10 @@ object SpreadsheetService {
 
     fun extractPeriodeDateFromCsv(csvContent: String): String {
         try {
-            val records = splitCsvRecords(csvContent)
+            val records = splitCsvRecords(csvContent, maxRecords = 35)
             if (records.isEmpty()) return ""
             val (delim, lines) = detectDelimiterAndNormalizeRecords(records)
-            val dateRegex = Regex("""^(\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2})$""")
+            val dateRegex = DATE_TOKEN_REGEX
 
             var headerIdx = -1
             var periodeIdx = -1
@@ -590,12 +615,12 @@ object SpreadsheetService {
     }
 
     private fun getNormalizedCifKey(cif: String): String {
-        val clean = cif.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
+        val clean = cif.trim().uppercase().replace(NON_ALNUM_REGEX, "")
         return clean.dropWhile { it == '0' }
     }
 
     private fun getNormalizedRekKey(rek: String): String {
-        val clean = rek.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
+        val clean = rek.trim().uppercase().replace(NON_ALNUM_REGEX, "")
         val normalizedRek = if (clean.length > 15) clean.substring(clean.length - 15) else clean
         return normalizedRek.dropWhile { it == '0' }
     }
@@ -2160,7 +2185,7 @@ object SpreadsheetService {
                                 hasExactRateCol = true
                             }
                         }
-                        !hasExactRateCol && rateIdx == -1 && (cleanCol.contains("suku bunga") || cleanCol.contains("suku_bunga") || cleanCol.contains("bunga %") || Regex("\\brate\\b").containsMatchIn(cleanCol)) -> rateIdx = idx
+                        !hasExactRateCol && rateIdx == -1 && (cleanCol.contains("suku bunga") || cleanCol.contains("suku_bunga") || cleanCol.contains("bunga %") || WORD_RATE_REGEX.containsMatchIn(cleanCol)) -> rateIdx = idx
                         normCol == "flag" || cleanCol.contains("flag") -> {
                             if (!hasExactFlagCol || normCol == "flag") {
                                 flagIdx = idx
@@ -2222,6 +2247,27 @@ object SpreadsheetService {
             }
         }
 
+        val colTIdxConst = if (tenorIdx != -1) tenorIdx else if (isBCMerged) 18 else 19
+        val headerAtColTConst = headerCols.getOrNull(colTIdxConst)?.trim()?.lowercase().orEmpty()
+        val isColTOtherFieldConst = headerAtColTConst.isNotBlank() && (
+            headerAtColTConst.contains("rate") ||
+            headerAtColTConst.contains("suku bunga") ||
+            headerAtColTConst.contains("flag") ||
+            headerAtColTConst.contains("cif") ||
+            headerAtColTConst.contains("rekening") ||
+            headerAtColTConst.contains("plafond") ||
+            headerAtColTConst.contains("plafon") ||
+            headerAtColTConst.contains("sisa pokok") ||
+            headerAtColTConst.contains("baki") ||
+            headerAtColTConst.contains("nama") ||
+            headerAtColTConst.contains("alamat") ||
+            headerAtColTConst.contains("kolek") ||
+            headerAtColTConst.contains("tunggakan") ||
+            headerAtColTConst.contains("tgl") ||
+            headerAtColTConst.contains("tanggal")
+        )
+        val hasKolekCols = kolekLancarIdx != -1 || kolekDpkIdx != -1 || kolekKurangLancarIdx != -1 || kolekDiragukanIdx != -1 || kolekMacetIdx != -1
+
         for (i in startLine until lines.size) {
             val originalCols = splitCsvLine(lines[i], delimiter)
             if (originalCols.size < 3) continue
@@ -2247,17 +2293,19 @@ object SpreadsheetService {
             val rawEkstrakompPlf = if (menuType == "EKSTRAKOMP" && plafondIdx != -1 && plafondIdx < originalCols.size) originalCols[plafondIdx] else null
             val plafondStr = rawEkstrakompPlf?.takeIf { it.isNotBlank() } ?: originalCols.getOrNull(currentPlafondIdx) ?: "0"
             
+            // Calculate Kolek columns once and reuse for OS and Kolek
+            val kLancar = if (kolekLancarIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekLancarIdx) ?: "0") else 0.0
+            val kDpk = if (kolekDpkIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekDpkIdx) ?: "0") else 0.0
+            val kKL = if (kolekKurangLancarIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekKurangLancarIdx) ?: "0") else 0.0
+            val kDiragukan = if (kolekDiragukanIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekDiragukanIdx) ?: "0") else 0.0
+            val kMacet = if (kolekMacetIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekMacetIdx) ?: "0") else 0.0
+
             // Calculate OS from kolektibilitas columns or fallback to currentOsIdx if not found
             val os: Double = if (menuType == "EKSTRAKOMP") {
                 val rawOsStr = (if (osIdx != -1 && osIdx < originalCols.size) originalCols[osIdx] else null) ?: originalCols.getOrNull(27) ?: "0"
                 parseCustomFormulaDouble(rawOsStr)
-            } else if (kolekLancarIdx != -1 || kolekDpkIdx != -1 || kolekKurangLancarIdx != -1 || kolekDiragukanIdx != -1 || kolekMacetIdx != -1) {
-                val lancar = if (kolekLancarIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekLancarIdx) ?: "0") else 0.0
-                val dpk = if (kolekDpkIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekDpkIdx) ?: "0") else 0.0
-                val kurangLancar = if (kolekKurangLancarIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekKurangLancarIdx) ?: "0") else 0.0
-                val diragukan = if (kolekDiragukanIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekDiragukanIdx) ?: "0") else 0.0
-                val macet = if (kolekMacetIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekMacetIdx) ?: "0") else 0.0
-                lancar + dpk + kurangLancar + diragukan + macet
+            } else if (hasKolekCols) {
+                kLancar + kDpk + kKL + kDiragukan + kMacet
             } else {
                 parseFormattedDouble(originalCols.getOrNull(currentOsIdx) ?: "0")
             }
@@ -2278,13 +2326,6 @@ object SpreadsheetService {
                 }
             }
             val tglLunas = if (tglLunasIdx != -1) originalCols.getOrNull(tglLunasIdx)?.trim() ?: "" else ""
-            
-            // Re-fetch lancar, dpk, ... to recalculate kolek
-            val kLancar = if (kolekLancarIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekLancarIdx) ?: "0") else 0.0
-            val kDpk = if (kolekDpkIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekDpkIdx) ?: "0") else 0.0
-            val kKL = if (kolekKurangLancarIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekKurangLancarIdx) ?: "0") else 0.0
-            val kDiragukan = if (kolekDiragukanIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekDiragukanIdx) ?: "0") else 0.0
-            val kMacet = if (kolekMacetIdx != -1) parseFormattedDouble(originalCols.getOrNull(kolekMacetIdx) ?: "0") else 0.0
             
             val kolek = calculateKolek(kLancar, kDpk, kKL, kDiragukan, kMacet, tglLunas, tglReal, periodeStr, nextPmtDateStr)
             
@@ -2310,7 +2351,7 @@ object SpreadsheetService {
                 if (rawALInitial.isNotBlank()) {
                     rawALInitial
                 } else {
-                    val cleaned = mantriRaw.replace(Regex("[0-9]"), "").replace(Regex("^[- ]+"), "").trim()
+                    val cleaned = mantriRaw.replace(DIGITS_REGEX, "").replace(LEADING_DASH_SPACE_REGEX, "").trim()
                     if (cleaned.equals("mikro", ignoreCase = true) || cleaned.equals("unit", ignoreCase = true)) {
                         "TIDAK TERIDENTIFIKASI"
                     } else {
@@ -2577,7 +2618,7 @@ object SpreadsheetService {
                     lw325DailyMap[cif] ?: lw325DailyMap["CIF-$cif"] ?: lw325DailyMap[cleanCif]
                 } else null
                 val byName = if (byRek == null && byCif == null && nama.isNotBlank()) {
-                    val normName = nama.trim().lowercase().replace(Regex("\\s+"), " ")
+                    val normName = nama.trim().lowercase().replace(MULTI_WHITESPACE_REGEX, " ")
                     lw325DailyMap["NAME_${nama.trim().lowercase()}"] ?: lw325DailyMap["NAME_$normName"]
                 } else null
 
@@ -2592,27 +2633,8 @@ object SpreadsheetService {
             }
             val finalSetorPokok = setorPokokVal
             val rate = parseRateDouble(rateStr)
-            val colTIdx = if (tenorIdx != -1) tenorIdx else if (isBCMerged) 18 else 19
-            val headerAtColT = headerCols.getOrNull(colTIdx)?.trim()?.lowercase().orEmpty()
-            val isColTOtherField = headerAtColT.isNotBlank() && (
-                headerAtColT.contains("rate") ||
-                headerAtColT.contains("suku bunga") ||
-                headerAtColT.contains("flag") ||
-                headerAtColT.contains("cif") ||
-                headerAtColT.contains("rekening") ||
-                headerAtColT.contains("plafond") ||
-                headerAtColT.contains("plafon") ||
-                headerAtColT.contains("sisa pokok") ||
-                headerAtColT.contains("baki") ||
-                headerAtColT.contains("nama") ||
-                headerAtColT.contains("alamat") ||
-                headerAtColT.contains("kolek") ||
-                headerAtColT.contains("tunggakan") ||
-                headerAtColT.contains("tgl") ||
-                headerAtColT.contains("tanggal")
-            )
-            val directColTTenor = if (menuType != "EKSTRAKOMP" && !isColTOtherField && colTIdx < originalCols.size) {
-                DateTenorUtils.parseDirectTenorMonths(originalCols[colTIdx])
+            val directColTTenor = if (menuType != "EKSTRAKOMP" && !isColTOtherFieldConst && colTIdxConst < originalCols.size) {
+                DateTenorUtils.parseDirectTenorMonths(originalCols[colTIdxConst])
             } else {
                 null
             }
@@ -2677,11 +2699,10 @@ object SpreadsheetService {
             }
 
             fun formatMantriTitleCase(n: String): String {
-                val c = n.replace(Regex("[0-9]"), "").replace(Regex("^[-_\\s]+"), "").trim()
+                val c = n.replace(DIGITS_REGEX, "").replace(LEADING_DASH_UNDERSCORE_SPACE_REGEX, "").trim()
                 if (c.isBlank()) return ""
                 val up = c.uppercase()
-                val invalidWords = setOf("MIKRO", "UNIT", "KREDIT", "KUR", "KUPEDES", "BRITAMA", "SIMPEDES", "AO", "MANTRI", "PETUGAS", "PENGELOLA", "SINGLEPN", "STATUS", "AKTIF", "PASIF", "TIDAK TERIDENTIFIKASI", "DEBITUR", "NASABAH")
-                if (invalidWords.contains(up) || invalidWords.any { up.startsWith("$it ") || up.endsWith(" $it") }) return ""
+                if (INVALID_MANTRI_WORDS.contains(up) || INVALID_MANTRI_WORDS.any { up.startsWith("$it ") || up.endsWith(" $it") }) return ""
                 return c.split(" ").filter { it.isNotBlank() }
                     .joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
             }
@@ -2821,7 +2842,7 @@ object SpreadsheetService {
                 } else {
                     rawAN
                 }
-                val cleanedPrakarsa = contentAN.trim().replace(Regex("[0-9]"), "").replace(Regex("^[- .]+"), "").trim()
+                val cleanedPrakarsa = contentAN.trim().replace(DIGITS_REGEX, "").replace(LEADING_DASH_DOT_SPACE_REGEX, "").trim()
                 if (cleanedPrakarsa.isNotBlank()) toProperCase(cleanedPrakarsa) else "TIDAK TERIDENTIFIKASI"
             } else if (menuType == "EKSTRAKOMP") {
                 val idxAN = if (isBCMerged) 38 else 39
@@ -2832,7 +2853,7 @@ object SpreadsheetService {
                 } else {
                     rawAN
                 }
-                val cleanedPrakarsa = contentAN.trim().replace(Regex("[0-9]"), "").replace(Regex("^[- .]+"), "").trim()
+                val cleanedPrakarsa = contentAN.trim().replace(DIGITS_REGEX, "").replace(LEADING_DASH_DOT_SPACE_REGEX, "").trim()
                 if (cleanedPrakarsa.isNotBlank()) toProperCase(cleanedPrakarsa) else "TIDAK TERIDENTIFIKASI"
             } else {
                 "TIDAK TERIDENTIFIKASI"
@@ -2881,25 +2902,28 @@ object SpreadsheetService {
      * Splits CSV lines while keeping quoted text intact.
      */
     private fun splitCsvLine(line: String, delimiter: String): List<String> {
-        val result = mutableListOf<String>()
-        var currentToken = StringBuilder()
+        val result = ArrayList<String>(42)
+        val currentToken = StringBuilder(32)
         var inQuotes = false
         var i = 0
-        while (i < line.length) {
+        val len = line.length
+        val delimChar = if (delimiter.length == 1) delimiter[0] else '\u0000'
+        val delimLen = delimiter.length
+        while (i < len) {
             val c = line[i]
-            if (c == '\"') {
+            if (c == '"') {
                 inQuotes = !inQuotes
-            } else if (line.startsWith(delimiter, i) && !inQuotes) {
-                result.add(currentToken.toString())
-                currentToken = StringBuilder()
-                i += delimiter.length - 1
+            } else if (!inQuotes && ((delimLen == 1 && c == delimChar) || (delimLen > 1 && line.startsWith(delimiter, i)))) {
+                result.add(currentToken.toString().trim())
+                currentToken.setLength(0)
+                if (delimLen > 1) i += delimLen - 1
             } else {
                 currentToken.append(c)
             }
             i++
         }
-        result.add(currentToken.toString())
-        return result.map { it.replace("\"", "").trim() }
+        result.add(currentToken.toString().trim())
+        return result
     }
 
     private fun findBestNameIndex(cols: List<String>): Int {
@@ -3067,15 +3091,7 @@ object SpreadsheetService {
 
     private fun mapToSegmenCategory(lnType: String?): String {
         val type = lnType?.trim()?.uppercase() ?: ""
-        val mapping = mapOf(
-            "4E" to "KUR", "4J" to "KUR", "1L" to "KUPRA", "1K" to "KUPRA",
-            "SX" to "KUR", "P2" to "KUR", "1H" to "KUPEDES", "8F" to "KUPEDES",
-            "HU" to "KUPEDES", "HY" to "KUPEDES", "LQ" to "KUPEDES", "LI" to "KUPEDES",
-            "1G" to "KUPEDES", "2R" to "KUR", "2F" to "KUR", "2I" to "KUR",
-            "5G" to "PUMK", "5T" to "KUPEDES", "5S" to "KUPEDES", "8E" to "KUPEDES",
-            "5R" to "KUPEDES", "5Q" to "KUPEDES", "2J" to "KUR", "1Q" to "CASH COLLATERAL"
-        )
-        return mapping[type] ?: type
+        return SEGMEN_MAPPING[type] ?: type
     }
 
 

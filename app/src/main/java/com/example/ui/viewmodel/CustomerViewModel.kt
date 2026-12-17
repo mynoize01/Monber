@@ -166,6 +166,47 @@ Tgl {tanggal}
 const val DEFAULT_COLLECTION_REPORT_URL = "https://docs.google.com/spreadsheets/d/18zR4oepaGYDB3JwHMnADk7Hp6UaZpqUZ/edit?gid=876709050#gid=876709050"
 
 class CustomerViewModel(application: Application) : AndroidViewModel(application) {
+    companion object {
+        private val REGEX_PN_DIGITS = Regex("""\d{4,9}""")
+        private val REGEX_MANTRI_PREFIX = Regex("^(?i)(pn|ao|petugas|pic)\\s*[-/:]*\\s*")
+        private val REGEX_LEADING_DIGITS_SEP = Regex("^[0-9\\s-/.]+\\s*")
+        private val REGEX_PARENS_DIGITS = Regex("\\([0-9\\s-]+\\)")
+        private val REGEX_BRACKETS_DIGITS = Regex("\\[[0-9\\s-]+\\]")
+        private val REGEX_LEADING_NON_ALPHA = Regex("^[^a-zA-Z]+")
+        private val REGEX_MANTRI_DIGITS = Regex("[0-9]")
+        private val REGEX_LEADING_DASH_DOT_SPACE = Regex("^[- .]+")
+        private val REGEX_LEADING_UNDERSCORE_WS = Regex("^[-_\\s]+")
+        private val REGEX_MULTI_WS = Regex("\\s+")
+        private val INVALID_MANTRI_DETAIL_WORDS = setOf(
+            "MIKRO", "UNIT", "KREDIT", "KUR", "KUPEDES", "BRITAMA", "AO",
+            "MANTRI", "PETUGAS", "PENGELOLA", "SINGLEPN", "STATUS",
+            "AKTIF", "PASIF", "TIDAK TERIDENTIFIKASI"
+        )
+
+        fun extractExtraFieldFast(extraColumns: String, vararg prefixes: String): String {
+            if (extraColumns.isEmpty()) return ""
+            for (prefix in prefixes) {
+                var searchFrom = 0
+                while (searchFrom < extraColumns.length) {
+                    val idx = extraColumns.indexOf(prefix, startIndex = searchFrom, ignoreCase = true)
+                    if (idx < 0) break
+                    val isStartOfToken = idx == 0 || (idx >= 2 && extraColumns[idx - 1] == '|' && extraColumns[idx - 2] == '|')
+                    if (isStartOfToken) {
+                        val valStart = idx + prefix.length
+                        val endIdx = extraColumns.indexOf("||", startIndex = valStart)
+                        val raw = if (endIdx < 0) extraColumns.substring(valStart) else extraColumns.substring(valStart, endIdx)
+                        return raw.trim()
+                    }
+                    searchFrom = idx + prefix.length
+                }
+            }
+            return ""
+        }
+    }
+
+    private val mantriNameCache = java.util.concurrent.ConcurrentHashMap<String, String>(512)
+    val berandaQuickSnapshots = MutableStateFlow<Map<String, LocalSummaryCache.BerandaQuickSnapshot>>(emptyMap())
+
     private val database = AppDatabase.getDatabase(application)
     private val repository = CustomerRepository(
         database.customerDao(),
@@ -308,13 +349,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             .apply()
     }
 
+    private val intraCustomersState: StateFlow<List<CustomerEntity>> =
+        repository.getCustomersFlow("INTRAKOMP")
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    private val ekstraCustomersState: StateFlow<List<CustomerEntity>> =
+        repository.getCustomersFlow("EKSTRAKOMP")
+            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     val allIntraAndEkstraCustomers: StateFlow<List<com.example.data.model.CustomerEntity>> = repository.getAllIntraAndEkstraCustomers()
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val monitoringCustomers: StateFlow<List<com.example.data.model.CustomerEntity>> = repository.getCustomersFlow("INTRAKOMP")
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val monitoringCustomers: StateFlow<List<com.example.data.model.CustomerEntity>> = intraCustomersState
     
     val dailyDataMap = MutableStateFlow<Map<String, com.example.data.model.CustomerEntity>>(emptyMap())
     val summaryBulanLalu = MutableStateFlow(UnitSummaryData())
@@ -531,52 +577,48 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     val priorMonthLw321KolekMap = MutableStateFlow<Map<String, String>>(emptyMap())
     
     val loggedInPN = MutableStateFlow(sharedPrefs.getString("logged_in_pn", "") ?: "")
-    val loggedInMantriDetails: StateFlow<String> = loggedInPN.flatMapLatest { pn ->
-        repository.getCustomersFlow("INTRAKOMP").map { customers ->
-            if (pn.isBlank()) ""
-            else {
-                val cleanPn = pn.trim()
-                val rawDigits = Regex("""\d{4,9}""").find(cleanPn)?.value ?: cleanPn
-                val digits = rawDigits.trimStart('0').ifEmpty { rawDigits }
+    val loggedInMantriDetails: StateFlow<String> = combine(loggedInPN, intraCustomersState) { pn, customers ->
+        if (pn.isBlank()) ""
+        else {
+            val cleanPn = pn.trim()
+            val rawDigits = REGEX_PN_DIGITS.find(cleanPn)?.value ?: cleanPn
+            val digits = rawDigits.trimStart('0').ifEmpty { rawDigits }
 
-                val invalidWords = setOf("MIKRO", "UNIT", "KREDIT", "KUR", "KUPEDES", "BRITAMA", "AO", "MANTRI", "PETUGAS", "PENGELOLA", "SINGLEPN", "STATUS", "AKTIF", "PASIF", "TIDAK TERIDENTIFIKASI")
+            fun cleanName(n: String): String {
+                val c = n.replace(REGEX_MANTRI_DIGITS, "").replace(REGEX_LEADING_UNDERSCORE_WS, "").trim()
+                if (c.isBlank()) return ""
+                val up = c.uppercase()
+                if (INVALID_MANTRI_DETAIL_WORDS.contains(up) || INVALID_MANTRI_DETAIL_WORDS.any { up.startsWith("$it ") || up.endsWith(" $it") }) return ""
+                return c.split(" ").filter { it.isNotBlank() }
+                    .joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
+            }
 
-                fun cleanName(n: String): String {
-                    val c = n.replace(Regex("[0-9]"), "").replace(Regex("^[-_\\s]+"), "").trim()
-                    if (c.isBlank()) return ""
-                    val up = c.uppercase()
-                    if (invalidWords.contains(up) || invalidWords.any { up.startsWith("$it ") || up.endsWith(" $it") }) return ""
-                    return c.split(" ").filter { it.isNotBlank() }
-                        .joinToString(" ") { w -> w.lowercase().replaceFirstChar { it.uppercase() } }
-                }
-
-                val match = customers.find { cust ->
-                    val custPn = cust.pnMantri.trim()
-                    val custDigits = custPn.filter { it.isDigit() }.trimStart('0')
-                    (custDigits.isNotBlank() && custDigits == digits) ||
+            val match = customers.find { cust ->
+                val custPn = cust.pnMantri.trim()
+                val custDigits = custPn.filter { it.isDigit() }.trimStart('0')
+                (custDigits.isNotBlank() && custDigits == digits) ||
                     (cust.namaMantri.isNotBlank() && cleanName(cust.namaMantri).isNotBlank() && cust.namaMantri.contains(cleanPn, ignoreCase = true))
-                }
+            }
 
-                val foundName = when {
-                    match != null && cleanName(match.namaMantri).isNotBlank() ->
-                        cleanName(match.namaMantri)
-                    digits == "207803" || cleanPn.contains("207803") ->
-                        "Nurul Mubin"
-                    cleanPn.contains(" - ") && cleanName(cleanPn.substringAfter(" - ")).isNotBlank() ->
-                        cleanName(cleanPn.substringAfter(" - "))
-                    !cleanPn.any { it.isDigit() } && cleanName(cleanPn).isNotBlank() ->
-                        cleanName(cleanPn)
-                    else -> ""
-                }
+            val foundName = when {
+                match != null && cleanName(match.namaMantri).isNotBlank() ->
+                    cleanName(match.namaMantri)
+                digits == "207803" || cleanPn.contains("207803") ->
+                    "Nurul Mubin"
+                cleanPn.contains(" - ") && cleanName(cleanPn.substringAfter(" - ")).isNotBlank() ->
+                    cleanName(cleanPn.substringAfter(" - "))
+                !cleanPn.any { it.isDigit() } && cleanName(cleanPn).isNotBlank() ->
+                    cleanName(cleanPn)
+                else -> ""
+            }
 
-                when {
-                    !digits.any { it.isDigit() } -> foundName.ifBlank { cleanPn }
-                    foundName.isNotBlank() -> "$digits - $foundName"
-                    else -> digits
-                }
+            when {
+                !digits.any { it.isDigit() } -> foundName.ifBlank { cleanPn }
+                foundName.isNotBlank() -> "$digits - $foundName"
+                else -> digits
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 
     fun saveLogin(pn: String) {
         val trimmed = pn.trim()
@@ -1308,46 +1350,65 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 var changed = false
                 val missingMonths = mutableListOf<Int>()
 
-                // 1. Hydrate all Room-cached months quickly first
-                for (m in 1..12) {
+                val hydratedCustomers = monthlyCustomersByMonth.value.toMutableMap()
+                val monthsNeedingRoom = (1..12).filter { m ->
                     val url = lw321AllUrls[m]?.value ?: ""
                     val isDirty = isMonthHistoryDirty(m, url)
-                    if (!forceRefresh && !isDirty && updatedSummary.containsKey(m) && updatedKolek.containsKey(m)) {
-                        continue
+                    !forceRefresh && !isDirty && (!updatedSummary.containsKey(m) || !updatedKolek.containsKey(m))
+                }
+
+                // 1. Hydrate all Room-cached months concurrently
+                if (monthsNeedingRoom.isNotEmpty()) {
+                    val roomMonthLists = coroutineScope {
+                        monthsNeedingRoom.map { m ->
+                            async(Dispatchers.IO) { m to repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m") }
+                        }.awaitAll()
                     }
-
-                    val cachedRoomMonth = if (!forceRefresh && !isDirty) {
-                        repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
-                    } else emptyList()
-
-                    if (cachedRoomMonth.isNotEmpty()) {
-                        monthlyCustomersByMonth.value = monthlyCustomersByMonth.value + (m to cachedRoomMonth)
-                        val computed = withContext(Dispatchers.Default) {
-                            val sumData = UnitSummaryData(
-                                os = cachedRoomMonth.sumOf { it.osPinjaman },
-                                debtors = cachedRoomMonth.size
-                            )
-                            val kolekData = calculateKolekSummary(cachedRoomMonth)
-                            val mantriData = calculateMantriSummaries(cachedRoomMonth)
-                            val historyPair = if (m !in sessionSyncedHistoryMonths && monthlyLw321KolekCache[m].isNullOrEmpty()) {
-                                buildHistoryMapsFromEntities(cachedRoomMonth)
-                            } else null
-                            Triple(sumData, kolekData, mantriData) to historyPair
+                    for ((m, cachedRoomMonth) in roomMonthLists) {
+                        if (cachedRoomMonth.isNotEmpty()) {
+                            hydratedCustomers[m] = cachedRoomMonth
+                            val computed = withContext(Dispatchers.Default) {
+                                val sumData = UnitSummaryData(
+                                    os = cachedRoomMonth.sumOf { it.osPinjaman },
+                                    debtors = cachedRoomMonth.size
+                                )
+                                val kolekData = calculateKolekSummary(cachedRoomMonth)
+                                val mantriData = calculateMantriSummaries(cachedRoomMonth)
+                                val historyPair = if (m !in sessionSyncedHistoryMonths && monthlyLw321KolekCache[m].isNullOrEmpty()) {
+                                    buildHistoryMapsFromEntities(cachedRoomMonth)
+                                } else null
+                                Triple(sumData, kolekData, mantriData) to historyPair
+                            }
+                            updatedSummary[m] = computed.first.first
+                            updatedKolek[m] = computed.first.second
+                            updatedMantri[m] = computed.first.third
+                            computed.second?.let { derived ->
+                                if (derived.kolekMap.isNotEmpty()) monthlyLw321KolekCache.putIfAbsent(m, derived.kolekMap)
+                                if (derived.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache.putIfAbsent(m, derived.tunggakanMap)
+                                if (derived.osMap.isNotEmpty()) monthlyLw321OsCache.putIfAbsent(m, derived.osMap)
+                            }
+                            changed = true
+                        } else if (hasNetwork) {
+                            missingMonths.add(m)
                         }
-                        updatedSummary[m] = computed.first.first
-                        updatedKolek[m] = computed.first.second
-                        updatedMantri[m] = computed.first.third
-                        computed.second?.let { derived ->
-                            if (derived.kolekMap.isNotEmpty()) monthlyLw321KolekCache.putIfAbsent(m, derived.kolekMap)
-                            if (derived.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache.putIfAbsent(m, derived.tunggakanMap)
-                            if (derived.osMap.isNotEmpty()) monthlyLw321OsCache.putIfAbsent(m, derived.osMap)
+                    }
+                }
+                if (forceRefresh && hasNetwork) {
+                    for (m in 1..12) {
+                        if (m !in missingMonths) missingMonths.add(m)
+                    }
+                } else if (hasNetwork) {
+                    for (m in 1..12) {
+                        val url = lw321AllUrls[m]?.value ?: ""
+                        if (url.isNotBlank() && isMonthHistoryDirty(m, url) && m !in missingMonths) {
+                            missingMonths.add(m)
                         }
-                        changed = true
-                    } else if (hasNetwork) {
-                        missingMonths.add(m)
                     }
                 }
 
+                if (hydratedCustomers.size != monthlyCustomersByMonth.value.size || changed) {
+                    monthlyCustomersByMonth.value = hydratedCustomers.toMap()
+                }
                 if (changed) {
                     dashboardMonthlySummary.value = updatedSummary.toMap()
                     dashboardMonthlyKolekSummary.value = updatedKolek.toMap()
@@ -1355,7 +1416,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     publishMonthlyKolekHistory()
                 }
 
-                // 2. Fetch uncached months concurrently via Flow + Semaphore-bounded Deferred execution
+                // 2. Fetch uncached months concurrently via Flow + Semaphore-bounded Deferred execution (batched UI emissions)
                 if (missingMonths.isNotEmpty() && hasNetwork) {
                     val semaphore = Semaphore(4)
                     val monthlyStream = channelFlow {
@@ -1387,13 +1448,12 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                             val (uniqueMonth, sumData, kolekData) = result.first
                                             val (mantriData, historyMaps) = result.second
                                             repository.savePeriodCustomers("PERIOD_LW321_ALL_$m", uniqueMonth)
-                                            monthlyCustomersByMonth.value = monthlyCustomersByMonth.value + (m to uniqueMonth)
                                             if (historyMaps.kolekMap.isNotEmpty() || historyMaps.tunggakanMap.isNotEmpty() || historyMaps.osMap.isNotEmpty()) {
                                                 repository.saveMonthlyHistory(m, historyMaps.kolekMap, historyMaps.tunggakanMap, historyMaps.osMap)
                                                 markMonthHistorySynced(m, url)
                                                 sessionSyncedHistoryMonths.add(m)
                                             }
-                                            send(m to Triple(sumData, kolekData, mantriData to historyMaps))
+                                            send(m to Pair(uniqueMonth, Triple(sumData, kolekData, mantriData to historyMaps)))
                                         }
                                     }
                                 }
@@ -1401,9 +1461,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         }
                     }.flowOn(Dispatchers.IO)
 
-                    monthlyStream.collect { (m, payload) ->
+                    var pendingFlushCount = 0
+                    var lastEmitMs = android.os.SystemClock.elapsedRealtime()
+                    monthlyStream.collect { (m, wrapper) ->
+                        val (uniqueMonth, payload) = wrapper
                         val (sumData, kolekData, rest) = payload
                         val (mantriData, historyMaps) = rest
+                        hydratedCustomers[m] = uniqueMonth
                         updatedSummary[m] = sumData
                         updatedKolek[m] = kolekData
                         updatedMantri[m] = mantriData
@@ -1411,7 +1475,21 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         if (historyMaps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache[m] = historyMaps.tunggakanMap
                         if (historyMaps.osMap.isNotEmpty()) monthlyLw321OsCache[m] = historyMaps.osMap
                         changed = true
+                        pendingFlushCount++
 
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        if (pendingFlushCount >= 4 || nowMs - lastEmitMs >= 550L) {
+                            monthlyCustomersByMonth.value = hydratedCustomers.toMap()
+                            dashboardMonthlySummary.value = updatedSummary.toMap()
+                            dashboardMonthlyKolekSummary.value = updatedKolek.toMap()
+                            dashboardMonthlyMantriSummary.value = updatedMantri.toMap()
+                            publishMonthlyKolekHistory()
+                            pendingFlushCount = 0
+                            lastEmitMs = nowMs
+                        }
+                    }
+                    if (pendingFlushCount > 0) {
+                        monthlyCustomersByMonth.value = hydratedCustomers.toMap()
                         dashboardMonthlySummary.value = updatedSummary.toMap()
                         dashboardMonthlyKolekSummary.value = updatedKolek.toMap()
                         dashboardMonthlyMantriSummary.value = updatedMantri.toMap()
@@ -1422,7 +1500,10 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 if (changed) {
                     persistCurrentSummaries()
                 }
-                recomputeMonthlyRealisasiChartInternal(force = forceRefresh || changed)
+                recomputeMonthlyRealisasiChartInternal(
+                    force = forceRefresh || changed,
+                    preloadedMonthlyCustomers = hydratedCustomers
+                )
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 android.util.Log.e("CustomerViewModel", "Failed to batch load 12-month chart data", e)
@@ -1438,7 +1519,10 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private suspend fun recomputeMonthlyRealisasiChartInternal(force: Boolean = false) {
+    private suspend fun recomputeMonthlyRealisasiChartInternal(
+        force: Boolean = false,
+        preloadedMonthlyCustomers: Map<Int, List<CustomerEntity>>? = null
+    ) {
         try {
             val dailyList = dailyCustomers.value
             val akhirList = akhirBulanCustomers.value
@@ -1447,14 +1531,19 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
             if (!force && signature == lastRealisasiComputeSignature && dashboardMonthlyRealisasi.value.isNotEmpty()) {
                 return
             }
+            val basePreloaded = preloadedMonthlyCustomers ?: monthlyCustomersByMonth.value
             val (intraList, cachedAllByMonth) = withContext(Dispatchers.IO) {
-                val intra = repository.getCustomersFlow("INTRAKOMP").first()
-                val monthDeferreds = (1..24).map { m ->
-                    async { m to repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m") }
-                }
-                val byMonth = mutableMapOf<Int, List<CustomerEntity>>()
-                monthDeferreds.awaitAll().forEach { (m, list) ->
-                    if (list.isNotEmpty()) byMonth[m] = list
+                val intra = intraCustomersState.value.ifEmpty { repository.getCustomersFlow("INTRAKOMP").first() }
+                val missingMonthKeys = (1..24).filter { it !in basePreloaded }
+                val byMonth = HashMap<Int, List<CustomerEntity>>(24)
+                byMonth.putAll(basePreloaded)
+                if (missingMonthKeys.isNotEmpty()) {
+                    val monthDeferreds = missingMonthKeys.map { m ->
+                        async { m to repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m") }
+                    }
+                    monthDeferreds.awaitAll().forEach { (m, list) ->
+                        if (list.isNotEmpty()) byMonth[m] = list
+                    }
                 }
                 intra to byMonth
             }
@@ -1468,15 +1557,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
             fun extractTglRealRaw(cust: CustomerEntity): String {
                 return cust.tglReal.ifBlank {
-                    cust.extraColumns.split("||")
-                        .firstOrNull { part ->
-                            part.startsWith("Tgl Real::", ignoreCase = true) ||
-                                part.startsWith("Tgl Realisasi::", ignoreCase = true) ||
-                                part.startsWith("TGL_REAL::", ignoreCase = true)
-                        }
-                        ?.substringAfter("::")
-                        ?.trim()
-                        ?: ""
+                    extractExtraFieldFast(cust.extraColumns, "Tgl Real::", "Tgl Realisasi::", "TGL_REAL::")
                 }
             }
 
@@ -1664,16 +1745,30 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     /**
-     * Load cached summaries, period datasets, DI319 savings, and 12-month history from Room immediately on app open.
+     * Load cached summaries, period datasets, DI319 savings, and 12-month history from Room in 3 parallel tiers on app open.
      * Transparently migrates any pre-existing legacy file caches into Room on first run.
      */
     fun loadLocalCachedData() {
         loadLocalCacheJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                // 1. Load pre-computed dashboard & period summaries from Room (fallback migrate from legacy JSON file)
-                val roomSummaryJson = repository.getSummaryJsonOnce("DASHBOARD_SUMMARIES")
+                // TIER 1: Parallel fetch of lightweight precomputed summary JSON + Beranda quick snapshot (~15-30ms)
+                val (roomSummaryJson, quickSnapshotJson) = coroutineScope {
+                    val sumDef = async { repository.getSummaryJsonOnce("DASHBOARD_SUMMARIES") }
+                    val quickDef = async { repository.getSummaryJsonOnce("BERANDA_QUICK_SNAPSHOT") }
+                    sumDef.await() to quickDef.await()
+                }
+
+                if (!quickSnapshotJson.isNullOrBlank()) {
+                    val quickMap = withContext(Dispatchers.Default) {
+                        LocalSummaryCache.deserializeBerandaQuickSnapshots(quickSnapshotJson)
+                    }
+                    if (quickMap.isNotEmpty() && berandaQuickSnapshots.value.isEmpty()) {
+                        berandaQuickSnapshots.value = quickMap
+                    }
+                }
+
                 val cached = if (!roomSummaryJson.isNullOrBlank()) {
-                    LocalSummaryCache.deserializeSummaries(roomSummaryJson)
+                    withContext(Dispatchers.Default) { LocalSummaryCache.deserializeSummaries(roomSummaryJson) }
                 } else {
                     LocalSummaryCache.loadSummaries(getApplication())?.also { legacy ->
                         val payload = LocalSummaryCache.serializeSummaries(
@@ -1717,76 +1812,145 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     if (cached.dashboardMonthlyMantriSummary.isNotEmpty()) dashboardMonthlyMantriSummary.value = cached.dashboardMonthlyMantriSummary
                 }
 
-                // 2. Hydrate Room-backed datasets immediately for seamless offline startup
-                val cachedDi319 = repository.getCachedDi319RowsOnce()
+                // TIER 2: Parallel hydration of primary Room-backed period datasets + DI319 + Collection Report
+                val (cachedDi319, cachedCollectionReport, cachedDaily, cachedBlnLalu, cachedAkhirBln, cachedLw325Daily) = coroutineScope {
+                    val d1 = async { repository.getCachedDi319RowsOnce() }
+                    val d2 = async { repository.getCachedCollectionReportRowsOnce() }
+                    val d3 = async { repository.getCachedPeriodCustomers("PERIOD_DAILY") }
+                    val d4 = async { repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU") }
+                    val d5 = async { repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN") }
+                    val d6 = async { repository.getCachedPeriodCustomers("PERIOD_LW325_DAILY") }
+                    Tier2CachedDatasets(d1.await(), d2.await(), d3.await(), d4.await(), d5.await(), d6.await())
+                }
+
                 if (cachedDi319.isNotEmpty() && di319Rows.value.isEmpty()) {
                     di319Rows.value = cachedDi319
                 }
-
-                val cachedCollectionReport = repository.getCachedCollectionReportRowsOnce()
                 if (cachedCollectionReport.isNotEmpty() && collectionReportRows.value.isEmpty()) {
                     collectionReportRows.value = cachedCollectionReport
                 }
 
-                val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
+                // Compute daily lookup & any missing period summaries concurrently on Default dispatcher
+                val tier2Computed = withContext(Dispatchers.Default) {
+                    val dailyLookupDef = if (cachedDaily.isNotEmpty() && dailyDataMap.value.isEmpty()) {
+                        async { buildLookupMapFromEntities(cachedDaily) }
+                    } else null
+                    val dailySumDef = if (cachedDaily.isNotEmpty() && summaryDaily.value.debtors == 0) {
+                        async {
+                            Triple(
+                                UnitSummaryData(os = cachedDaily.sumOf { it.osPinjaman }, debtors = cachedDaily.size),
+                                calculateKolekSummary(cachedDaily),
+                                calculateMantriSummaries(cachedDaily)
+                            )
+                        }
+                    } else null
+                    val blnSumDef = if (cachedBlnLalu.isNotEmpty() && summaryBulanLalu.value.debtors == 0) {
+                        async {
+                            Triple(
+                                UnitSummaryData(os = cachedBlnLalu.sumOf { it.osPinjaman }, debtors = cachedBlnLalu.size),
+                                calculateKolekSummary(cachedBlnLalu),
+                                calculateMantriSummaries(cachedBlnLalu)
+                            )
+                        }
+                    } else null
+                    val akhirSumDef = if (cachedAkhirBln.isNotEmpty() && summaryAkhirBulan.value.debtors == 0) {
+                        async {
+                            Triple(
+                                UnitSummaryData(os = cachedAkhirBln.sumOf { it.osPinjaman }, debtors = cachedAkhirBln.size),
+                                calculateKolekSummary(cachedAkhirBln),
+                                calculateMantriSummaries(cachedAkhirBln)
+                            )
+                        }
+                    } else null
+                    val lw325Mapped = if (cachedLw325Daily.isNotEmpty() && lw325DailyCustomers.value.isEmpty()) {
+                        cachedLw325Daily.map { it.copy(menuType = "EKSTRAKOMP") }
+                    } else null
+                    Tier2ComputedData(
+                        dailyLookup = dailyLookupDef?.await(),
+                        dailyMetrics = dailySumDef?.await(),
+                        blnMetrics = blnSumDef?.await(),
+                        akhirMetrics = akhirSumDef?.await(),
+                        lw325Mapped = lw325Mapped
+                    )
+                }
+
                 if (cachedDaily.isNotEmpty()) {
-                    if (dailyCustomers.value.isEmpty()) {
-                        dailyCustomers.value = cachedDaily
-                    }
-                    if (dailyDataMap.value.isEmpty()) {
-                        dailyDataMap.value = buildLookupMapFromEntities(cachedDaily)
-                    }
-                    if (summaryDaily.value.debtors == 0) {
-                        summaryDaily.value = UnitSummaryData(
-                            os = cachedDaily.sumOf { it.osPinjaman },
-                            debtors = cachedDaily.size
-                        )
-                        kolekSummaryDaily.value = calculateKolekSummary(cachedDaily)
-                        mantriSummaryDaily.value = calculateMantriSummaries(cachedDaily)
+                    if (dailyCustomers.value.isEmpty()) dailyCustomers.value = cachedDaily
+                    tier2Computed.dailyLookup?.let { if (dailyDataMap.value.isEmpty()) dailyDataMap.value = it }
+                    tier2Computed.dailyMetrics?.let { (s, k, m) ->
+                        if (summaryDaily.value.debtors == 0) {
+                            summaryDaily.value = s
+                            kolekSummaryDaily.value = k
+                            mantriSummaryDaily.value = m
+                        }
                     }
                 }
-
-                val cachedBlnLalu = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
                 if (cachedBlnLalu.isNotEmpty()) {
-                    if (bulanLaluCustomers.value.isEmpty()) {
-                        bulanLaluCustomers.value = cachedBlnLalu
-                    }
-                    if (summaryBulanLalu.value.debtors == 0) {
-                        summaryBulanLalu.value = UnitSummaryData(
-                            os = cachedBlnLalu.sumOf { it.osPinjaman },
-                            debtors = cachedBlnLalu.size
-                        )
-                        kolekSummaryBulanLalu.value = calculateKolekSummary(cachedBlnLalu)
-                        mantriSummaryBulanLalu.value = calculateMantriSummaries(cachedBlnLalu)
+                    if (bulanLaluCustomers.value.isEmpty()) bulanLaluCustomers.value = cachedBlnLalu
+                    tier2Computed.blnMetrics?.let { (s, k, m) ->
+                        if (summaryBulanLalu.value.debtors == 0) {
+                            summaryBulanLalu.value = s
+                            kolekSummaryBulanLalu.value = k
+                            mantriSummaryBulanLalu.value = m
+                        }
                     }
                 }
-
-                val cachedAkhirBln = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
                 if (cachedAkhirBln.isNotEmpty()) {
-                    if (akhirBulanCustomers.value.isEmpty()) {
-                        akhirBulanCustomers.value = cachedAkhirBln
-                    }
-                    if (summaryAkhirBulan.value.debtors == 0) {
-                        summaryAkhirBulan.value = UnitSummaryData(
-                            os = cachedAkhirBln.sumOf { it.osPinjaman },
-                            debtors = cachedAkhirBln.size
-                        )
-                        kolekSummaryAkhirBulan.value = calculateKolekSummary(cachedAkhirBln)
-                        mantriSummaryAkhirBulan.value = calculateMantriSummaries(cachedAkhirBln)
+                    if (akhirBulanCustomers.value.isEmpty()) akhirBulanCustomers.value = cachedAkhirBln
+                    tier2Computed.akhirMetrics?.let { (s, k, m) ->
+                        if (summaryAkhirBulan.value.debtors == 0) {
+                            summaryAkhirBulan.value = s
+                            kolekSummaryAkhirBulan.value = k
+                            mantriSummaryAkhirBulan.value = m
+                        }
                     }
                 }
-
-                val cachedLw325Daily = repository.getCachedPeriodCustomers("PERIOD_LW325_DAILY")
-                if (cachedLw325Daily.isNotEmpty() && lw325DailyCustomers.value.isEmpty()) {
-                    lw325DailyCustomers.value = cachedLw325Daily.map { it.copy(menuType = "EKSTRAKOMP") }
+                tier2Computed.lw325Mapped?.let {
+                    if (lw325DailyCustomers.value.isEmpty()) lw325DailyCustomers.value = it
                 }
 
-                // 3. Hydrate any missing monthly chart summaries & recent 24-month customer snapshots from Room
+                // TIER 3: Parallel hydration of 24-month history & recent monthly snapshots with single batched emission
                 val updatedSummary = dashboardMonthlySummary.value.toMutableMap()
                 val updatedKolek = dashboardMonthlyKolekSummary.value.toMutableMap()
                 val updatedMantri = dashboardMonthlyMantriSummary.value.toMutableMap()
                 val hydratedMonthlyCustomers = monthlyCustomersByMonth.value.toMutableMap()
                 val recentEntityKeys = computeRecentHistoryMonthKeys()
+
+                val (cachedHistoryMonths, cachedHistoryMonthsWithOs) = coroutineScope {
+                    val h1 = async { repository.getCachedHistoryMonthsOnce() }
+                    val h2 = async { repository.getCachedHistoryMonthsWithOsOnce() }
+                    h1.await() to h2.await()
+                }
+
+                val preloadedEntities = HashMap<Int, List<CustomerEntity>>(24)
+                val historyMapsByMonth = HashMap<Int, SpreadsheetService.MonthlyLw321Maps>(24)
+
+                coroutineScope {
+                    val monthPeriodNeeded = (1..24).filter { m ->
+                        val urlForM = lw321AllUrls[m]?.value?.trim() ?: ""
+                        if (isMonthHistoryDirty(m, urlForM)) return@filter false
+                        val needSummary = m in 1..12 && (!updatedSummary.containsKey(m) || !updatedKolek.containsKey(m))
+                        val needCustomerSnap = m in recentEntityKeys && !hydratedMonthlyCustomers.containsKey(m)
+                        val needOsFallback = (m in cachedHistoryMonths && m !in cachedHistoryMonthsWithOs) || m !in cachedHistoryMonths
+                        needSummary || needCustomerSnap || needOsFallback
+                    }
+                    val periodDefs = monthPeriodNeeded.map { m ->
+                        async { m to repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m") }
+                    }
+                    val historyDefs = cachedHistoryMonths.filter { m ->
+                        val configuredUrl = lw321AllUrls[m]?.value?.trim() ?: ""
+                        !isMonthHistoryDirty(m, configuredUrl) && m !in sessionSyncedHistoryMonths
+                    }.map { m ->
+                        async { m to repository.getMonthlyHistoryMapsOnce(m) }
+                    }
+                    periodDefs.awaitAll().forEach { (m, list) ->
+                        if (list.isNotEmpty()) preloadedEntities[m] = list
+                    }
+                    historyDefs.awaitAll().forEach { (m, maps) ->
+                        historyMapsByMonth[m] = maps
+                    }
+                }
+
                 var monthlyChanged = false
                 for (m in (1..12).toSet() + recentEntityKeys) {
                     val urlForM = lw321AllUrls[m]?.value?.trim() ?: ""
@@ -1794,51 +1958,43 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     val needSummary = m in 1..12 && (!updatedSummary.containsKey(m) || !updatedKolek.containsKey(m))
                     val needCustomerSnap = m in recentEntityKeys && !hydratedMonthlyCustomers.containsKey(m)
                     if (needSummary || needCustomerSnap) {
-                        val cachedMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
+                        val cachedMonth = preloadedEntities[m].orEmpty()
                         if (cachedMonth.isNotEmpty()) {
                             if (needCustomerSnap) {
                                 hydratedMonthlyCustomers[m] = cachedMonth
                             }
                             if (needSummary) {
-                                updatedSummary[m] = UnitSummaryData(
-                                    os = cachedMonth.sumOf { it.osPinjaman },
-                                    debtors = cachedMonth.size
-                                )
-                                updatedKolek[m] = calculateKolekSummary(cachedMonth)
-                                updatedMantri[m] = calculateMantriSummaries(cachedMonth)
+                                val computedSummary = withContext(Dispatchers.Default) {
+                                    Triple(
+                                        UnitSummaryData(os = cachedMonth.sumOf { it.osPinjaman }, debtors = cachedMonth.size),
+                                        calculateKolekSummary(cachedMonth),
+                                        calculateMantriSummaries(cachedMonth)
+                                    )
+                                }
+                                updatedSummary[m] = computedSummary.first
+                                updatedKolek[m] = computedSummary.second
+                                updatedMantri[m] = computedSummary.third
                                 monthlyChanged = true
                             }
                         }
                     }
                 }
-                if (hydratedMonthlyCustomers.size != monthlyCustomersByMonth.value.size) {
-                    monthlyCustomersByMonth.value = hydratedMonthlyCustomers.toMap()
-                }
-                if (monthlyChanged) {
-                    dashboardMonthlySummary.value = updatedSummary
-                    dashboardMonthlyKolekSummary.value = updatedKolek
-                    dashboardMonthlyMantriSummary.value = updatedMantri
-                }
-                recomputeMonthlyRealisasiChartInternal()
 
-                // 4. Hydrate / migrate 24-month history caches from Room MonthlyHistoryDao (or PERIOD_LW321_ALL_1..24)
-                val cachedHistoryMonths = repository.getCachedHistoryMonthsOnce()
-                val cachedHistoryMonthsWithOs = repository.getCachedHistoryMonthsWithOsOnce()
                 for (m in 1..24) {
                     val configuredUrl = lw321AllUrls[m]?.value?.trim() ?: ""
                     if (isMonthHistoryDirty(m, configuredUrl) || m in sessionSyncedHistoryMonths) {
                         continue
                     }
-                    if (m in cachedHistoryMonths) {
-                        val maps = repository.getMonthlyHistoryMapsOnce(m)
+                    val maps = historyMapsByMonth[m]
+                    if (maps != null) {
                         if (maps.kolekMap.isNotEmpty()) monthlyLw321KolekCache.putIfAbsent(m, maps.kolekMap)
                         if (maps.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache.putIfAbsent(m, maps.tunggakanMap)
                         if (maps.osMap.isNotEmpty()) {
                             monthlyLw321OsCache.putIfAbsent(m, maps.osMap)
                         } else if (m !in cachedHistoryMonthsWithOs) {
-                            val cachedPeriodMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
+                            val cachedPeriodMonth = preloadedEntities[m].orEmpty()
                             if (cachedPeriodMonth.isNotEmpty()) {
-                                val derived = buildHistoryMapsFromEntities(cachedPeriodMonth)
+                                val derived = withContext(Dispatchers.Default) { buildHistoryMapsFromEntities(cachedPeriodMonth) }
                                 if (derived.osMap.isNotEmpty()) {
                                     monthlyLw321OsCache.putIfAbsent(m, derived.osMap)
                                     repository.saveMonthlyHistory(m, maps.kolekMap.ifEmpty { derived.kolekMap }, maps.tunggakanMap.ifEmpty { derived.tunggakanMap }, derived.osMap)
@@ -1855,9 +2011,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             if (legacyOs.isNotEmpty()) monthlyLw321OsCache.putIfAbsent(m, legacyOs)
                             repository.saveMonthlyHistory(m, legacyKolek, legacyTgk, legacyOs)
                         } else {
-                            val cachedPeriodMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
+                            val cachedPeriodMonth = preloadedEntities[m].orEmpty()
                             if (cachedPeriodMonth.isNotEmpty()) {
-                                val derived = buildHistoryMapsFromEntities(cachedPeriodMonth)
+                                val derived = withContext(Dispatchers.Default) { buildHistoryMapsFromEntities(cachedPeriodMonth) }
                                 if (derived.kolekMap.isNotEmpty()) monthlyLw321KolekCache.putIfAbsent(m, derived.kolekMap)
                                 if (derived.tunggakanMap.isNotEmpty()) monthlyLw321TunggakanCache.putIfAbsent(m, derived.tunggakanMap)
                                 if (derived.osMap.isNotEmpty()) monthlyLw321OsCache.putIfAbsent(m, derived.osMap)
@@ -1868,12 +2024,40 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 }
+
+                // Single batched emission for all monthly caches so UI recomputes at most once
+                if (hydratedMonthlyCustomers.size != monthlyCustomersByMonth.value.size) {
+                    monthlyCustomersByMonth.value = hydratedMonthlyCustomers.toMap()
+                }
+                if (monthlyChanged) {
+                    dashboardMonthlySummary.value = updatedSummary
+                    dashboardMonthlyKolekSummary.value = updatedKolek
+                    dashboardMonthlyMantriSummary.value = updatedMantri
+                }
                 publishMonthlyKolekHistory()
+                recomputeMonthlyRealisasiChartInternal(preloadedMonthlyCustomers = preloadedEntities)
             } catch (e: Exception) {
                 android.util.Log.e("CustomerViewModel", "Error loading Room cached datasets", e)
             }
         }
     }
+
+    private data class Tier2CachedDatasets(
+        val di319: List<com.example.data.model.Di319Row>,
+        val collectionReport: List<com.example.data.network.CollectionReportInfo>,
+        val daily: List<CustomerEntity>,
+        val bulanLalu: List<CustomerEntity>,
+        val akhirBulan: List<CustomerEntity>,
+        val lw325Daily: List<CustomerEntity>
+    )
+
+    private data class Tier2ComputedData(
+        val dailyLookup: Map<String, CustomerEntity>?,
+        val dailyMetrics: Triple<UnitSummaryData, KolekSummaryData, Map<String, MantriDetailData>>?,
+        val blnMetrics: Triple<UnitSummaryData, KolekSummaryData, Map<String, MantriDetailData>>?,
+        val akhirMetrics: Triple<UnitSummaryData, KolekSummaryData, Map<String, MantriDetailData>>?,
+        val lw325Mapped: List<CustomerEntity>?
+    )
 
     private fun buildLookupMapFromEntities(
         list: List<com.example.data.model.CustomerEntity>
@@ -1948,6 +2132,25 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun saveBerandaQuickSnapshot(snapshot: LocalSummaryCache.BerandaQuickSnapshot) {
+        val currentMap = berandaQuickSnapshots.value
+        if (currentMap[snapshot.scopeKey] == snapshot) return
+        val updated = currentMap.toMutableMap()
+        updated[snapshot.scopeKey] = snapshot
+        val immutable = updated.toMap()
+        berandaQuickSnapshots.value = immutable
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val payload = withContext(Dispatchers.Default) {
+                    LocalSummaryCache.serializeBerandaQuickSnapshots(immutable)
+                }
+                repository.saveSummaryJson("BERANDA_QUICK_SNAPSHOT", payload)
+            } catch (e: Exception) {
+                android.util.Log.e("CustomerViewModel", "Error saving Beranda quick snapshot", e)
+            }
+        }
+    }
+
     /**
      * Prefetch all 24 months for LW321 and save to Room MonthlyHistoryEntity.
      * Hydrates Room/file caches first for zero-latency display, then syncs dirty, missing,
@@ -1971,6 +2174,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 val sourcesToFetch = linkedMapOf<Int, Pair<String?, String?>>()
 
                 val recentEntityKeys = computeRecentHistoryMonthKeys()
+                val pendingCustomerSnaps = monthlyCustomersByMonth.value.toMutableMap()
                 for (m in 1..24) {
                     try {
                         val url = lw321AllUrls[m]?.value?.trim() ?: ""
@@ -2013,11 +2217,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             }
                         }
 
-                        var hasCustomerSnapshot = !forceRefresh && !dirty && monthlyCustomersByMonth.value.containsKey(m)
+                        var hasCustomerSnapshot = !forceRefresh && !dirty && pendingCustomerSnaps.containsKey(m)
                         if (m in recentEntityKeys && !hasCustomerSnapshot && !forceRefresh && !dirty) {
                             val cachedEntityMonth = repository.getCachedPeriodCustomers("PERIOD_LW321_ALL_$m")
                             if (cachedEntityMonth.isNotEmpty()) {
-                                monthlyCustomersByMonth.value = monthlyCustomersByMonth.value + (m to cachedEntityMonth)
+                                pendingCustomerSnaps[m] = cachedEntityMonth
                                 hasCustomerSnapshot = true
                             }
                         }
@@ -2055,6 +2259,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
 
+                if (pendingCustomerSnaps.size != monthlyCustomersByMonth.value.size) {
+                    monthlyCustomersByMonth.value = pendingCustomerSnaps.toMap()
+                }
                 // Publish hydrated cached months right away before starting remote sync
                 publishMonthlyKolekHistory()
 
@@ -2066,6 +2273,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             sources: Map<Int, Pair<String?, String?>>,
                             concurrency: Int
                         ) {
+                            var pendingPublishCount = 0
+                            var lastPublishMs = android.os.SystemClock.elapsedRealtime()
                             repository.fetchMonthlyKolekStream(sources, concurrency = concurrency).collect { (m, maps) ->
                                 if (maps.kolekMap.isNotEmpty() || maps.tunggakanMap.isNotEmpty() || maps.osMap.isNotEmpty()) {
                                     if (maps.kolekMap.isNotEmpty()) monthlyLw321KolekCache[m] = maps.kolekMap
@@ -2079,8 +2288,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                     markMonthHistorySynced(m, lw321AllUrls[m]?.value ?: "")
                                     sessionSyncedHistoryMonths.add(m)
                                     succeededMonths.add(m)
-                                    publishMonthlyKolekHistory()
+                                    pendingPublishCount++
+                                    val nowMs = android.os.SystemClock.elapsedRealtime()
+                                    if (pendingPublishCount >= 4 || nowMs - lastPublishMs >= 600L) {
+                                        publishMonthlyKolekHistory()
+                                        pendingPublishCount = 0
+                                        lastPublishMs = nowMs
+                                    }
                                 }
+                            }
+                            if (pendingPublishCount > 0) {
+                                publishMonthlyKolekHistory()
                             }
                         }
 
@@ -3107,13 +3325,6 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     private val initialMenu = sharedPrefs.getString("last_selected_menu", "INTRAKOMP") ?: "INTRAKOMP"
     private val initialFilters = loadMenuFiltersFromPrefs(initialMenu)
 
-    private val intraCustomersState: StateFlow<List<CustomerEntity>> =
-        repository.getCustomersFlow("INTRAKOMP")
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    private val ekstraCustomersState: StateFlow<List<CustomerEntity>> =
-        repository.getCustomersFlow("EKSTRAKOMP")
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-
     // UI state parameters
     val selectedMenu = MutableStateFlow(initialMenu)
     private val menuFilterCache = mutableMapOf<String, FilterParams>()
@@ -3255,29 +3466,47 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     fun cleanMantriNameOnly(raw: String): String {
         if (raw.isBlank() || raw.equals("SEMUA", ignoreCase = true)) return raw
+        mantriNameCache[raw]?.let { return it }
         var name = raw.trim()
-        if (name.equals("Blank PN", ignoreCase = true) || name.equals("TANPA NAMA", ignoreCase = true)) {
-            return "Blank PN"
-        }
-        name = name.replace(Regex("^(?i)(pn|ao|petugas|pic)\\s*[-/:]*\\s*"), "")
-        if (name.contains("-")) {
-            val parts = name.split("-").map { it.trim() }
-            val textPart = parts.firstOrNull { part ->
-                part.any { it.isLetter() } && !part.all { it.isDigit() || it.isWhitespace() }
-            } ?: parts.lastOrNull { part -> part.any { it.isLetter() } }
-            if (!textPart.isNullOrBlank()) {
-                name = textPart
-            }
-        }
-        name = name.replace(Regex("^[0-9\\s-/.]+\\s*"), "")
-        name = name.replace(Regex("\\([0-9\\s-]+\\)"), "")
-        name = name.replace(Regex("\\[[0-9\\s-]+\\]"), "")
-        name = name.replace(Regex("^[^a-zA-Z]+"), "").trim()
-        return if (name.isBlank() || name.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) || name.equals("MIKRO", ignoreCase = true) || name.equals("BLANK PN", ignoreCase = true)) {
+        val result = if (name.equals("Blank PN", ignoreCase = true) || name.equals("TANPA NAMA", ignoreCase = true)) {
             "Blank PN"
         } else {
-            name.uppercase()
+            name = name.replace(REGEX_MANTRI_PREFIX, "")
+            if (name.contains("-")) {
+                val parts = name.split("-")
+                var firstText: String? = null
+                var lastText: String? = null
+                for (rawPart in parts) {
+                    val part = rawPart.trim()
+                    var hasLetter = false
+                    var onlyDigitOrWs = true
+                    for (ch in part) {
+                        if (ch.isLetter()) hasLetter = true
+                        if (!ch.isDigit() && !ch.isWhitespace()) onlyDigitOrWs = false
+                    }
+                    if (hasLetter) {
+                        lastText = part
+                        if (firstText == null && !onlyDigitOrWs) firstText = part
+                    }
+                }
+                val textPart = firstText ?: lastText
+                if (!textPart.isNullOrBlank()) {
+                    name = textPart
+                }
+            }
+            name = name.replace(REGEX_LEADING_DIGITS_SEP, "")
+            name = name.replace(REGEX_PARENS_DIGITS, "")
+            name = name.replace(REGEX_BRACKETS_DIGITS, "")
+            name = name.replace(REGEX_LEADING_NON_ALPHA, "").trim()
+            if (name.isBlank() || name.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) || name.equals("MIKRO", ignoreCase = true) || name.equals("BLANK PN", ignoreCase = true)) {
+                "Blank PN"
+            } else {
+                name.uppercase()
+            }
         }
+        if (mantriNameCache.size > 2000) mantriNameCache.clear()
+        mantriNameCache.putIfAbsent(raw, result)
+        return result
     }
 
     // Dynamic list of unique Mantris based on active menu and dashboard data (tanpa No PN)
@@ -5193,6 +5422,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                     if (dMap.isNotEmpty()) {
                                         dailyDataMap.value = dMap
                                     }
+                                    val cachedCsv = if (isOffline) dailyOfflineContent else dailyUrl?.let { SpreadsheetService.getCachedCsvDuringSync(it) }
+                                    if (!cachedCsv.isNullOrBlank()) {
+                                        val extracted = SpreadsheetService.extractPeriodeDateFromCsv(cachedCsv)
+                                        if (extracted.isNotBlank()) {
+                                            sharedPrefs.edit().putString("period_date_daily", extracted).apply()
+                                            periodDateDaily.value = extracted
+                                        }
+                                    }
                                     val uniqueDaily = withContext(Dispatchers.Default) { getDistinctCustomers(dMap) }
                                     if (uniqueDaily.isNotEmpty()) {
                                         val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
@@ -5202,11 +5439,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                                 calculateMantriSummaries(uniqueDaily)
                                             )
                                         }
-                                        repository.savePeriodCustomers("PERIOD_DAILY", uniqueDaily)
+                                        // Publish StateFlows immediately before persisting to Room
                                         dailyCustomers.value = uniqueDaily
                                         summaryDaily.value = sumData
                                         kolekSummaryDaily.value = kolekData
                                         mantriSummaryDaily.value = mantriData
+                                        viewModelScope.launch(Dispatchers.IO) {
+                                            repository.savePeriodCustomers("PERIOD_DAILY", uniqueDaily)
+                                        }
                                     } else if (dailyCustomers.value.isEmpty()) {
                                         val cachedDaily = repository.getCachedPeriodCustomers("PERIOD_DAILY")
                                         if (cachedDaily.isNotEmpty()) {
@@ -5240,6 +5480,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                 val blnOffline = if (isOffline) getOfflineFileContent("url_1") else null
                                 val blnUrl = if (!isOffline) url1.value.ifBlank { null } else null
                                 repository.fetchDailyInfoFlow(blnUrl, blnOffline).collect { blnLaluMap ->
+                                    val cachedCsv = if (isOffline) blnOffline else blnUrl?.let { SpreadsheetService.getCachedCsvDuringSync(it) }
+                                    if (!cachedCsv.isNullOrBlank()) {
+                                        val extracted = SpreadsheetService.extractPeriodeDateFromCsv(cachedCsv)
+                                        if (extracted.isNotBlank()) {
+                                            sharedPrefs.edit().putString("period_date_bulan_lalu", extracted).apply()
+                                            periodDateBulanLalu.value = extracted
+                                        }
+                                    }
                                     val uniqueBlnLalu = withContext(Dispatchers.Default) { getDistinctCustomers(blnLaluMap) }
                                     if (uniqueBlnLalu.isNotEmpty()) {
                                         val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
@@ -5249,17 +5497,21 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                                 calculateMantriSummaries(uniqueBlnLalu)
                                             )
                                         }
-                                        repository.savePeriodCustomers("PERIOD_BULAN_LALU", uniqueBlnLalu)
                                         bulanLaluCustomers.value = uniqueBlnLalu
                                         summaryBulanLalu.value = sumData
                                         kolekSummaryBulanLalu.value = kolekData
                                         mantriSummaryBulanLalu.value = mantriData
+                                        viewModelScope.launch(Dispatchers.IO) {
+                                            repository.savePeriodCustomers("PERIOD_BULAN_LALU", uniqueBlnLalu)
+                                        }
                                     } else if (bulanLaluCustomers.value.isEmpty()) {
                                         val cachedBlnLalu = repository.getCachedPeriodCustomers("PERIOD_BULAN_LALU")
                                         val fallbackList = if (cachedBlnLalu.isNotEmpty()) {
                                             cachedBlnLalu
                                         } else {
-                                            val current = customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+                                            val current = intraCustomersState.value.ifEmpty {
+                                                customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+                                            }
                                             withContext(Dispatchers.Default) {
                                                 current.map { cust ->
                                                     val bLalu = cust.kolekBlnLalu.ifBlank { cust.kolek }
@@ -5294,6 +5546,14 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                 val akhirOffline = if (isOffline) getOfflineFileContent("url_2") else null
                                 val akhirUrl = if (!isOffline) url2.value.ifBlank { null } else null
                                 repository.fetchDailyInfoFlow(akhirUrl, akhirOffline).collect { akhirBlnMap ->
+                                    val cachedCsv = if (isOffline) akhirOffline else akhirUrl?.let { SpreadsheetService.getCachedCsvDuringSync(it) }
+                                    if (!cachedCsv.isNullOrBlank()) {
+                                        val extracted = SpreadsheetService.extractPeriodeDateFromCsv(cachedCsv)
+                                        if (extracted.isNotBlank()) {
+                                            sharedPrefs.edit().putString("period_date_akhir_bulan", extracted).apply()
+                                            periodDateAkhirBulan.value = extracted
+                                        }
+                                    }
                                     val uniqueAkhirBln = withContext(Dispatchers.Default) { getDistinctCustomers(akhirBlnMap) }
                                     if (uniqueAkhirBln.isNotEmpty()) {
                                         val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
@@ -5303,17 +5563,21 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                                                 calculateMantriSummaries(uniqueAkhirBln)
                                             )
                                         }
-                                        repository.savePeriodCustomers("PERIOD_AKHIR_BULAN", uniqueAkhirBln)
                                         akhirBulanCustomers.value = uniqueAkhirBln
                                         summaryAkhirBulan.value = sumData
                                         kolekSummaryAkhirBulan.value = kolekData
                                         mantriSummaryAkhirBulan.value = mantriData
+                                        viewModelScope.launch(Dispatchers.IO) {
+                                            repository.savePeriodCustomers("PERIOD_AKHIR_BULAN", uniqueAkhirBln)
+                                        }
                                     } else if (akhirBulanCustomers.value.isEmpty()) {
                                         val cachedAkhirBln = repository.getCachedPeriodCustomers("PERIOD_AKHIR_BULAN")
                                         val current = if (cachedAkhirBln.isNotEmpty()) {
                                             cachedAkhirBln
                                         } else {
-                                            customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+                                            intraCustomersState.value.ifEmpty {
+                                                customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+                                            }
                                         }
                                         if (current.isNotEmpty()) {
                                             val (sumData, kolekData, mantriData) = withContext(Dispatchers.Default) {
@@ -5396,35 +5660,45 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                             else -> intraResult ?: ekstraResult
                         }
 
-                        awaitAll(dailyDeferred, blnLaluDeferred, akhirBlnDeferred, lw325DailyDeferred, di319Deferred, collectionReportDeferred)
-
-                        // Run 24-month history prefetch after primary datasets complete to avoid saturating docs.google.com
-                        if (force || fetchMenu == "INTRAKOMP" || lw321AllUrls.values.any { it.value.isNotBlank() }) {
-                            prefetchAllMonthlyKolek(forceRefresh = force, refreshUnSyncedInSession = true)
+                        // Extract periodDateLw325 immediately from cached CSV as soon as ekstra finishes
+                        val lw325Src = if (isOffline) getOfflineFileContent("e_url_1") else eUrl1.value
+                        if (!lw325Src.isNullOrBlank()) {
+                            val extractedLw325 = if (isOffline) {
+                                extractDateFromCsvContent(lw325Src)
+                            } else {
+                                extractB5DateFromUrlOrCache(lw325Src)
+                            }
+                            if (extractedLw325.isNotBlank()) {
+                                sharedPrefs.edit().putString("period_date_lw325", extractedLw325).apply()
+                                periodDateLw325.value = extractedLw325
+                            }
                         }
 
-                        // 8. Concurrent Deferred: Extract period dates from already-cached CSVs
-                        val periodKeysAndSources = listOf(
-                            Triple("period_date_bulan_lalu", periodDateBulanLalu, if (isOffline) getOfflineFileContent("url_1") else url1.value),
-                            Triple("period_date_akhir_bulan", periodDateAkhirBulan, if (isOffline) getOfflineFileContent("url_2") else url2.value),
-                            Triple("period_date_daily", periodDateDaily, if (isOffline) getOfflineFileContent("url_3") else url3.value),
-                            Triple("period_date_lw325", periodDateLw325, if (isOffline) getOfflineFileContent("e_url_1") else eUrl1.value)
-                        )
-                        periodKeysAndSources.map { (prefKey, stateFlow, src) ->
-                            async(Dispatchers.Default) {
-                                if (!src.isNullOrBlank()) {
-                                    val extracted = if (isOffline) {
-                                        extractDateFromCsvContent(src)
-                                    } else {
-                                        extractB5DateFromUrlOrCache(src)
-                                    }
-                                    if (extracted.isNotBlank()) {
-                                        sharedPrefs.edit().putString(prefKey, extracted).apply()
-                                        stateFlow.value = extracted
+                        awaitAll(dailyDeferred, blnLaluDeferred, akhirBlnDeferred, lw325DailyDeferred, di319Deferred, collectionReportDeferred)
+
+                        // Fill any remaining period dates if not already extracted inside individual deferreds
+                        val remainingPeriodSources = buildList {
+                            if (periodDateBulanLalu.value.isBlank()) add(Triple("period_date_bulan_lalu", periodDateBulanLalu, if (isOffline) getOfflineFileContent("url_1") else url1.value))
+                            if (periodDateAkhirBulan.value.isBlank()) add(Triple("period_date_akhir_bulan", periodDateAkhirBulan, if (isOffline) getOfflineFileContent("url_2") else url2.value))
+                            if (periodDateDaily.value.isBlank()) add(Triple("period_date_daily", periodDateDaily, if (isOffline) getOfflineFileContent("url_3") else url3.value))
+                        }
+                        if (remainingPeriodSources.isNotEmpty()) {
+                            remainingPeriodSources.map { (prefKey, stateFlow, src) ->
+                                async(Dispatchers.Default) {
+                                    if (!src.isNullOrBlank()) {
+                                        val extracted = if (isOffline) {
+                                            extractDateFromCsvContent(src)
+                                        } else {
+                                            extractB5DateFromUrlOrCache(src)
+                                        }
+                                        if (extracted.isNotBlank()) {
+                                            sharedPrefs.edit().putString(prefKey, extracted).apply()
+                                            stateFlow.value = extracted
+                                        }
                                     }
                                 }
-                            }
-                        }.awaitAll()
+                            }.awaitAll()
+                        }
                     }
 
                     persistCurrentSummaries()
@@ -5446,6 +5720,13 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                         val totalCached = repository.getTotalCustomersCount()
                         if (totalCached > 0) {
                             repository.updateGlobalSyncMetadata(totalCached, "ALL")
+                        }
+                    }
+
+                    // Run 24-month history prefetch asynchronously in background so primary sync completes & updates UI immediately
+                    if (force || fetchMenu == "INTRAKOMP" || lw321AllUrls.values.any { it.value.isNotBlank() }) {
+                        prefetchMonthlyHistoryJob = viewModelScope.launch(Dispatchers.IO) {
+                            prefetchAllMonthlyKolek(forceRefresh = force, refreshUnSyncedInSession = true)
                         }
                     }
                 }
@@ -5562,14 +5843,17 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     fun calculateMantriSummaries(customers: Collection<com.example.data.model.CustomerEntity>): Map<String, MantriDetailData> {
         val result = mutableMapOf<String, MantriDetailData>()
-        val mainList = customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
-        val mainByRek = mutableMapOf<String, com.example.data.model.CustomerEntity>()
-        val mainByCif = mutableMapOf<String, com.example.data.model.CustomerEntity>()
-        val mainByPn = mutableMapOf<String, com.example.data.model.CustomerEntity>()
+        val mainList = intraCustomersState.value.ifEmpty {
+            customersList.value.filter { it.menuType == "INTRAKOMP" }.ifEmpty { customersList.value }
+        }
+        val mainByRek = HashMap<String, com.example.data.model.CustomerEntity>(mainList.size * 2)
+        val mainByCif = HashMap<String, com.example.data.model.CustomerEntity>(mainList.size)
+        val mainByPn = HashMap<String, com.example.data.model.CustomerEntity>(mainList.size)
 
         mainList.forEach { cust ->
-            val cleanRek = cust.noRekening.replace("-", "").replace(".", "").trim()
-            if (cust.noRekening.isNotBlank()) mainByRek[cust.noRekening.trim()] = cust
+            val rawRek = cust.noRekening.trim()
+            val cleanRek = rawRek.replace("-", "").replace(".", "").trim()
+            if (rawRek.isNotBlank()) mainByRek[rawRek] = cust
             if (cleanRek.isNotBlank()) mainByRek[cleanRek] = cust
             if (cust.cif.isNotBlank()) mainByCif[cust.cif.trim().uppercase()] = cust
             if (cust.pnMantri.isNotBlank()) mainByPn[cust.pnMantri.trim()] = cust
@@ -5578,8 +5862,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         val listToProcess = if (customers.isNotEmpty()) customers else mainList
 
         listToProcess.forEach { customer ->
-            val cleanRek = customer.noRekening.replace("-", "").replace(".", "").trim()
-            val mainCust = mainByRek[customer.noRekening.trim()]
+            val rawRek = customer.noRekening.trim()
+            val cleanRek = rawRek.replace("-", "").replace(".", "").trim()
+            val mainCust = mainByRek[rawRek]
                 ?: mainByRek[cleanRek]
                 ?: (if (customer.cif.isNotBlank()) mainByCif[customer.cif.trim().uppercase()] else null)
 
@@ -5590,18 +5875,18 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
             var rawName = when {
                 mantriNameFromCustomer.isNotBlank() &&
-                        !mantriNameFromCustomer.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) &&
-                        !mantriNameFromCustomer.equals("TANPA NAMA", ignoreCase = true) &&
-                        !mantriNameFromCustomer.equals("Blank PN", ignoreCase = true) &&
-                        mantriNameFromCustomer.any { it.isLetter() } -> mantriNameFromCustomer
+                    !mantriNameFromCustomer.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) &&
+                    !mantriNameFromCustomer.equals("TANPA NAMA", ignoreCase = true) &&
+                    !mantriNameFromCustomer.equals("Blank PN", ignoreCase = true) &&
+                    mantriNameFromCustomer.any { it.isLetter() } -> mantriNameFromCustomer
 
                 mantriNameFromMain.isNotBlank() &&
-                        !mantriNameFromMain.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) &&
-                        !mantriNameFromMain.equals("TANPA NAMA", ignoreCase = true) &&
-                        !mantriNameFromMain.equals("Blank PN", ignoreCase = true) -> mantriNameFromMain
+                    !mantriNameFromMain.equals("TIDAK TERIDENTIFIKASI", ignoreCase = true) &&
+                    !mantriNameFromMain.equals("TANPA NAMA", ignoreCase = true) &&
+                    !mantriNameFromMain.equals("Blank PN", ignoreCase = true) -> mantriNameFromMain
 
                 !mantriNameFromPn.isNullOrBlank() &&
-                        !mantriNameFromPn.equals("Blank PN", ignoreCase = true) -> mantriNameFromPn
+                    !mantriNameFromPn.equals("Blank PN", ignoreCase = true) -> mantriNameFromPn
 
                 else -> "Blank PN"
             }
@@ -5613,7 +5898,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     rawName = textPart
                 }
             }
-            rawName = rawName.replace(Regex("[0-9]"), "").replace(Regex("^[- .]+"), "").trim().uppercase()
+            rawName = rawName.replace(REGEX_MANTRI_DIGITS, "").replace(REGEX_LEADING_DASH_DOT_SPACE, "").trim().uppercase()
             val name = if (rawName.isBlank() || rawName.equals("BLANK PN", ignoreCase = true) || rawName == "TIDAK TERIDENTIFIKASI" || rawName == "TANPA NAMA") "Blank PN" else rawName
 
             val cleanKolek = customer.kolek.trim().uppercase()
