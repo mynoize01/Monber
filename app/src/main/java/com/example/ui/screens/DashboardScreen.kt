@@ -100,6 +100,8 @@ import com.example.R
 import com.example.ui.components.AnimatedFadeSlideDialog
 import com.example.ui.components.BriWaveHeaderBackground
 import com.example.ui.components.MasterLinkDialog
+import com.example.ui.components.SettingsMenuPopupDialog
+import com.example.ui.components.StartupLoadingOverlay
 import com.example.ui.components.CurvedAnimatedBottomBar
 import com.example.ui.components.HeaderPocketSearchBar
 import com.example.ui.components.HeaderPocketSearchButton
@@ -676,8 +678,26 @@ fun DashboardScreen(
     var activeDashboardRealizedTable by remember { mutableStateOf<DashboardRealizedTableRequest?>(null) }
     var showLoanCalculatorPage by remember { mutableStateOf(false) }
     var showInputLinksPage by remember { mutableStateOf(false) }
+    var showSettingsMenuPage by remember { mutableStateOf(false) }
+    val isInitialLocalCacheLoaded by viewModel.isInitialLocalCacheLoaded.collectAsStateWithLifecycle()
+    var showStartupSplash by remember { mutableStateOf(!viewModel.hasShownStartupSplash) }
+    var minStartupSplashElapsed by remember { mutableStateOf(viewModel.hasShownStartupSplash) }
+    LaunchedEffect(Unit) {
+        if (!minStartupSplashElapsed) {
+            delay(3400L)
+            minStartupSplashElapsed = true
+        }
+    }
+    LaunchedEffect(minStartupSplashElapsed, isInitialLocalCacheLoaded, showStartupSplash) {
+        if (showStartupSplash && minStartupSplashElapsed && isInitialLocalCacheLoaded) {
+            viewModel.hasShownStartupSplash = true
+            showStartupSplash = false
+        }
+    }
+    BackHandler(enabled = showStartupSplash) {}
     BackHandler(
         enabled = showInputLinksPage &&
+            !showSettingsMenuPage &&
             !showLoanCalculatorPage &&
             activeDashboardCustomerTable == null &&
             activeDashboardRealizedTable == null &&
@@ -690,6 +710,7 @@ fun DashboardScreen(
     }
     BackHandler(
         enabled = showLoanCalculatorPage &&
+            !showSettingsMenuPage &&
             !showInputLinksPage &&
             activeDashboardCustomerTable == null &&
             activeDashboardRealizedTable == null &&
@@ -702,6 +723,7 @@ fun DashboardScreen(
     }
     BackHandler(
         enabled = activeBerandaListPage != null &&
+            !showSettingsMenuPage &&
             !showInputLinksPage &&
             !showLoanCalculatorPage &&
             activeDashboardCustomerTable == null &&
@@ -715,6 +737,7 @@ fun DashboardScreen(
     }
     BackHandler(
         enabled = selectedBottomNav == "RENCANA" &&
+            !showSettingsMenuPage &&
             !showInputLinksPage &&
             !showLoanCalculatorPage &&
             activeBerandaListPage == null &&
@@ -1124,6 +1147,7 @@ fun DashboardScreen(
                                         onOpenAnalytics = { showDetailUnitDialog = true },
                                         onOpenLoanCalculator = { showLoanCalculatorPage = true },
                                         onOpenInputLinks = { showInputLinksPage = true },
+                                        onOpenSettingsMenu = { showSettingsMenuPage = true },
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Box(
@@ -2552,6 +2576,49 @@ fun DashboardScreen(
         SpreadsheetLinksPage(
             viewModel = viewModel,
             onBack = { showInputLinksPage = false },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showSettingsMenuPage,
+        enter = slideInHorizontally(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = IntOffset.VisibilityThreshold
+            ),
+            initialOffsetX = { fullWidth -> fullWidth }
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+        ),
+        exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> fullWidth }
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+    ) {
+        SettingsMenuPopupDialog(
+            viewModel = viewModel,
+            onOpenAnalytics = {
+                showSettingsMenuPage = false
+                showDetailUnitDialog = true
+            },
+            onDismiss = { showSettingsMenuPage = false },
+            backHandlerEnabled = showSettingsMenuPage &&
+                !showInputLinksPage &&
+                !showLoanCalculatorPage &&
+                !showDetailUnitDialog &&
+                activeDashboardCustomerTable == null &&
+                activeDashboardRealizedTable == null &&
+                !showGlobalSearchPopup &&
+                showDetailDialogForCustomer == null &&
+                !showSettingsDialog &&
+                !showLoginDialog,
             modifier = Modifier.fillMaxSize()
         )
     }
@@ -9938,6 +10005,18 @@ fun DashboardScreen(
             else -> Unit
         }
     }
+        AnimatedVisibility(
+            visible = showStartupSplash,
+            enter = EnterTransition.None,
+            exit = fadeOut(
+                animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
+            ),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(250f)
+        ) {
+            StartupLoadingOverlay(modifier = Modifier.fillMaxSize())
+        }
     }
 }
 

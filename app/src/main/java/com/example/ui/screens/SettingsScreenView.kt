@@ -46,7 +46,6 @@ import android.content.Intent
 import android.os.Build
 import com.example.BuildConfig
 import com.example.ui.components.PnLoginPopupDialog
-import com.example.ui.components.SettingsMenuPopupDialog
 import com.example.ui.components.SettingsWaveProfileHeader
 import com.example.ui.viewmodel.CustomerViewModel
 import com.example.update.AppUpdateManager
@@ -58,13 +57,13 @@ fun SettingsScreenView(
     modifier: Modifier = Modifier,
     onOpenAnalytics: () -> Unit = { viewModel.setBottomNav("DASHBOARD") },
     onOpenInputLinks: () -> Unit = {},
-    onOpenLoanCalculator: () -> Unit = {}
+    onOpenLoanCalculator: () -> Unit = {},
+    onOpenSettingsMenu: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val scrollState = rememberScrollState()
     var showEditWaDialog by remember { mutableStateOf(false) }
-    var showAppPreferencesDialog by remember { mutableStateOf(false) }
 
     // ViewModel states
     val isRefreshing by viewModel.isRefreshing.collectAsState()
@@ -325,7 +324,7 @@ fun SettingsScreenView(
             topInset = statusBarTopPadding,
             endCornerContent = {
                 IconButton(
-                    onClick = { showAppPreferencesDialog = true },
+                    onClick = onOpenSettingsMenu,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 12.dp, bottom = 4.dp)
@@ -950,7 +949,6 @@ fun SettingsScreenView(
                     onClick = {
                         viewModel.logoff()
                         showConfirmLogoff = false
-                        showAppPreferencesDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
                 ) {
@@ -958,42 +956,10 @@ fun SettingsScreenView(
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (showAppPreferencesDialog) {
-                        TextButton(
-                            onClick = {
-                                showConfirmLogoff = false
-                                showAppPreferencesDialog = false
-                            }
-                        ) {
-                            Text("Tutup Menu")
-                        }
-                    }
-                    TextButton(onClick = { showConfirmLogoff = false }) {
-                        Text("Batal")
-                    }
+                TextButton(onClick = { showConfirmLogoff = false }) {
+                    Text("Batal")
                 }
             }
-        )
-    }
-
-    if (showAppPreferencesDialog) {
-        SettingsMenuPopupDialog(
-            viewModel = viewModel,
-            context = context,
-            appUpdateState = appUpdateState,
-            notificationPermissionLauncher = notificationPermissionLauncher,
-            installPermissionLauncher = installPermissionLauncher,
-            onMarkManualUpdateCheck = { hasManualUpdateCheck = true },
-            onPickOfflineFile = { key ->
-                activeFileKey = key
-                fileLauncher.launch("*/*")
-            },
-            onOpenEditWa = { showEditWaDialog = true },
-            onOpenLogin = { showLoginDialog = true },
-            onConfirmLogoff = { showConfirmLogoff = true },
-            onOpenAnalytics = onOpenAnalytics,
-            onDismiss = { showAppPreferencesDialog = false }
         )
     }
 

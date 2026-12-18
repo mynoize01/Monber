@@ -3,9 +3,13 @@ package com.example.ui.components
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -63,6 +67,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,7 +78,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +98,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -98,10 +106,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.R
+import com.example.ui.screens.EditWaTemplatesDialog
 import com.example.ui.viewmodel.CustomerViewModel
 import com.example.update.AppUpdateManager
 import com.example.update.AppUpdateState
@@ -119,25 +126,89 @@ private enum class SettingsPopupPage {
 @Composable
 fun SettingsMenuPopupDialog(
     viewModel: CustomerViewModel,
-    context: Context,
-    appUpdateState: AppUpdateState,
-    notificationPermissionLauncher: ActivityResultLauncher<String>,
-    installPermissionLauncher: ActivityResultLauncher<Intent>,
-    onMarkManualUpdateCheck: () -> Unit,
-    onPickOfflineFile: (String) -> Unit,
-    onOpenEditWa: () -> Unit,
-    onOpenLogin: () -> Unit,
-    onConfirmLogoff: () -> Unit,
     onOpenAnalytics: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    backHandlerEnabled: Boolean = true,
+    modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var currentPage by remember { mutableStateOf(SettingsPopupPage.MENU) }
     var showMasterLinkDialog by remember { mutableStateOf(false) }
+    var showEditWaDialog by remember { mutableStateOf(false) }
+    var showConfirmLogoff by remember { mutableStateOf(false) }
+    var hasManualUpdateCheck by remember { mutableStateOf(false) }
 
+    val appUpdateState by viewModel.appUpdateState.collectAsState()
     val loggedInPN by viewModel.loggedInPN.collectAsState()
     val loggedInMantriDetails by viewModel.loggedInMantriDetails.collectAsState()
     val selectedBottomNav by viewModel.selectedBottomNav.collectAsState()
     val lastSyncMetadata by viewModel.lastSyncMetadata.collectAsState()
+
+    LaunchedEffect(appUpdateState) {
+        if (!hasManualUpdateCheck) return@LaunchedEffect
+        when (val state = appUpdateState) {
+            is AppUpdateState.UpToDate -> {
+                Toast.makeText(
+                    context,
+                    "Aplikasi sudah versi terbaru v${state.currentVersion}",
+                    Toast.LENGTH_SHORT
+                ).show()
+                hasManualUpdateCheck = false
+            }
+            is AppUpdateState.Error -> {
+                Toast.makeText(context, state.message, Toast.LENGTH_LONG).show()
+                hasManualUpdateCheck = false
+            }
+            is AppUpdateState.Installing, is AppUpdateState.ReadyToInstall, is AppUpdateState.NeedsInstallPermission -> {
+                hasManualUpdateCheck = false
+            }
+            else -> Unit
+        }
+    }
+
+    var activeFileKey by remember { mutableStateOf("") }
+    val fileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openInputStream(uri)?.use { inputStream ->
+                    val stringData = inputStream.bufferedReader().use { it.readText() }
+                    var name = "file.csv"
+                    val cursor = context.contentResolver.query(uri, null, null, null, null)
+                    cursor?.use { c ->
+                        if (c.moveToFirst()) {
+                            val nameCol = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (nameCol != -1) {
+                                name = c.getString(nameCol)
+                            }
+                        }
+                    }
+                    if (activeFileKey.isNotBlank()) {
+                        viewModel.saveOfflineFile(activeFileKey, stringData, name)
+                        Toast.makeText(context, "Berhasil memuat file: $name", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (e: Exception) {
+                Toast.makeText(context, "Gagal memuat file: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val state = appUpdateState
+        if (granted && state is AppUpdateState.UpdateAvailable) {
+            AppUpdateManager.showUpdateNotification(context, state.release)
+        }
+    }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.retryInstallAfterPermissionGranted()
+    }
 
     val isOfflineModeEnabled by viewModel.isOfflineModeEnabled.collectAsState()
     val offlineNameUrl1 by viewModel.offlineNameUrl1.collectAsState()
@@ -187,37 +258,28 @@ fun SettingsMenuPopupDialog(
 
     val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    Dialog(
-        onDismissRequest = {
-            if (currentPage != SettingsPopupPage.MENU) {
-                currentPage = SettingsPopupPage.MENU
-            } else {
-                onDismiss()
-            }
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        BackHandler(enabled = currentPage != SettingsPopupPage.MENU) {
+    BackHandler(enabled = backHandlerEnabled && !showMasterLinkDialog && !showEditWaDialog && !showConfirmLogoff) {
+        if (currentPage != SettingsPopupPage.MENU) {
             currentPage = SettingsPopupPage.MENU
+        } else {
+            onDismiss()
         }
+    }
 
-        Surface(
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("settings_menu_popup_dialog"),
+        shape = RectangleShape,
+        color = Color(0xFFF3F6FB),
+        shadowElevation = 0.dp
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("settings_menu_popup_dialog"),
-            shape = RectangleShape,
-            color = Color(0xFFF3F6FB),
-            shadowElevation = 0.dp
+                .navigationBarsPadding()
+                .imePadding()
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
-                    .imePadding()
-            ) {
                 // Top Gradient Header with Back Navigation (matching Input Link / SpreadsheetLinksPage)
                 val headerTitle = when (currentPage) {
                     SettingsPopupPage.MENU -> "Menu Pengaturan"
@@ -369,9 +431,12 @@ fun SettingsMenuPopupDialog(
                                         "lw325_daily_url" to offlineNameLw325Daily,
                                         "collection_report_url" to offlineNameCollectionReport
                                     ),
-                                    onPickOfflineFile = onPickOfflineFile,
+                                    onPickOfflineFile = { key ->
+                                        activeFileKey = key
+                                        fileLauncher.launch("*/*")
+                                    },
                                     onOpenMasterLink = { showMasterLinkDialog = true },
-                                    onOpenEditWa = onOpenEditWa
+                                    onOpenEditWa = { showEditWaDialog = true }
                                 )
                             }
 
@@ -387,7 +452,7 @@ fun SettingsMenuPopupDialog(
                                     appUpdateState = appUpdateState,
                                     notificationPermissionLauncher = notificationPermissionLauncher,
                                     installPermissionLauncher = installPermissionLauncher,
-                                    onMarkManualUpdateCheck = onMarkManualUpdateCheck
+                                    onMarkManualUpdateCheck = { hasManualUpdateCheck = true }
                                 )
                             }
                         }
@@ -412,7 +477,7 @@ fun SettingsMenuPopupDialog(
                             .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 if (!isSubPage && loggedInPN.isNotBlank()) {
-                                    onConfirmLogoff()
+                                    showConfirmLogoff = true
                                 } else {
                                     onDismiss()
                                 }
@@ -446,13 +511,55 @@ fun SettingsMenuPopupDialog(
                     }
                 }
             }
-        }
     }
 
     if (showMasterLinkDialog) {
         MasterLinkDialog(
             viewModel = viewModel,
             onDismiss = { showMasterLinkDialog = false }
+        )
+    }
+
+    if (showEditWaDialog) {
+        EditWaTemplatesDialog(
+            viewModel = viewModel,
+            onDismiss = { showEditWaDialog = false }
+        )
+    }
+
+    if (showConfirmLogoff) {
+        AlertDialog(
+            onDismissRequest = { showConfirmLogoff = false },
+            containerColor = Color.White,
+            title = { Text("Konfirmasi Keluar", fontWeight = FontWeight.Bold) },
+            text = { Text("Apakah Anda yakin ingin keluar dari sesi PN ini?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.logoff()
+                        showConfirmLogoff = false
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F))
+                ) {
+                    Text("Ya, Logoff")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showConfirmLogoff = false
+                            onDismiss()
+                        }
+                    ) {
+                        Text("Tutup Menu")
+                    }
+                    TextButton(onClick = { showConfirmLogoff = false }) {
+                        Text("Batal")
+                    }
+                }
+            }
         )
     }
 }

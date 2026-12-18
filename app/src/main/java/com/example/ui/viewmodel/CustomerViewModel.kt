@@ -206,6 +206,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
 
     private val mantriNameCache = java.util.concurrent.ConcurrentHashMap<String, String>(512)
     val berandaQuickSnapshots = MutableStateFlow<Map<String, LocalSummaryCache.BerandaQuickSnapshot>>(emptyMap())
+    val isInitialLocalCacheLoaded = MutableStateFlow(false)
+    var hasShownStartupSplash: Boolean = false
 
     private val database = AppDatabase.getDatabase(application)
     private val repository = CustomerRepository(
@@ -2038,6 +2040,8 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 recomputeMonthlyRealisasiChartInternal(preloadedMonthlyCustomers = preloadedEntities)
             } catch (e: Exception) {
                 android.util.Log.e("CustomerViewModel", "Error loading Room cached datasets", e)
+            } finally {
+                isInitialLocalCacheLoaded.value = true
             }
         }
     }
