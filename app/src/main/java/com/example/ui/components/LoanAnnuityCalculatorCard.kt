@@ -32,11 +32,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -48,6 +50,9 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -56,13 +61,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,9 +77,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
@@ -96,11 +104,12 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToLong
 
-private const val COL_WEIGHT_BULAN = 0.115f
-private const val COL_WEIGHT_ANGSURAN = 0.228f
-private const val COL_WEIGHT_POKOK = 0.217f
-private const val COL_WEIGHT_BUNGA = 0.195f
-private const val COL_WEIGHT_SISA = 0.245f
+private const val COL_WEIGHT_NO = 0.075f
+private const val COL_WEIGHT_BULAN = 0.195f
+private const val COL_WEIGHT_ANGSURAN = 0.185f
+private const val COL_WEIGHT_POKOK = 0.180f
+private const val COL_WEIGHT_BUNGA = 0.165f
+private const val COL_WEIGHT_SISA = 0.200f
 
 private data class RestrukCustomerCandidate(
     val customer: CustomerEntity,
@@ -203,6 +212,141 @@ private class ThousandSeparatorVisualTransformation : VisualTransformation {
 }
 
 @Composable
+private fun CompactLabeledField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    fieldModifier: Modifier = Modifier,
+    readOnly: Boolean = false,
+    isError: Boolean = false,
+    errorText: String? = null,
+    placeholder: String? = null,
+    prefix: String? = null,
+    suffix: String? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val borderColor = when {
+        isError -> Color(0xFFDC2626)
+        isFocused -> Color(0xFF005FAF)
+        else -> Color(0xFFCBD5E1)
+    }
+    val borderWidth = if (isFocused || isError) 1.5.dp else 1.dp
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isError) Color(0xFFDC2626) else Color(0xFF475569),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
+        )
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = Color.White,
+            border = BorderStroke(borderWidth, borderColor)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = if (leadingIcon != null) 4.dp else 10.dp,
+                        end = if (trailingIcon != null) 0.dp else 10.dp
+                    ),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (leadingIcon != null) {
+                    Box(
+                        modifier = Modifier.padding(start = 4.dp, end = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        leadingIcon()
+                    }
+                }
+                if (prefix != null) {
+                    Text(
+                        text = prefix,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF334155)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    BasicTextField(
+                        value = value,
+                        onValueChange = onValueChange,
+                        readOnly = readOnly,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF0F172A),
+                            fontFeatureSettings = "tnum"
+                        ),
+                        keyboardOptions = keyboardOptions,
+                        visualTransformation = visualTransformation,
+                        cursorBrush = SolidColor(Color(0xFF005FAF)),
+                        decorationBox = { innerTextField ->
+                            if (value.isEmpty() && placeholder != null) {
+                                Text(
+                                    text = placeholder,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        },
+                        modifier = fieldModifier
+                            .fillMaxWidth()
+                            .onFocusChanged { isFocused = it.isFocused }
+                    )
+                }
+                if (suffix != null) {
+                    Text(
+                        text = suffix,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF64748B),
+                        modifier = Modifier.padding(start = 4.dp)
+                    )
+                }
+                if (trailingIcon != null) {
+                    trailingIcon()
+                }
+            }
+        }
+        if (errorText != null) {
+            Text(
+                text = errorText,
+                fontSize = 9.5.sp,
+                color = Color(0xFFDC2626),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 fun LoanCalculatorPage(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -219,6 +363,9 @@ fun LoanCalculatorPage(
     var customerSearchQuery by remember { mutableStateOf("") }
     var selectedRestrukCandidate by remember { mutableStateOf<RestrukCustomerCandidate?>(null) }
     var isExportingPdf by remember { mutableStateOf(false) }
+
+    var realisasiDateMillis by remember { mutableLongStateOf(todayUtcMidnightMillis()) }
+    var showRealisasiDatePicker by remember { mutableStateOf(false) }
 
     var bungaInput by remember {
         mutableStateOf(
@@ -280,6 +427,54 @@ fun LoanCalculatorPage(
         )
     }
 
+    if (showRealisasiDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = realisasiDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showRealisasiDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { chosen ->
+                            realisasiDateMillis = chosen
+                        }
+                        showRealisasiDatePicker = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Pilih", fontWeight = FontWeight.Bold, color = Color(0xFF005FAF))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showRealisasiDatePicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Batal", color = Color(0xFF475569))
+                }
+            },
+            colors = DatePickerDefaults.colors(containerColor = Color.White)
+        ) {
+            DatePicker(
+                state = datePickerState,
+                title = {
+                    Text(
+                        text = "Pilih Tanggal Realisasi",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF003B73),
+                        modifier = Modifier.padding(start = 24.dp, top = 16.dp)
+                    )
+                },
+                colors = DatePickerDefaults.colors(
+                    containerColor = Color.White,
+                    selectedDayContainerColor = Color(0xFF005FAF),
+                    todayDateBorderColor = Color(0xFF005FAF),
+                    todayContentColor = Color(0xFF005FAF)
+                )
+            )
+        }
+    }
+
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -303,7 +498,7 @@ fun LoanCalculatorPage(
                         shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
                     )
                     .statusBarsPadding()
-                    .padding(top = 6.dp, bottom = 16.dp)
+                    .padding(top = 6.dp, bottom = 14.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -360,27 +555,27 @@ fun LoanCalculatorPage(
                 val contentMaxWidth = maxWidth.coerceAtMost(680.dp)
                 val availableTableWidth = (contentMaxWidth - 32.dp).coerceAtLeast(0.dp)
                 val headerFontSize = when {
-                    availableTableWidth >= 420.dp -> 10.5.sp
-                    availableTableWidth >= 360.dp -> 9.5.sp
-                    else -> 8.5.sp
+                    availableTableWidth >= 420.dp -> 9.5.sp
+                    availableTableWidth >= 355.dp -> 8.8.sp
+                    else -> 8.sp
                 }
                 val bodyFontSize = when {
-                    availableTableWidth >= 420.dp -> 10.5.sp
-                    availableTableWidth >= 360.dp -> 9.5.sp
-                    else -> 8.5.sp
+                    availableTableWidth >= 420.dp -> 9.5.sp
+                    availableTableWidth >= 355.dp -> 8.6.sp
+                    else -> 7.8.sp
                 }
 
                 LazyColumn(
                     modifier = Modifier
                         .widthIn(max = 680.dp)
                         .fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    // Input Parameters Card
+                    // Input Parameters Card (Compact)
                     item(key = "input_card") {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = Color.White,
                             border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                             shadowElevation = 2.dp
@@ -388,8 +583,8 @@ fun LoanCalculatorPage(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 LoanAnnuityCalculatorBody(
                                     selectedProduct = selectedProduct,
@@ -454,7 +649,7 @@ fun LoanCalculatorPage(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
 
                     // Highlighted Simulation Result Card
@@ -463,7 +658,7 @@ fun LoanCalculatorPage(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("loan_installment_result"),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = Color(0xFF005FAF),
                             shadowElevation = 3.dp
                         ) {
@@ -475,8 +670,8 @@ fun LoanCalculatorPage(
                                             colors = listOf(Color(0xFF0B6DE0), Color(0xFF004B9C))
                                         )
                                     )
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -509,7 +704,7 @@ fun LoanCalculatorPage(
                                     } else {
                                         "Rp 0 / bln"
                                     },
-                                    fontSize = 24.sp,
+                                    fontSize = 23.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
                                     style = TextStyle(fontFeatureSettings = "tnum")
@@ -535,7 +730,7 @@ fun LoanCalculatorPage(
                                         )
                                         Text(
                                             text = rupiahFormatter.format(schedule.totalPayment),
-                                            fontSize = 16.sp,
+                                            fontSize = 15.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
                                             maxLines = 1,
@@ -559,7 +754,7 @@ fun LoanCalculatorPage(
                                         )
                                         Text(
                                             text = rupiahFormatter.format(schedule.totalInterest),
-                                            fontSize = 16.sp,
+                                            fontSize = 15.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color.White,
                                             maxLines = 1,
@@ -571,7 +766,7 @@ fun LoanCalculatorPage(
                                 }
                             }
                         }
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
                     }
 
                     // Amortization Table Card Header
@@ -581,9 +776,9 @@ fun LoanCalculatorPage(
                                 .fillMaxWidth()
                                 .testTag("loan_amortization_table"),
                             shape = if (schedule.isValid) {
-                                RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                                RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
                             } else {
-                                RoundedCornerShape(18.dp)
+                                RoundedCornerShape(16.dp)
                             },
                             color = Color.White,
                             border = BorderStroke(1.dp, Color(0xFFE2E8F0))
@@ -592,7 +787,7 @@ fun LoanCalculatorPage(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -607,44 +802,46 @@ fun LoanCalculatorPage(
                                             tint = Color(0xFF005FAF),
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Text(
-                                            text = "Tabel Angsuran",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF003B73)
-                                        )
+                                        Column {
+                                            Text(
+                                                text = "Tabel Angsuran",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF003B73)
+                                            )
+                                            Text(
+                                                text = "Realisasi: ${formatInstallmentDateFull(realisasiDateMillis)}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF64748B),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                    if (schedule.isValid) {
-                                        Text(
-                                            text = "${schedule.rows.size} Bulan",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF475569)
+                                    IconButton(
+                                        onClick = { showRealisasiDatePicker = true },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("loan_realisasi_date_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CalendarMonth,
+                                            contentDescription = "Pilih Tanggal Realisasi",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }
 
                                 if (schedule.isValid) {
-                                    if (selectedProduct.roundUpInstallmentToHundred) {
-                                        Text(
-                                            text = "Angsuran dibulatkan ke atas kelipatan Rp 100",
-                                            fontSize = 10.5.sp,
-                                            color = Color(0xFF64748B),
-                                            modifier = Modifier.padding(
-                                                start = 14.dp,
-                                                end = 14.dp,
-                                                bottom = 10.dp
-                                            )
-                                        )
-                                    }
-
                                     AmortizationTableHeaderRow(headerFontSize = headerFontSize)
                                 } else {
                                     HorizontalDivider(color = Color(0xFFE2E8F0))
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                                            .padding(horizontal = 20.dp, vertical = 22.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
@@ -652,7 +849,7 @@ fun LoanCalculatorPage(
                                             imageVector = Icons.Default.Calculate,
                                             contentDescription = null,
                                             tint = Color(0xFF94A3B8),
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier.size(26.dp)
                                         )
                                         Text(
                                             text = if (isTenorOverMax) {
@@ -660,7 +857,7 @@ fun LoanCalculatorPage(
                                             } else {
                                                 "Isi plafon pengajuan, bunga, dan tenor untuk menampilkan tabel angsuran."
                                             },
-                                            fontSize = 12.sp,
+                                            fontSize = 11.5.sp,
                                             color = Color(0xFF64748B),
                                             textAlign = TextAlign.Center
                                         )
@@ -675,8 +872,14 @@ fun LoanCalculatorPage(
                             items = schedule.rows,
                             key = { _, row -> "amort_row_${row.month}" }
                         ) { index, row ->
+                            val monthDateLabel = remember(realisasiDateMillis, row.month) {
+                                formatInstallmentDateShort(
+                                    computeInstallmentDateMillis(realisasiDateMillis, row.month)
+                                )
+                            }
                             AmortizationTableDataRow(
                                 row = row,
+                                monthDateLabel = monthDateLabel,
                                 isEven = index % 2 == 1,
                                 rupiahFormatter = rupiahFormatter,
                                 bodyFontSize = bodyFontSize
@@ -707,6 +910,7 @@ fun LoanCalculatorPage(
                                             plafon = plafonValue.roundToLong(),
                                             annualRateDisplay = formatRateForInput(bungaValue),
                                             tenorMonths = effectiveTenor,
+                                            realisasiDateMillis = realisasiDateMillis,
                                             schedule = schedule
                                         )
                                         val res = LoanCalculatorPdfExporter.generatePdf(context, req)
@@ -790,9 +994,10 @@ private fun AmortizationTableHeaderRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color(0xFF005FAF))
-            .padding(horizontal = 6.dp, vertical = 10.dp),
+            .padding(horizontal = 4.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        TableHeaderCell("No", Modifier.weight(COL_WEIGHT_NO), TextAlign.Center, headerFontSize)
         TableHeaderCell("Bulan", Modifier.weight(COL_WEIGHT_BULAN), TextAlign.Center, headerFontSize)
         TableHeaderCell("Angsuran", Modifier.weight(COL_WEIGHT_ANGSURAN), TextAlign.End, headerFontSize)
         TableHeaderCell("Pokok", Modifier.weight(COL_WEIGHT_POKOK), TextAlign.End, headerFontSize)
@@ -817,13 +1022,14 @@ private fun TableHeaderCell(
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Clip,
-        modifier = modifier.padding(horizontal = 2.dp)
+        modifier = modifier.padding(horizontal = 1.5.dp)
     )
 }
 
 @Composable
 private fun AmortizationTableDataRow(
     row: AmortizationRow,
+    monthDateLabel: String,
     isEven: Boolean,
     rupiahFormatter: NumberFormat,
     bodyFontSize: TextUnit
@@ -854,15 +1060,23 @@ private fun AmortizationTableDataRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TableBodyCell(
                     text = row.month.toString(),
-                    modifier = Modifier.weight(COL_WEIGHT_BULAN),
+                    modifier = Modifier.weight(COL_WEIGHT_NO),
                     textAlign = TextAlign.Center,
                     color = Color(0xFF003B73),
                     fontWeight = FontWeight.SemiBold,
+                    fontSize = bodyFontSize
+                )
+                TableBodyCell(
+                    text = monthDateLabel,
+                    modifier = Modifier.weight(COL_WEIGHT_BULAN),
+                    textAlign = TextAlign.Center,
+                    color = Color(0xFF334155),
+                    fontWeight = FontWeight.Medium,
                     fontSize = bodyFontSize
                 )
                 TableBodyCell(
@@ -913,19 +1127,19 @@ private fun AmortizationTableTotalRow(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+        shape = RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp),
         color = Color(0xFFEFF6FF),
         border = BorderStroke(1.dp, Color(0xFFBFDBFE))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 10.dp),
+                .padding(horizontal = 4.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             TableBodyCell(
                 text = "Total",
-                modifier = Modifier.weight(COL_WEIGHT_BULAN),
+                modifier = Modifier.weight(COL_WEIGHT_NO + COL_WEIGHT_BULAN),
                 textAlign = TextAlign.Center,
                 color = Color(0xFF003B73),
                 fontWeight = FontWeight.ExtraBold,
@@ -986,7 +1200,7 @@ private fun TableBodyCell(
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
         style = TextStyle(fontFeatureSettings = "tnum"),
-        modifier = modifier.padding(horizontal = 2.dp)
+        modifier = modifier.padding(horizontal = 1.5.dp)
     )
 }
 
@@ -1190,8 +1404,8 @@ fun LoanAnnuityCalculatorSection(
                     .fillMaxWidth()
                     .background(Color(0xFFF8FAFC), RoundedCornerShape(10.dp))
                     .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LoanAnnuityCalculatorBody(
                     selectedProduct = selectedProduct,
@@ -1300,32 +1514,29 @@ private fun LoanAnnuityCalculatorBody(
         }
     }
 
-    // 1. Produk Pinjaman (Droplist tanpa angka 1-6)
+    // 1. Produk Pinjaman (Compact Droplist tanpa angka 1-6)
     ExposedDropdownMenuBox(
         expanded = productDropdownExpanded,
         onExpandedChange = { productDropdownExpanded = !productDropdownExpanded },
         modifier = Modifier.fillMaxWidth()
     ) {
-        OutlinedTextField(
+        CompactLabeledField(
+            label = "Produk Pinjaman",
             value = selectedProduct.label,
             onValueChange = {},
             readOnly = true,
-            label = { Text("Produk Pinjaman", fontSize = 12.sp) },
             trailingIcon = {
-                ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded)
+                Box(
+                    modifier = Modifier.size(48.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded)
+                }
             },
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedBorderColor = Color(0xFF005FAF),
-                unfocusedBorderColor = Color(0xFFCBD5E1)
-            ),
-            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
-                .fillMaxWidth()
-                .testTag("loan_product_dropdown")
+                .fillMaxWidth(),
+            fieldModifier = Modifier.testTag("loan_product_dropdown")
         )
 
         ExposedDropdownMenu(
@@ -1339,7 +1550,7 @@ private fun LoanAnnuityCalculatorBody(
                     text = {
                         Text(
                             text = product.label,
-                            fontSize = 14.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             color = if (isSelected) Color(0xFF005FAF) else Color(0xFF0F172A)
                         )
@@ -1360,25 +1571,25 @@ private fun LoanAnnuityCalculatorBody(
 
     // 1b. Pencarian Nama Nasabah (khusus produk Restruk)
     AnimatedVisibility(visible = selectedProduct == LoanProductOption.RESTRUK) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedTextField(
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            CompactLabeledField(
+                label = "Nama Nasabah",
                 value = customerSearchQuery,
                 onValueChange = { raw ->
                     onCustomerSearchQueryChange(raw)
                     showRestrukSuggestions = true
                 },
-                label = { Text("Nama Nasabah", fontSize = 12.sp) },
-                placeholder = { Text("Cari nama atau no. rekening...", fontSize = 12.sp) },
+                placeholder = "Cari nama atau no. rekening...",
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = "Cari Nasabah",
                         tint = Color(0xFF005FAF),
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 },
-                trailingIcon = {
-                    if (customerSearchQuery.isNotEmpty()) {
+                trailingIcon = if (customerSearchQuery.isNotEmpty()) {
+                    {
                         IconButton(
                             onClick = {
                                 onClearRestrukCandidate()
@@ -1392,32 +1603,24 @@ private fun LoanAnnuityCalculatorBody(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Hapus pencarian",
                                 tint = Color(0xFF64748B),
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                     }
+                } else {
+                    null
                 },
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedBorderColor = Color(0xFF005FAF),
-                    unfocusedBorderColor = Color(0xFFCBD5E1)
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("loan_restruk_customer_input")
+                fieldModifier = Modifier.testTag("loan_restruk_customer_input")
             )
 
             selectedRestrukCandidate?.let { picked ->
                 val rekText = picked.customer.noRekening.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
                 Text(
                     text = "Sisa OS: Rp ${rupiahFormatter.format(picked.sisaOs.roundToLong())} • Bunga: ${formatRateForInput(picked.rate)}%$rekText",
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.Medium,
                     color = Color(0xFF005FAF),
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    modifier = Modifier.padding(horizontal = 2.dp)
                 )
             }
 
@@ -1425,9 +1628,9 @@ private fun LoanAnnuityCalculatorBody(
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 220.dp)
+                        .heightIn(max = 210.dp)
                         .testTag("loan_restruk_suggestions"),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = Color.White,
                     border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
                     shadowElevation = 3.dp
@@ -1436,7 +1639,7 @@ private fun LoanAnnuityCalculatorBody(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
@@ -1445,7 +1648,7 @@ private fun LoanAnnuityCalculatorBody(
                                 } else {
                                     "Nasabah tidak ditemukan."
                                 },
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 color = Color(0xFF64748B),
                                 textAlign = TextAlign.Center
                             )
@@ -1466,13 +1669,13 @@ private fun LoanAnnuityCalculatorBody(
                                             onSelectRestrukCandidate(candidate)
                                             showRestrukSuggestions = false
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
                                         .testTag("loan_restruk_item_$idx"),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
                                         text = cust.namaNasabah,
-                                        fontSize = 12.5.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF0F172A),
                                         maxLines = 1,
@@ -1487,7 +1690,7 @@ private fun LoanAnnuityCalculatorBody(
                                     }
                                     Text(
                                         text = subParts.joinToString(" • "),
-                                        fontSize = 10.5.sp,
+                                        fontSize = 10.sp,
                                         color = Color(0xFF475569),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -1505,98 +1708,71 @@ private fun LoanAnnuityCalculatorBody(
     }
 
     // 2. Plafon Pengajuan
-    OutlinedTextField(
+    CompactLabeledField(
+        label = "Plafon Pengajuan",
         value = plafonInput,
         onValueChange = { raw ->
             onPlafonChange(sanitizePlafonInput(raw))
         },
-        label = { Text("Plafon Pengajuan", fontSize = 12.sp) },
-        prefix = { Text("Rp ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
-        singleLine = true,
+        prefix = "Rp ",
         visualTransformation = ThousandSeparatorVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
-            focusedBorderColor = Color(0xFF005FAF),
-            unfocusedBorderColor = Color(0xFFCBD5E1)
-        ),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("loan_plafon_input")
+        fieldModifier = Modifier.testTag("loan_plafon_input")
     )
 
-    // 2b. Bunga Deposito (khusus Cash Collateral untuk hitung bunga otomatis)
+    // 2b. Bunga Deposito (khusus Cash Collateral)
     AnimatedVisibility(visible = selectedProduct == LoanProductOption.CASH_COLLATERAL) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            CompactLabeledField(
+                label = "Bunga Deposito (% / thn)",
                 value = depositRateInput,
                 onValueChange = { raw ->
                     onDepositRateChange(sanitizeDecimalRateInput(raw))
                 },
-                label = { Text("Bunga Deposito (% / thn)", fontSize = 11.5.sp) },
-                suffix = { Text("%", fontSize = 12.sp, color = Color(0xFF64748B)) },
-                singleLine = true,
+                suffix = "%",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedBorderColor = Color(0xFF005FAF),
-                    unfocusedBorderColor = Color(0xFFCBD5E1)
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("loan_deposit_rate_input")
+                fieldModifier = Modifier.testTag("loan_deposit_rate_input")
             )
             Text(
                 text = "Rumus otomatis: ((Deposito + 0,20%) / (1 - 5,81%)) + 1,90%",
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 color = Color(0xFF64748B),
-                modifier = Modifier.padding(horizontal = 4.dp)
+                modifier = Modifier.padding(horizontal = 2.dp)
             )
         }
     }
 
-    // 3. Bunga (otomatis & bisa diedit) & Tenor (droplist & bisa diedit manual)
+    // 3. Bunga & Tenor (compact side-by-side)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top
     ) {
-        OutlinedTextField(
+        CompactLabeledField(
+            label = "Bunga (% / thn)",
             value = bungaInput,
             onValueChange = { raw ->
                 onBungaChange(sanitizeDecimalRateInput(raw))
             },
-            label = { Text("Bunga (% / thn)", fontSize = 11.5.sp) },
-            suffix = { Text("%", fontSize = 12.sp, color = Color(0xFF64748B)) },
-            singleLine = true,
+            suffix = "%",
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedBorderColor = Color(0xFF005FAF),
-                unfocusedBorderColor = Color(0xFFCBD5E1)
-            ),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .weight(1f)
-                .testTag("loan_bunga_input")
+            modifier = Modifier.weight(1f),
+            fieldModifier = Modifier.testTag("loan_bunga_input")
         )
 
         ExposedDropdownMenuBox(
             expanded = tenorDropdownExpanded,
-            onExpandedChange = { /* Controlled via trailing chevron so manual typing stays smooth */ },
+            onExpandedChange = { /* Controlled via chevron so manual typing stays smooth */ },
             modifier = Modifier.weight(1f)
         ) {
-            OutlinedTextField(
+            CompactLabeledField(
+                label = "Tenor (Bln)",
                 value = tenorInput,
                 onValueChange = { raw ->
                     onTenorChange(raw.filter { it.isDigit() }.take(3))
                 },
-                label = { Text("Tenor (Bln)", fontSize = 11.5.sp) },
+                isError = isTenorOverMax,
+                errorText = if (isTenorOverMax) "Maks. ${selectedProduct.maxTenor} bln" else null,
                 trailingIcon = {
                     IconButton(
                         onClick = { tenorDropdownExpanded = !tenorDropdownExpanded },
@@ -1607,25 +1783,11 @@ private fun LoanAnnuityCalculatorBody(
                         ExposedDropdownMenuDefaults.TrailingIcon(expanded = tenorDropdownExpanded)
                     }
                 },
-                isError = isTenorOverMax,
-                supportingText = if (isTenorOverMax) {
-                    { Text("Maks. ${selectedProduct.maxTenor} bln", fontSize = 10.sp) }
-                } else {
-                    null
-                },
-                singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedBorderColor = Color(0xFF005FAF),
-                    unfocusedBorderColor = Color(0xFFCBD5E1)
-                ),
-                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = true)
-                    .fillMaxWidth()
-                    .testTag("loan_tenor_input")
+                    .fillMaxWidth(),
+                fieldModifier = Modifier.testTag("loan_tenor_input")
             )
 
             ExposedDropdownMenu(
@@ -1649,7 +1811,7 @@ private fun LoanAnnuityCalculatorBody(
                         text = {
                             Text(
                                 text = presetLabel,
-                                fontSize = 13.5.sp,
+                                fontSize = 13.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isSelected) Color(0xFF005FAF) else Color(0xFF0F172A)
                             )

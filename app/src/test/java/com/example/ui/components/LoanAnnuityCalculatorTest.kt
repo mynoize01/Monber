@@ -158,4 +158,24 @@ class LoanAnnuityCalculatorTest {
         assertEquals(50_000_000L, schedule.totalPrincipal)
         assertEquals(schedule.totalPrincipal + schedule.totalInterest, schedule.totalPayment)
     }
+
+    @Test
+    fun `computeInstallmentDateMillis advances month accurately across year boundary and month end`() {
+        val dec12 = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(2026, java.util.Calendar.DECEMBER, 12)
+        }.timeInMillis
+        val m1 = computeInstallmentDateMillis(dec12, 1)
+        val m2 = computeInstallmentDateMillis(dec12, 2)
+        assertEquals("12 Jan 2027", formatInstallmentDateFull(m1))
+        assertEquals("12 Jan 27", formatInstallmentDateShort(m1))
+        assertEquals("12 Feb 2027", formatInstallmentDateFull(m2))
+
+        val jan31 = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(2026, java.util.Calendar.JANUARY, 31)
+        }.timeInMillis
+        assertEquals("28 Feb 2026", formatInstallmentDateFull(computeInstallmentDateMillis(jan31, 1)))
+        assertEquals("31 Mar 2026", formatInstallmentDateFull(computeInstallmentDateMillis(jan31, 2)))
+    }
 }

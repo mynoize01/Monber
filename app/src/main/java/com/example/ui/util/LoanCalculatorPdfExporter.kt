@@ -12,6 +12,8 @@ import android.graphics.pdf.PdfDocument
 import androidx.core.content.FileProvider
 import com.example.ui.components.AmortizationScheduleResult
 import com.example.ui.components.LoanProductOption
+import com.example.ui.components.computeInstallmentDateMillis
+import com.example.ui.components.formatInstallmentDateFull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -28,6 +30,7 @@ data class LoanSimulationPdfRequest(
     val plafon: Long,
     val annualRateDisplay: String,
     val tenorMonths: Int,
+    val realisasiDateMillis: Long,
     val schedule: AmortizationScheduleResult
 )
 
@@ -61,18 +64,18 @@ object LoanCalculatorPdfExporter {
             val dateStr = SimpleDateFormat("dd MMMM yyyy", idLocale).format(Date())
 
             val colWidths = floatArrayOf(
-                CONTENT_WIDTH * 0.10f, // Bulan
-                CONTENT_WIDTH * 0.23f, // Angsuran
-                CONTENT_WIDTH * 0.22f, // Pokok
-                CONTENT_WIDTH * 0.20f, // Bunga
-                CONTENT_WIDTH * 0.25f  // Sisa Pokok
+                CONTENT_WIDTH * 0.07f, // No
+                CONTENT_WIDTH * 0.17f, // Bulan (tanggal jatuh tempo)
+                CONTENT_WIDTH * 0.19f, // Angsuran
+                CONTENT_WIDTH * 0.19f, // Pokok
+                CONTENT_WIDTH * 0.17f, // Bunga
+                CONTENT_WIDTH * 0.21f  // Sisa Pokok
             )
             val rowHeight = 18f
             val tableHeaderHeight = 22f
             val footerReserve = MARGIN_BOTTOM + 16f
             val maxY = PAGE_HEIGHT - footerReserve
 
-            val pages = mutableListOf<PdfDocument.Page>()
             var pageNumber = 1
             var page = pdfDocument.startPage(
                 PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
@@ -106,6 +109,7 @@ object LoanCalculatorPdfExporter {
                 }
                 infoLines.add("Nama Nasabah" to labelName)
             }
+            infoLines.add("Tanggal Realisasi" to formatInstallmentDateFull(request.realisasiDateMillis))
             infoLines.add("Plafon Pengajuan" to "Rp ${rupiahFormatter.format(request.plafon)}")
             infoLines.add("Bunga" to "${request.annualRateDisplay}% / tahun")
             infoLines.add("Tenor" to "${request.tenorMonths} bulan")
@@ -146,24 +150,12 @@ object LoanCalculatorPdfExporter {
             // Table section title
             val sectionTitlePaint = makePaint(11f, bold = true, color = COLOR_PRIMARY_DARK)
             canvas.drawText("Tabel Angsuran", MARGIN_X, y, sectionTitlePaint)
-            if (request.product.roundUpInstallmentToHundred) {
-                val notePaint = makePaint(8.5f, bold = false, color = COLOR_TEXT_MUTED).apply {
-                    textAlign = Paint.Align.RIGHT
-                }
-                canvas.drawText(
-                    "Angsuran dibulatkan ke atas kelipatan Rp 100",
-                    PAGE_WIDTH - MARGIN_X,
-                    y,
-                    notePaint
-                )
-            }
             y += 8f
 
             // Helper to start continuation page when needed
             val startNewPage: () -> Unit = {
                 drawFooter(canvas, pageNumber)
                 pdfDocument.finishPage(page)
-                pages.add(page)
                 pageNumber++
                 page = pdfDocument.startPage(
                     PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNumber).create()
@@ -202,8 +194,12 @@ object LoanCalculatorPdfExporter {
                     canvas.drawRect(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + rowHeight, rowAltPaint)
                 }
 
+                val installmentDateStr = formatInstallmentDateFull(
+                    computeInstallmentDateMillis(request.realisasiDateMillis, row.month)
+                )
                 val values = arrayOf(
                     row.month.toString(),
+                    installmentDateStr,
                     rupiahFormatter.format(row.installment),
                     rupiahFormatter.format(row.principal),
                     rupiahFormatter.format(row.interest),
@@ -212,9 +208,15 @@ object LoanCalculatorPdfExporter {
                 var x = MARGIN_X
                 val textY = y + 12.5f
                 values.forEachIndexed { colIdx, text ->
-                    val paint = if (colIdx <= 1) cellBoldPaint else cellPaint
-                    paint.textAlign = if (colIdx == 0) Paint.Align.CENTER else Paint.Align.RIGHT
-                    val drawX = if (colIdx == 0) x + colWidths[colIdx] / 2f else x + colWidths[colIdx] - 8f
+                    val paint = if (colIdx == 0 || colIdx == 2) cellBoldPaint else cellPaint
+                    paint.textAlign = when (colIdx) {
+                        0, 1 -> Paint.Align.CENTER
+                        else -> Paint.Align.RIGHT
+                    }
+                    val drawX = when (colIdx) {
+                        0, 1 -> x + colWidths[colIdx] / 2f
+                        else -> x + colWidths[colIdx] - 8f
+                    }
                     canvas.drawText(text, drawX, textY, paint)
                     x += colWidths[colIdx]
                 }
@@ -226,27 +228,31 @@ object LoanCalculatorPdfExporter {
                 y += rowHeight
             }
 
-            // Total footer row
+            // Total footer row (merging No + Bulan for "Total")
             if (y + rowHeight + 4f > maxY) {
                 startNewPage()
             }
             val totalBgPaint = Paint().apply { color = COLOR_INFO_BG }
             canvas.drawRect(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + tableHeaderHeight, totalBgPaint)
             val totalPaint = makePaint(8.8f, bold = true, color = COLOR_PRIMARY_DARK)
+            val mergedLabelWidth = colWidths[0] + colWidths[1]
+            val totalTextY = y + 14.5f
+
+            totalPaint.textAlign = Paint.Align.CENTER
+            canvas.drawText("Total", MARGIN_X + mergedLabelWidth / 2f, totalTextY, totalPaint)
+
             val totalValues = arrayOf(
-                "Total",
                 rupiahFormatter.format(request.schedule.totalPayment),
                 rupiahFormatter.format(request.schedule.totalPrincipal),
                 rupiahFormatter.format(request.schedule.totalInterest),
                 "0"
             )
-            var tx = MARGIN_X
-            val totalTextY = y + 14.5f
-            totalValues.forEachIndexed { colIdx, text ->
-                totalPaint.textAlign = if (colIdx == 0) Paint.Align.CENTER else Paint.Align.RIGHT
-                val drawX = if (colIdx == 0) tx + colWidths[colIdx] / 2f else tx + colWidths[colIdx] - 8f
-                canvas.drawText(text, drawX, totalTextY, totalPaint)
-                tx += colWidths[colIdx]
+            var tx = MARGIN_X + mergedLabelWidth
+            totalValues.forEachIndexed { idx, text ->
+                val colWidth = colWidths[idx + 2]
+                totalPaint.textAlign = Paint.Align.RIGHT
+                canvas.drawText(text, tx + colWidth - 8f, totalTextY, totalPaint)
+                tx += colWidth
             }
             canvas.drawRect(
                 MARGIN_X,
@@ -264,7 +270,6 @@ object LoanCalculatorPdfExporter {
             pdfDocument.finishPage(page)
 
             val outputDir = File(context.cacheDir, "loan_simulations").apply { mkdirs() }
-            // Keep cache tidy by removing older temporary PDF files
             outputDir.listFiles()?.forEach { oldFile ->
                 if (oldFile.isFile && oldFile.extension.equals("pdf", ignoreCase = true)) {
                     runCatching { oldFile.delete() }
@@ -327,13 +332,19 @@ object LoanCalculatorPdfExporter {
     ) {
         val headerBg = Paint().apply { color = COLOR_PRIMARY }
         canvas.drawRect(MARGIN_X, y, PAGE_WIDTH - MARGIN_X, y + height, headerBg)
-        val headers = arrayOf("Bulan", "Angsuran", "Pokok", "Bunga", "Sisa Pokok")
+        val headers = arrayOf("No", "Bulan", "Angsuran", "Pokok", "Bunga", "Sisa Pokok")
         val headerPaint = makePaint(8.8f, bold = true, color = Color.WHITE)
         var x = MARGIN_X
         val textY = y + 14.5f
         headers.forEachIndexed { colIdx, text ->
-            headerPaint.textAlign = if (colIdx == 0) Paint.Align.CENTER else Paint.Align.RIGHT
-            val drawX = if (colIdx == 0) x + colWidths[colIdx] / 2f else x + colWidths[colIdx] - 8f
+            headerPaint.textAlign = when (colIdx) {
+                0, 1 -> Paint.Align.CENTER
+                else -> Paint.Align.RIGHT
+            }
+            val drawX = when (colIdx) {
+                0, 1 -> x + colWidths[colIdx] / 2f
+                else -> x + colWidths[colIdx] - 8f
+            }
             canvas.drawText(text, drawX, textY, headerPaint)
             x += colWidths[colIdx]
         }

@@ -1,11 +1,68 @@
 package com.example.ui.components
 
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.roundToLong
+
+private val ID_SHORT_MONTHS = arrayOf(
+    "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
+    "Jul", "Agt", "Sep", "Okt", "Nov", "Des"
+)
+
+fun todayUtcMidnightMillis(): Long {
+    val localCal = Calendar.getInstance()
+    val year = localCal.get(Calendar.YEAR)
+    val month = localCal.get(Calendar.MONTH)
+    val day = localCal.get(Calendar.DAY_OF_MONTH)
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, month)
+        set(Calendar.DAY_OF_MONTH, day)
+    }.timeInMillis
+}
+
+fun computeInstallmentDateMillis(realisasiDateMillis: Long, monthsToAdd: Int): Long {
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = realisasiDateMillis
+    }
+    val year = cal.get(Calendar.YEAR)
+    val month = cal.get(Calendar.MONTH)
+    val day = cal.get(Calendar.DAY_OF_MONTH)
+
+    return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, month + monthsToAdd)
+        val maxDayInMonth = getActualMaximum(Calendar.DAY_OF_MONTH)
+        set(Calendar.DAY_OF_MONTH, minOf(day, maxDayInMonth))
+    }.timeInMillis
+}
+
+fun formatInstallmentDateShort(dateMillis: Long): String {
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = dateMillis
+    }
+    val day = cal.get(Calendar.DAY_OF_MONTH)
+    val month = ID_SHORT_MONTHS[cal.get(Calendar.MONTH).coerceIn(0, 11)]
+    val yearShort = cal.get(Calendar.YEAR) % 100
+    return String.format(Locale.US, "%d %s %02d", day, month, yearShort)
+}
+
+fun formatInstallmentDateFull(dateMillis: Long): String {
+    val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+        timeInMillis = dateMillis
+    }
+    val day = cal.get(Calendar.DAY_OF_MONTH)
+    val month = ID_SHORT_MONTHS[cal.get(Calendar.MONTH).coerceIn(0, 11)]
+    val year = cal.get(Calendar.YEAR)
+    return String.format(Locale.US, "%d %s %d", day, month, year)
+}
 
 const val CASH_COLLATERAL_DEFAULT_RR_PERCENT = 5.81
 const val CASH_COLLATERAL_DEFAULT_PREMI_LPS_PERCENT = 0.20

@@ -2145,7 +2145,7 @@ fun BerandaScreenView(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
                 // Greeting kept on the left so the right-side 3D people artwork in bg_beranda stays clear
                 Column(
