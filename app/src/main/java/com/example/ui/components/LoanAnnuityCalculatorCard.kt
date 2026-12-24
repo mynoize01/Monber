@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -11,7 +12,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,7 +26,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,30 +37,47 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.OffsetMapping
@@ -62,58 +85,74 @@ import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.CustomerEntity
+import com.example.ui.util.LoanCalculatorPdfExporter
+import com.example.ui.util.LoanSimulationPdfRequest
+import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
-import kotlin.math.pow
 import kotlin.math.roundToLong
 
-enum class LoanProductOption(
-    val label: String,
-    val defaultAnnualRate: String
-) {
-    KUPEDES("Kupedes", "15"),
-    KUPRA("Kupra", "14"),
-    KUR("KUR", "6")
-}
+private const val COL_WEIGHT_BULAN = 0.115f
+private const val COL_WEIGHT_ANGSURAN = 0.228f
+private const val COL_WEIGHT_POKOK = 0.217f
+private const val COL_WEIGHT_BUNGA = 0.195f
+private const val COL_WEIGHT_SISA = 0.245f
 
-data class AnnuityCalculationResult(
-    val monthlyInstallment: Double,
-    val totalPayment: Double,
-    val totalInterest: Double,
-    val isValid: Boolean
+private data class RestrukCustomerCandidate(
+    val customer: CustomerEntity,
+    val sisaOs: Double,
+    val rate: Double
 )
 
-fun calculateAnnuityInstallment(
-    plafon: Double,
-    annualRatePercent: Double,
-    tenorMonths: Int
-): AnnuityCalculationResult {
-    if (plafon <= 0.0 || tenorMonths <= 0 || annualRatePercent < 0.0) {
-        return AnnuityCalculationResult(0.0, 0.0, 0.0, false)
-    }
+private fun buildRestrukCandidates(
+    customers: List<CustomerEntity>,
+    dailyDataMap: Map<String, CustomerEntity>
+): List<RestrukCustomerCandidate> {
+    if (customers.isEmpty()) return emptyList()
+    val intra = customers.filter { it.menuType.equals("INTRAKOMP", ignoreCase = true) }
+    val source = if (intra.isNotEmpty()) intra else customers
+    val seen = HashSet<String>(source.size)
+    val result = ArrayList<RestrukCustomerCandidate>(source.size)
 
-    val monthly = if (annualRatePercent == 0.0) {
-        plafon / tenorMonths.toDouble()
-    } else {
-        val monthlyRate = (annualRatePercent / 100.0) / 12.0
-        val factor = (1.0 + monthlyRate).pow(tenorMonths.toDouble())
-        if (factor.isInfinite() || factor <= 1.0) {
-            plafon / tenorMonths.toDouble()
-        } else {
-            plafon * (monthlyRate * factor) / (factor - 1.0)
+    for (cust in source) {
+        if (cust.namaNasabah.isBlank()) continue
+        val cleanRek = cust.noRekening.filter { it.isDigit() }
+        val daily = dailyDataMap[cust.noRekening]
+            ?: (if (cleanRek.isNotBlank()) dailyDataMap[cleanRek] else null)
+        val sisaOs = (daily?.osPinjaman?.takeIf { it > 0.0 } ?: cust.osPinjaman).coerceAtLeast(0.0)
+        if (sisaOs <= 0.0) continue
+        val rate = daily?.rate?.takeIf { it > 0.0 } ?: cust.rate
+        val key = cust.noRekening.trim().ifBlank { "${cust.namaNasabah.trim().uppercase()}_${sisaOs.roundToLong()}" }
+        if (seen.add(key)) {
+            result.add(RestrukCustomerCandidate(customer = cust, sisaOs = sisaOs, rate = rate))
         }
     }
+    result.sortBy { it.customer.namaNasabah.uppercase() }
+    return result
+}
 
-    val totalPayment = monthly * tenorMonths.toDouble()
-    val totalInterest = (totalPayment - plafon).coerceAtLeast(0.0)
-    return AnnuityCalculationResult(
-        monthlyInstallment = monthly,
-        totalPayment = totalPayment,
-        totalInterest = totalInterest,
-        isValid = true
-    )
+private fun sanitizePlafonInput(raw: String): String {
+    val digits = raw.filter { it.isDigit() }.take(13)
+    if (digits.isEmpty()) return "0"
+    return digits.trimStart('0').ifEmpty { "0" }
+}
+
+private fun sanitizeDecimalRateInput(raw: String): String {
+    return buildString {
+        var hasDot = false
+        for (ch in raw) {
+            if (ch.isDigit()) {
+                append(ch)
+            } else if ((ch == '.' || ch == ',') && !hasDot) {
+                append('.')
+                hasDot = true
+            }
+        }
+    }.take(6)
 }
 
 private class ThousandSeparatorVisualTransformation : VisualTransformation {
@@ -166,12 +205,34 @@ private class ThousandSeparatorVisualTransformation : VisualTransformation {
 @Composable
 fun LoanCalculatorPage(
     onBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customers: List<CustomerEntity> = emptyList(),
+    dailyDataMap: Map<String, CustomerEntity> = emptyMap()
 ) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
     var selectedProduct by remember { mutableStateOf(LoanProductOption.KUPEDES) }
-    var plafonInput by remember { mutableStateOf("50000000") }
-    var bungaInput by remember { mutableStateOf(LoanProductOption.KUPEDES.defaultAnnualRate) }
+    var plafonInput by remember { mutableStateOf("0") }
+    var depositRateInput by remember { mutableStateOf("0") }
     var tenorInput by remember { mutableStateOf("24") }
+    var customerSearchQuery by remember { mutableStateOf("") }
+    var selectedRestrukCandidate by remember { mutableStateOf<RestrukCustomerCandidate?>(null) }
+    var isExportingPdf by remember { mutableStateOf(false) }
+
+    var bungaInput by remember {
+        mutableStateOf(
+            formatRateForInput(
+                calculateAutoAnnualRate(
+                    product = LoanProductOption.KUPEDES,
+                    plafon = 0.0,
+                    tenorMonths = 24,
+                    depositRatePercent = 0.0
+                )
+            )
+        )
+    }
+    var lastAutoRate by remember { mutableStateOf(bungaInput) }
 
     val indonesiaLocale = remember { Locale.forLanguageTag("id-ID") }
     val rupiahFormatter = remember(indonesiaLocale) {
@@ -180,23 +241,43 @@ fun LoanCalculatorPage(
         }
     }
 
-    val plafonValue = plafonInput.toDoubleOrNull() ?: 0.0
-    val bungaValue = bungaInput.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val tenorValue = tenorInput.toIntOrNull() ?: 0
+    val restrukCandidates = remember(customers, dailyDataMap) {
+        buildRestrukCandidates(customers, dailyDataMap)
+    }
 
-    val result = remember(plafonValue, bungaValue, tenorValue) {
-        calculateAnnuityInstallment(
+    val plafonValue = plafonInput.toDoubleOrNull() ?: 0.0
+    val depositRateValue = depositRateInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val tenorValue = tenorInput.toIntOrNull() ?: 0
+    val isTenorOverMax = tenorValue > selectedProduct.maxTenor
+    val effectiveTenor = if (tenorValue in 1..selectedProduct.maxTenor) tenorValue else 0
+
+    LaunchedEffect(selectedProduct, plafonValue, tenorValue, depositRateValue, selectedRestrukCandidate) {
+        if (selectedProduct == LoanProductOption.RESTRUK && selectedRestrukCandidate != null) {
+            return@LaunchedEffect
+        }
+        val computedAuto = formatRateForInput(
+            calculateAutoAnnualRate(
+                product = selectedProduct,
+                plafon = plafonValue,
+                tenorMonths = tenorValue.coerceAtLeast(1),
+                depositRatePercent = depositRateValue
+            )
+        )
+        if (computedAuto != lastAutoRate) {
+            lastAutoRate = computedAuto
+            bungaInput = computedAuto
+        }
+    }
+
+    val bungaValue = bungaInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+
+    val schedule = remember(plafonValue, bungaValue, effectiveTenor, selectedProduct) {
+        generateAmortizationSchedule(
             plafon = plafonValue,
             annualRatePercent = bungaValue,
-            tenorMonths = tenorValue
+            tenorMonths = effectiveTenor,
+            roundUpToHundred = selectedProduct.roundUpInstallmentToHundred
         )
-    }
-
-    val firstMonthInterest = remember(plafonValue, bungaValue, result.isValid) {
-        if (!result.isValid) 0.0 else plafonValue * ((bungaValue / 100.0) / 12.0)
-    }
-    val firstMonthPrincipal = remember(result.monthlyInstallment, firstMonthInterest, result.isValid) {
-        if (!result.isValid) 0.0 else (result.monthlyInstallment - firstMonthInterest).coerceAtLeast(0.0)
     }
 
     Surface(
@@ -227,7 +308,7 @@ fun LoanCalculatorPage(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .widthIn(max = 640.dp)
+                        .widthIn(max = 680.dp)
                         .align(Alignment.Center)
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -259,7 +340,7 @@ fun LoanCalculatorPage(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Simulasi angsuran anuitas Kupedes, Kupra & KUR",
+                            text = "Simulasi angsuran anuitas & tabel pembayaran",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color.White.copy(alpha = 0.85f),
@@ -270,196 +351,431 @@ fun LoanCalculatorPage(
                 }
             }
 
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .weight(1f),
+                contentAlignment = Alignment.TopCenter
             ) {
-                Column(
+                val contentMaxWidth = maxWidth.coerceAtMost(680.dp)
+                val availableTableWidth = (contentMaxWidth - 32.dp).coerceAtLeast(0.dp)
+                val headerFontSize = when {
+                    availableTableWidth >= 420.dp -> 10.5.sp
+                    availableTableWidth >= 360.dp -> 9.5.sp
+                    else -> 8.5.sp
+                }
+                val bodyFontSize = when {
+                    availableTableWidth >= 420.dp -> 10.5.sp
+                    availableTableWidth >= 360.dp -> 9.5.sp
+                    else -> 8.5.sp
+                }
+
+                LazyColumn(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 640.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .widthIn(max = 680.dp)
+                        .fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     // Input Parameters Card
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                        shadowElevation = 2.dp
-                    ) {
-                        Column(
+                    item(key = "input_card") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            shadowElevation = 2.dp
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                LoanAnnuityCalculatorBody(
+                                    selectedProduct = selectedProduct,
+                                    onSelectProduct = { product ->
+                                        selectedProduct = product
+                                        if (product != LoanProductOption.RESTRUK) {
+                                            selectedRestrukCandidate = null
+                                            customerSearchQuery = ""
+                                        }
+                                        val nextTenor = tenorValue.coerceIn(1, product.maxTenor)
+                                        if (tenorValue > product.maxTenor) {
+                                            tenorInput = nextTenor.toString()
+                                        }
+                                        val auto = formatRateForInput(
+                                            calculateAutoAnnualRate(
+                                                product = product,
+                                                plafon = plafonValue,
+                                                tenorMonths = nextTenor,
+                                                depositRatePercent = depositRateValue
+                                            )
+                                        )
+                                        lastAutoRate = auto
+                                        bungaInput = auto
+                                    },
+                                    restrukCandidates = restrukCandidates,
+                                    customerSearchQuery = customerSearchQuery,
+                                    onCustomerSearchQueryChange = { query ->
+                                        customerSearchQuery = query
+                                        if (selectedRestrukCandidate != null &&
+                                            !query.equals(selectedRestrukCandidate?.customer?.namaNasabah, ignoreCase = true)
+                                        ) {
+                                            selectedRestrukCandidate = null
+                                        }
+                                    },
+                                    selectedRestrukCandidate = selectedRestrukCandidate,
+                                    onSelectRestrukCandidate = { candidate ->
+                                        selectedRestrukCandidate = candidate
+                                        customerSearchQuery = candidate.customer.namaNasabah
+                                        plafonInput = candidate.sisaOs.roundToLong().toString()
+                                        if (candidate.rate > 0.0) {
+                                            val formattedRate = formatRateForInput(candidate.rate)
+                                            lastAutoRate = formattedRate
+                                            bungaInput = formattedRate
+                                        }
+                                    },
+                                    onClearRestrukCandidate = {
+                                        selectedRestrukCandidate = null
+                                        customerSearchQuery = ""
+                                    },
+                                    plafonInput = plafonInput,
+                                    onPlafonChange = { plafonInput = it },
+                                    depositRateInput = depositRateInput,
+                                    onDepositRateChange = { depositRateInput = it },
+                                    bungaInput = bungaInput,
+                                    onBungaChange = { bungaInput = it },
+                                    tenorInput = tenorInput,
+                                    onTenorChange = { tenorInput = it },
+                                    isTenorOverMax = isTenorOverMax,
+                                    schedule = schedule,
+                                    rupiahFormatter = rupiahFormatter,
+                                    showResultCard = false
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
+
+                    // Highlighted Simulation Result Card
+                    item(key = "result_card") {
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                                .testTag("loan_installment_result"),
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color(0xFF005FAF),
+                            shadowElevation = 3.dp
                         ) {
-                            LoanAnnuityCalculatorBody(
-                                selectedProduct = selectedProduct,
-                                onSelectProduct = { product ->
-                                    selectedProduct = product
-                                    bungaInput = product.defaultAnnualRate
-                                },
-                                plafonInput = plafonInput,
-                                onPlafonChange = { plafonInput = it },
-                                bungaInput = bungaInput,
-                                onBungaChange = { bungaInput = it },
-                                tenorInput = tenorInput,
-                                onTenorChange = { tenorInput = it },
-                                result = result,
-                                rupiahFormatter = rupiahFormatter,
-                                showResultCard = false
-                            )
-
-                            // Quick Tenor Chips for fast field simulation
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = "Tenor Cepat",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF475569)
-                                )
-                                val quickTenors = listOf("12", "18", "24", "36", "48", "60")
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(Color(0xFF0B6DE0), Color(0xFF004B9C))
+                                        )
+                                    )
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    quickTenors.forEach { t ->
-                                        val isActiveTenor = tenorInput == t
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isActiveTenor) Color(0xFF005FAF) else Color(0xFFF1F5F9),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (isActiveTenor) Color(0xFF005FAF) else Color(0xFFCBD5E1)
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 38.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable { tenorInput = t }
-                                                .testTag("loan_quick_tenor_$t")
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = "${t}B",
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = if (isActiveTenor) FontWeight.Bold else FontWeight.SemiBold,
-                                                    color = if (isActiveTenor) Color.White else Color(0xFF334155)
-                                                )
-                                            }
-                                        }
+                                    Text(
+                                        text = "Jumlah Angsuran",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White.copy(alpha = 0.88f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = selectedProduct.label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+
+                                Text(
+                                    text = if (schedule.isValid) {
+                                        "Rp ${rupiahFormatter.format(schedule.monthlyInstallment)} / bln"
+                                    } else {
+                                        "Rp 0 / bln"
+                                    },
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+
+                                HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Total Angsuran",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = rupiahFormatter.format(schedule.totalPayment),
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.testTag("loan_total_installment_value")
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = "Total Bunga",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = rupiahFormatter.format(schedule.totalInterest),
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.testTag("loan_total_interest_value")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
+
+                    // Amortization Table Card Header
+                    item(key = "table_header") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("loan_amortization_table"),
+                            shape = if (schedule.isValid) {
+                                RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+                            } else {
+                                RoundedCornerShape(18.dp)
+                            },
+                            color = Color.White,
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.TableChart,
+                                            contentDescription = "Tabel Angsuran",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Tabel Angsuran",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF003B73)
+                                        )
+                                    }
+                                    if (schedule.isValid) {
+                                        Text(
+                                            text = "${schedule.rows.size} Bulan",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF475569)
+                                        )
+                                    }
+                                }
+
+                                if (schedule.isValid) {
+                                    if (selectedProduct.roundUpInstallmentToHundred) {
+                                        Text(
+                                            text = "Angsuran dibulatkan ke atas kelipatan Rp 100",
+                                            fontSize = 10.5.sp,
+                                            color = Color(0xFF64748B),
+                                            modifier = Modifier.padding(
+                                                start = 14.dp,
+                                                end = 14.dp,
+                                                bottom = 10.dp
+                                            )
+                                        )
+                                    }
+
+                                    AmortizationTableHeaderRow(headerFontSize = headerFontSize)
+                                } else {
+                                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Calculate,
+                                            contentDescription = null,
+                                            tint = Color(0xFF94A3B8),
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Text(
+                                            text = if (isTenorOverMax) {
+                                                "Tenor maksimal untuk ${selectedProduct.label} adalah ${selectedProduct.maxTenor} bulan."
+                                            } else {
+                                                "Isi plafon pengajuan, bunga, dan tenor untuk menampilkan tabel angsuran."
+                                            },
+                                            fontSize = 12.sp,
+                                            color = Color(0xFF64748B),
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
                                 }
                             }
                         }
                     }
 
-                    // Highlighted Simulation Result Card
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("loan_installment_result"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = Color(0xFF005FAF),
-                        shadowElevation = 3.dp
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(
-                                    Brush.linearGradient(
-                                        colors = listOf(Color(0xFF0B6DE0), Color(0xFF004B9C))
-                                    )
-                                )
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Estimasi Angsuran / Bulan",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.88f)
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.16f)
-                                ) {
-                                    Text(
-                                        text = selectedProduct.label,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-
-                            Text(
-                                text = if (result.isValid) {
-                                    "Rp ${rupiahFormatter.format(result.monthlyInstallment.roundToLong())} / bln"
-                                } else {
-                                    "Rp 0 / bln"
-                                },
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
+                    if (schedule.isValid) {
+                        itemsIndexed(
+                            items = schedule.rows,
+                            key = { _, row -> "amort_row_${row.month}" }
+                        ) { index, row ->
+                            AmortizationTableDataRow(
+                                row = row,
+                                isEven = index % 2 == 1,
+                                rupiahFormatter = rupiahFormatter,
+                                bodyFontSize = bodyFontSize
                             )
+                        }
 
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.18f))
+                        item(key = "table_footer") {
+                            AmortizationTableTotalRow(
+                                totalInstallment = schedule.totalPayment,
+                                totalPrincipal = schedule.totalPrincipal,
+                                totalInterest = schedule.totalInterest,
+                                rupiahFormatter = rupiahFormatter,
+                                bodyFontSize = bodyFontSize
+                            )
+                        }
 
-                            if (result.isValid) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SimulationMetricBox(
-                                        label = "Plafon Pokok",
-                                        value = "Rp ${rupiahFormatter.format(plafonValue.roundToLong())}",
-                                        modifier = Modifier.weight(1f)
+                        item(key = "export_pdf_button") {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = {
+                                    if (isExportingPdf) return@Button
+                                    isExportingPdf = true
+                                    coroutineScope.launch {
+                                        val req = LoanSimulationPdfRequest(
+                                            product = selectedProduct,
+                                            customerName = selectedRestrukCandidate?.customer?.namaNasabah,
+                                            accountNumber = selectedRestrukCandidate?.customer?.noRekening,
+                                            plafon = plafonValue.roundToLong(),
+                                            annualRateDisplay = formatRateForInput(bungaValue),
+                                            tenorMonths = effectiveTenor,
+                                            schedule = schedule
+                                        )
+                                        val res = LoanCalculatorPdfExporter.generatePdf(context, req)
+                                        isExportingPdf = false
+                                        res.onSuccess { pdfFile ->
+                                            val shared = LoanCalculatorPdfExporter.sharePdf(
+                                                context = context,
+                                                pdfFile = pdfFile,
+                                                title = "Simulasi ${selectedProduct.label}"
+                                            )
+                                            if (!shared) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "Tidak ada aplikasi untuk membuka atau membagikan PDF.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }.onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                "Gagal membuat PDF: ${err.message ?: "Terjadi kesalahan"}",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
+                                },
+                                enabled = !isExportingPdf,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF005FAF),
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("loan_export_pdf_button")
+                            ) {
+                                if (isExportingPdf) {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    SimulationMetricBox(
-                                        label = "Total Bunga",
-                                        value = "Rp ${rupiahFormatter.format(result.totalInterest.roundToLong())}",
-                                        modifier = Modifier.weight(1f)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "Membuat PDF...",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureAsPdf,
+                                        contentDescription = "Export PDF",
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Export PDF",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    SimulationMetricBox(
-                                        label = "Total Pembayaran",
-                                        value = "Rp ${rupiahFormatter.format(result.totalPayment.roundToLong())}",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    SimulationMetricBox(
-                                        label = "Angsuran Bln ke-1",
-                                        value = "Pokok ${rupiahFormatter.format(firstMonthPrincipal.roundToLong())} • Bunga ${rupiahFormatter.format(firstMonthInterest.roundToLong())}",
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "Masukkan nominal plafon, bunga per tahun, dan tenor untuk melihat rincian simulasi.",
-                                    fontSize = 11.5.sp,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    item(key = "bottom_spacer") {
+                        Spacer(modifier = Modifier.height(16.dp))
+                    }
                 }
             }
         }
@@ -467,38 +783,211 @@ fun LoanCalculatorPage(
 }
 
 @Composable
-private fun SimulationMetricBox(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
+private fun AmortizationTableHeaderRow(
+    headerFontSize: TextUnit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xFF005FAF))
+            .padding(horizontal = 6.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TableHeaderCell("Bulan", Modifier.weight(COL_WEIGHT_BULAN), TextAlign.Center, headerFontSize)
+        TableHeaderCell("Angsuran", Modifier.weight(COL_WEIGHT_ANGSURAN), TextAlign.End, headerFontSize)
+        TableHeaderCell("Pokok", Modifier.weight(COL_WEIGHT_POKOK), TextAlign.End, headerFontSize)
+        TableHeaderCell("Bunga", Modifier.weight(COL_WEIGHT_BUNGA), TextAlign.End, headerFontSize)
+        TableHeaderCell("Sisa Pokok", Modifier.weight(COL_WEIGHT_SISA), TextAlign.End, headerFontSize)
+    }
+}
+
+@Composable
+private fun TableHeaderCell(
+    text: String,
+    modifier: Modifier,
+    textAlign: TextAlign,
+    fontSize: TextUnit
+) {
+    Text(
+        text = text,
+        fontSize = fontSize,
+        fontWeight = FontWeight.Bold,
+        color = Color.White,
+        textAlign = textAlign,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+        modifier = modifier.padding(horizontal = 2.dp)
+    )
+}
+
+@Composable
+private fun AmortizationTableDataRow(
+    row: AmortizationRow,
+    isEven: Boolean,
+    rupiahFormatter: NumberFormat,
+    bodyFontSize: TextUnit
+) {
+    val bgColor = if (isEven) Color(0xFFF8FAFC) else Color.White
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val strokeWidth = 1.dp.toPx()
+                val borderColor = Color(0xFFE2E8F0)
+                drawLine(
+                    color = borderColor,
+                    start = Offset(strokeWidth / 2f, 0f),
+                    end = Offset(strokeWidth / 2f, size.height),
+                    strokeWidth = strokeWidth
+                )
+                drawLine(
+                    color = borderColor,
+                    start = Offset(size.width - strokeWidth / 2f, 0f),
+                    end = Offset(size.width - strokeWidth / 2f, size.height),
+                    strokeWidth = strokeWidth
+                )
+            },
+        color = bgColor
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TableBodyCell(
+                    text = row.month.toString(),
+                    modifier = Modifier.weight(COL_WEIGHT_BULAN),
+                    textAlign = TextAlign.Center,
+                    color = Color(0xFF003B73),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = bodyFontSize
+                )
+                TableBodyCell(
+                    text = rupiahFormatter.format(row.installment),
+                    modifier = Modifier.weight(COL_WEIGHT_ANGSURAN),
+                    textAlign = TextAlign.End,
+                    color = Color(0xFF0F172A),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = bodyFontSize
+                )
+                TableBodyCell(
+                    text = rupiahFormatter.format(row.principal),
+                    modifier = Modifier.weight(COL_WEIGHT_POKOK),
+                    textAlign = TextAlign.End,
+                    color = Color(0xFF334155),
+                    fontWeight = FontWeight.Normal,
+                    fontSize = bodyFontSize
+                )
+                TableBodyCell(
+                    text = rupiahFormatter.format(row.interest),
+                    modifier = Modifier.weight(COL_WEIGHT_BUNGA),
+                    textAlign = TextAlign.End,
+                    color = Color(0xFF475569),
+                    fontWeight = FontWeight.Normal,
+                    fontSize = bodyFontSize
+                )
+                TableBodyCell(
+                    text = rupiahFormatter.format(row.remainingBalance),
+                    modifier = Modifier.weight(COL_WEIGHT_SISA),
+                    textAlign = TextAlign.End,
+                    color = Color(0xFF0F172A),
+                    fontWeight = FontWeight.Medium,
+                    fontSize = bodyFontSize
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFE2E8F0))
+        }
+    }
+}
+
+@Composable
+private fun AmortizationTableTotalRow(
+    totalInstallment: Long,
+    totalPrincipal: Long,
+    totalInterest: Long,
+    rupiahFormatter: NumberFormat,
+    bodyFontSize: TextUnit
 ) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
-        color = Color.White.copy(alpha = 0.12f)
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp),
+        color = Color(0xFFEFF6FF),
+        border = BorderStroke(1.dp, Color(0xFFBFDBFE))
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            TableBodyCell(
+                text = "Total",
+                modifier = Modifier.weight(COL_WEIGHT_BULAN),
+                textAlign = TextAlign.Center,
+                color = Color(0xFF003B73),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = bodyFontSize
             )
-            Text(
-                text = value,
-                fontSize = 11.5.sp,
+            TableBodyCell(
+                text = rupiahFormatter.format(totalInstallment),
+                modifier = Modifier.weight(COL_WEIGHT_ANGSURAN),
+                textAlign = TextAlign.End,
+                color = Color(0xFF003B73),
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = bodyFontSize
+            )
+            TableBodyCell(
+                text = rupiahFormatter.format(totalPrincipal),
+                modifier = Modifier.weight(COL_WEIGHT_POKOK),
+                textAlign = TextAlign.End,
+                color = Color(0xFF003B73),
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                fontSize = bodyFontSize
+            )
+            TableBodyCell(
+                text = rupiahFormatter.format(totalInterest),
+                modifier = Modifier.weight(COL_WEIGHT_BUNGA),
+                textAlign = TextAlign.End,
+                color = Color(0xFF003B73),
+                fontWeight = FontWeight.Bold,
+                fontSize = bodyFontSize
+            )
+            TableBodyCell(
+                text = "0",
+                modifier = Modifier.weight(COL_WEIGHT_SISA),
+                textAlign = TextAlign.End,
+                color = Color(0xFF003B73),
+                fontWeight = FontWeight.Bold,
+                fontSize = bodyFontSize
             )
         }
     }
+}
+
+@Composable
+private fun TableBodyCell(
+    text: String,
+    modifier: Modifier,
+    textAlign: TextAlign,
+    color: Color,
+    fontWeight: FontWeight,
+    fontSize: TextUnit
+) {
+    Text(
+        text = text,
+        fontSize = fontSize,
+        fontWeight = fontWeight,
+        color = color,
+        textAlign = textAlign,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        style = TextStyle(fontFeatureSettings = "tnum"),
+        modifier = modifier.padding(horizontal = 2.dp)
+    )
 }
 
 @Composable
@@ -522,13 +1011,31 @@ fun LoanAnnuityCalculatorCard(
 @Composable
 fun LoanAnnuityCalculatorSection(
     modifier: Modifier = Modifier,
-    usePopupRowStyle: Boolean = false
+    usePopupRowStyle: Boolean = false,
+    customers: List<CustomerEntity> = emptyList(),
+    dailyDataMap: Map<String, CustomerEntity> = emptyMap()
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var selectedProduct by remember { mutableStateOf(LoanProductOption.KUPEDES) }
-    var plafonInput by remember { mutableStateOf("50000000") }
-    var bungaInput by remember { mutableStateOf(LoanProductOption.KUPEDES.defaultAnnualRate) }
+    var plafonInput by remember { mutableStateOf("0") }
+    var depositRateInput by remember { mutableStateOf("0") }
     var tenorInput by remember { mutableStateOf("24") }
+    var customerSearchQuery by remember { mutableStateOf("") }
+    var selectedRestrukCandidate by remember { mutableStateOf<RestrukCustomerCandidate?>(null) }
+
+    var bungaInput by remember {
+        mutableStateOf(
+            formatRateForInput(
+                calculateAutoAnnualRate(
+                    product = LoanProductOption.KUPEDES,
+                    plafon = 0.0,
+                    tenorMonths = 24,
+                    depositRatePercent = 0.0
+                )
+            )
+        )
+    }
+    var lastAutoRate by remember { mutableStateOf(bungaInput) }
 
     val indonesiaLocale = remember { Locale.forLanguageTag("id-ID") }
     val rupiahFormatter = remember(indonesiaLocale) {
@@ -537,15 +1044,42 @@ fun LoanAnnuityCalculatorSection(
         }
     }
 
-    val plafonValue = plafonInput.toDoubleOrNull() ?: 0.0
-    val bungaValue = bungaInput.replace(',', '.').toDoubleOrNull() ?: 0.0
-    val tenorValue = tenorInput.toIntOrNull() ?: 0
+    val restrukCandidates = remember(customers, dailyDataMap) {
+        buildRestrukCandidates(customers, dailyDataMap)
+    }
 
-    val result = remember(plafonValue, bungaValue, tenorValue) {
-        calculateAnnuityInstallment(
+    val plafonValue = plafonInput.toDoubleOrNull() ?: 0.0
+    val depositRateValue = depositRateInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+    val tenorValue = tenorInput.toIntOrNull() ?: 0
+    val isTenorOverMax = tenorValue > selectedProduct.maxTenor
+    val effectiveTenor = if (tenorValue in 1..selectedProduct.maxTenor) tenorValue else 0
+
+    LaunchedEffect(selectedProduct, plafonValue, tenorValue, depositRateValue, selectedRestrukCandidate) {
+        if (selectedProduct == LoanProductOption.RESTRUK && selectedRestrukCandidate != null) {
+            return@LaunchedEffect
+        }
+        val computedAuto = formatRateForInput(
+            calculateAutoAnnualRate(
+                product = selectedProduct,
+                plafon = plafonValue,
+                tenorMonths = tenorValue.coerceAtLeast(1),
+                depositRatePercent = depositRateValue
+            )
+        )
+        if (computedAuto != lastAutoRate) {
+            lastAutoRate = computedAuto
+            bungaInput = computedAuto
+        }
+    }
+
+    val bungaValue = bungaInput.replace(',', '.').toDoubleOrNull() ?: 0.0
+
+    val schedule = remember(plafonValue, bungaValue, effectiveTenor, selectedProduct) {
+        generateAmortizationSchedule(
             plafon = plafonValue,
             annualRatePercent = bungaValue,
-            tenorMonths = tenorValue
+            tenorMonths = effectiveTenor,
+            roundUpToHundred = selectedProduct.roundUpInstallmentToHundred
         )
     }
 
@@ -631,7 +1165,7 @@ fun LoanAnnuityCalculatorSection(
                             text = if (isExpanded) {
                                 "Ketuk untuk menyembunyikan kalkulator"
                             } else {
-                                "Simulasi angsuran Kupedes, Kupra & KUR"
+                                "Simulasi angsuran & jadwal pembayaran"
                             },
                             fontSize = 11.sp,
                             color = headerSubtitleColor
@@ -663,15 +1197,60 @@ fun LoanAnnuityCalculatorSection(
                     selectedProduct = selectedProduct,
                     onSelectProduct = { product ->
                         selectedProduct = product
-                        bungaInput = product.defaultAnnualRate
+                        if (product != LoanProductOption.RESTRUK) {
+                            selectedRestrukCandidate = null
+                            customerSearchQuery = ""
+                        }
+                        val nextTenor = tenorValue.coerceIn(1, product.maxTenor)
+                        if (tenorValue > product.maxTenor) {
+                            tenorInput = nextTenor.toString()
+                        }
+                        val auto = formatRateForInput(
+                            calculateAutoAnnualRate(
+                                product = product,
+                                plafon = plafonValue,
+                                tenorMonths = nextTenor,
+                                depositRatePercent = depositRateValue
+                            )
+                        )
+                        lastAutoRate = auto
+                        bungaInput = auto
+                    },
+                    restrukCandidates = restrukCandidates,
+                    customerSearchQuery = customerSearchQuery,
+                    onCustomerSearchQueryChange = { query ->
+                        customerSearchQuery = query
+                        if (selectedRestrukCandidate != null &&
+                            !query.equals(selectedRestrukCandidate?.customer?.namaNasabah, ignoreCase = true)
+                        ) {
+                            selectedRestrukCandidate = null
+                        }
+                    },
+                    selectedRestrukCandidate = selectedRestrukCandidate,
+                    onSelectRestrukCandidate = { candidate ->
+                        selectedRestrukCandidate = candidate
+                        customerSearchQuery = candidate.customer.namaNasabah
+                        plafonInput = candidate.sisaOs.roundToLong().toString()
+                        if (candidate.rate > 0.0) {
+                            val formattedRate = formatRateForInput(candidate.rate)
+                            lastAutoRate = formattedRate
+                            bungaInput = formattedRate
+                        }
+                    },
+                    onClearRestrukCandidate = {
+                        selectedRestrukCandidate = null
+                        customerSearchQuery = ""
                     },
                     plafonInput = plafonInput,
                     onPlafonChange = { plafonInput = it },
+                    depositRateInput = depositRateInput,
+                    onDepositRateChange = { depositRateInput = it },
                     bungaInput = bungaInput,
                     onBungaChange = { bungaInput = it },
                     tenorInput = tenorInput,
                     onTenorChange = { tenorInput = it },
-                    result = result,
+                    isTenorOverMax = isTenorOverMax,
+                    schedule = schedule,
                     rupiahFormatter = rupiahFormatter,
                     showResultCard = true
                 )
@@ -680,56 +1259,246 @@ fun LoanAnnuityCalculatorSection(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LoanAnnuityCalculatorBody(
     selectedProduct: LoanProductOption,
     onSelectProduct: (LoanProductOption) -> Unit,
+    restrukCandidates: List<RestrukCustomerCandidate>,
+    customerSearchQuery: String,
+    onCustomerSearchQueryChange: (String) -> Unit,
+    selectedRestrukCandidate: RestrukCustomerCandidate?,
+    onSelectRestrukCandidate: (RestrukCustomerCandidate) -> Unit,
+    onClearRestrukCandidate: () -> Unit,
     plafonInput: String,
     onPlafonChange: (String) -> Unit,
+    depositRateInput: String,
+    onDepositRateChange: (String) -> Unit,
     bungaInput: String,
     onBungaChange: (String) -> Unit,
     tenorInput: String,
     onTenorChange: (String) -> Unit,
-    result: AnnuityCalculationResult,
+    isTenorOverMax: Boolean,
+    schedule: AmortizationScheduleResult,
     rupiahFormatter: NumberFormat,
     showResultCard: Boolean
 ) {
-    // 1. Pilihan Produk (Kupedes, Kupra, KUR)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = "Pilihan Produk",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF334155)
+    var productDropdownExpanded by remember { mutableStateOf(false) }
+    var tenorDropdownExpanded by remember { mutableStateOf(false) }
+    var showRestrukSuggestions by remember { mutableStateOf(false) }
+
+    val matchingCandidates = remember(restrukCandidates, customerSearchQuery) {
+        val q = customerSearchQuery.trim()
+        if (q.isEmpty()) {
+            restrukCandidates.take(15)
+        } else {
+            restrukCandidates.filter { cand ->
+                cand.customer.namaNasabah.contains(q, ignoreCase = true) ||
+                    cand.customer.noRekening.contains(q, ignoreCase = true) ||
+                    cand.customer.cif.contains(q, ignoreCase = true)
+            }.take(20)
+        }
+    }
+
+    // 1. Produk Pinjaman (Droplist tanpa angka 1-6)
+    ExposedDropdownMenuBox(
+        expanded = productDropdownExpanded,
+        onExpandedChange = { productDropdownExpanded = !productDropdownExpanded },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedProduct.label,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("Produk Pinjaman", fontSize = 12.sp) },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded)
+            },
+            singleLine = true,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                focusedBorderColor = Color(0xFF005FAF),
+                unfocusedBorderColor = Color(0xFFCBD5E1)
+            ),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                .fillMaxWidth()
+                .testTag("loan_product_dropdown")
         )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+        ExposedDropdownMenu(
+            expanded = productDropdownExpanded,
+            onDismissRequest = { productDropdownExpanded = false },
+            containerColor = Color.White
         ) {
             LoanProductOption.entries.forEach { product ->
                 val isSelected = selectedProduct == product
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSelected) Color(0xFF005FAF) else Color.White)
-                        .border(
-                            width = 1.dp,
-                            color = if (isSelected) Color(0xFF005FAF) else Color(0xFFCBD5E1),
-                            shape = RoundedCornerShape(10.dp)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = product.label,
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) Color(0xFF005FAF) else Color(0xFF0F172A)
                         )
-                        .clickable { onSelectProduct(product) }
-                        .testTag("loan_product_${product.name.lowercase()}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = product.label,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isSelected) Color.White else Color(0xFF00386B),
-                        textAlign = TextAlign.Center
+                    },
+                    onClick = {
+                        onSelectProduct(product)
+                        productDropdownExpanded = false
+                        showRestrukSuggestions = false
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .background(if (isSelected) Color(0xFFEFF6FF) else Color.Transparent)
+                        .testTag("loan_product_option_${product.name.lowercase()}")
+                )
+            }
+        }
+    }
+
+    // 1b. Pencarian Nama Nasabah (khusus produk Restruk)
+    AnimatedVisibility(visible = selectedProduct == LoanProductOption.RESTRUK) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(
+                value = customerSearchQuery,
+                onValueChange = { raw ->
+                    onCustomerSearchQueryChange(raw)
+                    showRestrukSuggestions = true
+                },
+                label = { Text("Nama Nasabah", fontSize = 12.sp) },
+                placeholder = { Text("Cari nama atau no. rekening...", fontSize = 12.sp) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Cari Nasabah",
+                        tint = Color(0xFF005FAF),
+                        modifier = Modifier.size(18.dp)
                     )
+                },
+                trailingIcon = {
+                    if (customerSearchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                onClearRestrukCandidate()
+                                showRestrukSuggestions = true
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("loan_restruk_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Hapus pencarian",
+                                tint = Color(0xFF64748B),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White,
+                    focusedBorderColor = Color(0xFF005FAF),
+                    unfocusedBorderColor = Color(0xFFCBD5E1)
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("loan_restruk_customer_input")
+            )
+
+            selectedRestrukCandidate?.let { picked ->
+                val rekText = picked.customer.noRekening.takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+                Text(
+                    text = "Sisa OS: Rp ${rupiahFormatter.format(picked.sisaOs.roundToLong())} • Bunga: ${formatRateForInput(picked.rate)}%$rekText",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF005FAF),
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+
+            if (showRestrukSuggestions && selectedRestrukCandidate == null) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .testTag("loan_restruk_suggestions"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                    shadowElevation = 3.dp
+                ) {
+                    if (matchingCandidates.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (restrukCandidates.isEmpty()) {
+                                    "Data nasabah belum tersedia. Lakukan sinkron data terlebih dahulu."
+                                } else {
+                                    "Nasabah tidak ditemukan."
+                                },
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF64748B),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            matchingCandidates.forEachIndexed { idx, candidate ->
+                                val cust = candidate.customer
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable {
+                                            onSelectRestrukCandidate(candidate)
+                                            showRestrukSuggestions = false
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                        .testTag("loan_restruk_item_$idx"),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = cust.namaNasabah,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val subParts = buildList {
+                                        if (cust.noRekening.isNotBlank()) add(cust.noRekening)
+                                        add("OS: Rp ${rupiahFormatter.format(candidate.sisaOs.roundToLong())}")
+                                        if (candidate.rate > 0.0) {
+                                            add("Bunga: ${formatRateForInput(candidate.rate)}%")
+                                        }
+                                    }
+                                    Text(
+                                        text = subParts.joinToString(" • "),
+                                        fontSize = 10.5.sp,
+                                        color = Color(0xFF475569),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (idx < matchingCandidates.lastIndex) {
+                                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFE2E8F0))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -739,7 +1508,7 @@ private fun LoanAnnuityCalculatorBody(
     OutlinedTextField(
         value = plafonInput,
         onValueChange = { raw ->
-            onPlafonChange(raw.filter { it.isDigit() }.take(13))
+            onPlafonChange(sanitizePlafonInput(raw))
         },
         label = { Text("Plafon Pengajuan", fontSize = 12.sp) },
         prefix = { Text("Rp ", fontWeight = FontWeight.SemiBold, fontSize = 13.sp) },
@@ -758,26 +1527,48 @@ private fun LoanAnnuityCalculatorBody(
             .testTag("loan_plafon_input")
     )
 
-    // 3. Bunga & Tenor (bersebelahan)
+    // 2b. Bunga Deposito (khusus Cash Collateral untuk hitung bunga otomatis)
+    AnimatedVisibility(visible = selectedProduct == LoanProductOption.CASH_COLLATERAL) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedTextField(
+                value = depositRateInput,
+                onValueChange = { raw ->
+                    onDepositRateChange(sanitizeDecimalRateInput(raw))
+                },
+                label = { Text("Bunga Deposito (% / thn)", fontSize = 11.5.sp) },
+                suffix = { Text("%", fontSize = 12.sp, color = Color(0xFF64748B)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White,
+                    focusedBorderColor = Color(0xFF005FAF),
+                    unfocusedBorderColor = Color(0xFFCBD5E1)
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("loan_deposit_rate_input")
+            )
+            Text(
+                text = "Rumus otomatis: ((Deposito + 0,20%) / (1 - 5,81%)) + 1,90%",
+                fontSize = 10.5.sp,
+                color = Color(0xFF64748B),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+    }
+
+    // 3. Bunga (otomatis & bisa diedit) & Tenor (droplist & bisa diedit manual)
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top
     ) {
         OutlinedTextField(
             value = bungaInput,
             onValueChange = { raw ->
-                val filtered = buildString {
-                    var hasDot = false
-                    for (ch in raw) {
-                        if (ch.isDigit()) {
-                            append(ch)
-                        } else if ((ch == '.' || ch == ',') && !hasDot) {
-                            append('.')
-                            hasDot = true
-                        }
-                    }
-                }.take(6)
-                onBungaChange(filtered)
+                onBungaChange(sanitizeDecimalRateInput(raw))
             },
             label = { Text("Bunga (% / thn)", fontSize = 11.5.sp) },
             suffix = { Text("%", fontSize = 12.sp, color = Color(0xFF64748B)) },
@@ -795,26 +1586,86 @@ private fun LoanAnnuityCalculatorBody(
                 .testTag("loan_bunga_input")
         )
 
-        OutlinedTextField(
-            value = tenorInput,
-            onValueChange = { raw ->
-                onTenorChange(raw.filter { it.isDigit() }.take(3))
-            },
-            label = { Text("Tenor", fontSize = 11.5.sp) },
-            suffix = { Text("Bln", fontSize = 12.sp, color = Color(0xFF64748B)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = Color.White,
-                unfocusedContainerColor = Color.White,
-                focusedBorderColor = Color(0xFF005FAF),
-                unfocusedBorderColor = Color(0xFFCBD5E1)
-            ),
-            shape = RoundedCornerShape(10.dp),
-            modifier = Modifier
-                .weight(1f)
-                .testTag("loan_tenor_input")
-        )
+        ExposedDropdownMenuBox(
+            expanded = tenorDropdownExpanded,
+            onExpandedChange = { /* Controlled via trailing chevron so manual typing stays smooth */ },
+            modifier = Modifier.weight(1f)
+        ) {
+            OutlinedTextField(
+                value = tenorInput,
+                onValueChange = { raw ->
+                    onTenorChange(raw.filter { it.isDigit() }.take(3))
+                },
+                label = { Text("Tenor (Bln)", fontSize = 11.5.sp) },
+                trailingIcon = {
+                    IconButton(
+                        onClick = { tenorDropdownExpanded = !tenorDropdownExpanded },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("loan_tenor_dropdown_button")
+                    ) {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = tenorDropdownExpanded)
+                    }
+                },
+                isError = isTenorOverMax,
+                supportingText = if (isTenorOverMax) {
+                    { Text("Maks. ${selectedProduct.maxTenor} bln", fontSize = 10.sp) }
+                } else {
+                    null
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White,
+                    unfocusedContainerColor = Color.White,
+                    focusedBorderColor = Color(0xFF005FAF),
+                    unfocusedBorderColor = Color(0xFFCBD5E1)
+                ),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = true)
+                    .fillMaxWidth()
+                    .testTag("loan_tenor_input")
+            )
+
+            ExposedDropdownMenu(
+                expanded = tenorDropdownExpanded,
+                onDismissRequest = { tenorDropdownExpanded = false },
+                containerColor = Color.White,
+                modifier = Modifier.heightIn(max = 280.dp)
+            ) {
+                selectedProduct.tenorPresets.forEach { preset ->
+                    val isSelected = tenorInput == preset.toString()
+                    val isMusimanOnly = (selectedProduct == LoanProductOption.KUPEDES ||
+                        selectedProduct == LoanProductOption.KUR ||
+                        selectedProduct == LoanProductOption.KUPRA) &&
+                        (preset == 3 || preset == 4)
+                    val presetLabel = if (isMusimanOnly) {
+                        "$preset Bln (Musiman)"
+                    } else {
+                        "$preset Bln"
+                    }
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = presetLabel,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) Color(0xFF005FAF) else Color(0xFF0F172A)
+                            )
+                        },
+                        onClick = {
+                            onTenorChange(preset.toString())
+                            tenorDropdownExpanded = false
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .background(if (isSelected) Color(0xFFEFF6FF) else Color.Transparent)
+                            .testTag("loan_tenor_option_$preset")
+                    )
+                }
+            }
+        }
     }
 
     if (showResultCard) {
@@ -832,40 +1683,68 @@ private fun LoanAnnuityCalculatorBody(
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "Jumlah Angsuran (${selectedProduct.label})",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF1E40AF),
-                    textAlign = TextAlign.Start
-                )
-                Text(
-                    text = if (result.isValid) {
-                        "Rp ${rupiahFormatter.format(result.monthlyInstallment.roundToLong())} / bln"
-                    } else {
-                        "Rp 0 / bln"
-                    },
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF005FAF),
-                    textAlign = TextAlign.Start
-                )
-                if (result.isValid) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Total Bayar: Rp ${rupiahFormatter.format(result.totalPayment.roundToLong())} • Bunga: Rp ${rupiahFormatter.format(result.totalInterest.roundToLong())}",
-                        fontSize = 10.sp,
-                        color = Color(0xFF475569),
-                        textAlign = TextAlign.Start
+                        text = "Jumlah Angsuran (${selectedProduct.label})",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF1E40AF)
                     )
-                } else {
                     Text(
-                        text = "Masukkan plafon, bunga, dan tenor untuk menghitung",
-                        fontSize = 10.sp,
-                        color = Color(0xFF64748B),
-                        textAlign = TextAlign.Start
+                        text = if (schedule.isValid) {
+                            "Rp ${rupiahFormatter.format(schedule.monthlyInstallment)} / bln"
+                        } else {
+                            "Rp 0 / bln"
+                        },
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF005FAF),
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
+                }
+
+                HorizontalDivider(color = Color(0xFFBFDBFE))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "Total Angsuran",
+                            fontSize = 10.sp,
+                            color = Color(0xFF475569)
+                        )
+                        Text(
+                            text = rupiahFormatter.format(schedule.totalPayment),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF003B73),
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Text(
+                            text = "Total Bunga",
+                            fontSize = 10.sp,
+                            color = Color(0xFF475569)
+                        )
+                        Text(
+                            text = rupiahFormatter.format(schedule.totalInterest),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF003B73),
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
                 }
             }
         }

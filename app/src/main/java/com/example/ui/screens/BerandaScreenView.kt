@@ -2088,12 +2088,6 @@ fun BerandaScreenView(
                                 .height(78.dp)
                                 .aspectRatio(80f / 64f, matchHeightConstraintsFirst = true)
                         )
-                        Text(
-                            text = "  By nUbiin__",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White.copy(alpha = 0.92f)
-                        )
                     }
 
                     Row(

@@ -898,14 +898,6 @@ fun DashboardScreen(
                                             .height(30.dp)
                                             .wrapContentWidth()
                                     )
-                                    Spacer(modifier = Modifier.height(1.dp))
-                                    Text(
-                                        text = "By nUbiin__",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        fontWeight = FontWeight.Medium,
-                                        color = Color.White.copy(alpha = 0.88f),
-                                        maxLines = 1
-                                    )
                                 }
 
                                 HeaderPocketSearchButton(
@@ -2547,6 +2539,8 @@ fun DashboardScreen(
     ) {
         LoanCalculatorPage(
             onBack = { showLoanCalculatorPage = false },
+            customers = allCustomers,
+            dailyDataMap = dailyDataMap,
             modifier = Modifier.fillMaxSize()
         )
     }

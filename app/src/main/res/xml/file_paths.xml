@@ -9,4 +9,7 @@
     <cache-path
         name="sp_letters"
         path="sp_letters/" />
+    <cache-path
+        name="loan_simulations"
+        path="loan_simulations/" />
 </paths>
