@@ -50,6 +50,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -69,18 +70,24 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -2175,16 +2182,7 @@ fun BerandaScreenView(
                 )
             }
 
-            // 2. Scrollable Area: Pipeline-style rounded blue gradient chart section + White Menu Body
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(MaterialTheme.colorScheme.background)
-                    .clipToBounds()
-                    .verticalScroll(scrollState)
-            ) {
-                // Rounded-bottom vertical blue gradient matching Pipeline popup header
+            // 2. Pinned Rounded-bottom vertical blue gradient Chart Section (matching Pipeline popup header)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2416,6 +2414,26 @@ fun BerandaScreenView(
                             matched ?: kolekTrendPoints.lastOrNull { it.hasData }
                         }
 
+                        val displayedRealisasiPoint = if (selectedChartMonthIndex in realisasiPoints.indices) {
+                            realisasiPoints[selectedChartMonthIndex]
+                        } else {
+                            reportMonthPoint
+                        }
+                        val isRealisasiCustomSelected = selectedChartMonthIndex in realisasiPoints.indices &&
+                            (reportMonthPoint == null ||
+                                displayedRealisasiPoint?.yearNumber != reportMonthPoint.yearNumber ||
+                                displayedRealisasiPoint.monthNumber != reportMonthPoint.monthNumber)
+
+                        val displayedTrendPoint = if (selectedTrendMonthIndex in kolekTrendPoints.indices) {
+                            kolekTrendPoints[selectedTrendMonthIndex]
+                        } else {
+                            reportTrendPoint
+                        }
+                        val isTrendCustomSelected = selectedTrendMonthIndex in kolekTrendPoints.indices &&
+                            (reportTrendPoint == null ||
+                                displayedTrendPoint?.yearNumber != reportTrendPoint.yearNumber ||
+                                displayedTrendPoint.monthNumber != reportTrendPoint.monthNumber)
+
                         AnimatedContent(
                             targetState = chartPagerState.currentPage == 0,
                             transitionSpec = {
@@ -2424,15 +2442,18 @@ fun BerandaScreenView(
                             label = "beranda_report_month_strip"
                         ) { showRealisasiInfo ->
                             if (showRealisasiInfo) {
-                                reportMonthPoint?.let { rpt ->
+                                displayedRealisasiPoint?.let { rpt ->
                                     val isNetNeg = rpt.netDisburs < -0.5
                                     val realText = formatFullIdr(rpt.realisasi, formatter)
                                     val netText = formatSignedFullIdr(rpt.netDisburs, formatter)
                                     val yrShort = (rpt.yearNumber % 100).toString().padStart(2, '0')
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+                                        color = Color.White.copy(alpha = if (isRealisasiCustomSelected) 0.18f else 0.12f),
+                                        border = BorderStroke(
+                                            0.8.dp,
+                                            Color.White.copy(alpha = if (isRealisasiCustomSelected) 0.36f else 0.18f)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(start = 12.dp, end = 12.dp, top = 6.dp)
@@ -2547,14 +2568,17 @@ fun BerandaScreenView(
                                     }
                                 }
                             } else {
-                                reportTrendPoint?.let { tpt ->
+                                displayedTrendPoint?.let { tpt ->
                                     val smlPctText = "${String.format(Locale.US, "%.2f", tpt.smlPct)}%"
                                     val nplPctText = "${String.format(Locale.US, "%.2f", tpt.nplPct)}%"
                                     val yrShort = (tpt.yearNumber % 100).toString().padStart(2, '0')
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = Color.White.copy(alpha = 0.12f),
-                                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+                                        color = Color.White.copy(alpha = if (isTrendCustomSelected) 0.18f else 0.12f),
+                                        border = BorderStroke(
+                                            0.8.dp,
+                                            Color.White.copy(alpha = if (isTrendCustomSelected) 0.36f else 0.18f)
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(start = 12.dp, end = 12.dp, top = 6.dp)
@@ -2570,7 +2594,11 @@ fun BerandaScreenView(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = "Laporan ${tpt.shortLabel} '$yrShort",
+                                                text = if (isTrendCustomSelected) {
+                                                    "${tpt.shortLabel} '$yrShort"
+                                                } else {
+                                                    "Laporan ${tpt.shortLabel} '$yrShort"
+                                                },
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFFE0F2FE),
@@ -2649,6 +2677,15 @@ fun BerandaScreenView(
                     }
                 }
 
+            // 3. Scrollable Area below the pinned chart section
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .background(MaterialTheme.colorScheme.background)
+                    .clipToBounds()
+                    .verticalScroll(scrollState)
+            ) {
                 Spacer(modifier = Modifier.height(6.dp))
 
                 // Offline mini notice banner when applicable
@@ -2705,18 +2742,18 @@ fun BerandaScreenView(
                         .fillMaxWidth()
                         .background(MaterialTheme.colorScheme.background)
                         .padding(horizontal = 16.dp)
-                        .padding(top = 6.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(top = 4.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-            // Top Action Card (swapped): Rencana Kunjungan
+            // Top Action Card (compact): Rencana Kunjungan
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 58.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .testTag("beranda_kunjungan_button")
                     .clickable(onClick = onOpenKunjungan),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = Color(0xFFFFF8F1),
                 shadowElevation = 2.dp,
                 border = BorderStroke(1.dp, Color(0xFFFED7AA))
@@ -2724,26 +2761,26 @@ fun BerandaScreenView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .background(Color(0xFFFFEDD5), RoundedCornerShape(12.dp)),
+                            .size(32.dp)
+                            .background(Color(0xFFFFEDD5), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.EventNote,
                             contentDescription = "Kunjungan",
                             tint = Color(0xFFEA580C),
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2752,7 +2789,7 @@ fun BerandaScreenView(
                         ) {
                             Text(
                                 text = "Rencana Kunjungan",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF7C2D12),
                                 modifier = Modifier
@@ -2775,7 +2812,7 @@ fun BerandaScreenView(
                             } else {
                                 "Tgl $activeVisitDateStr"
                             },
-                            fontSize = 11.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF9A3412),
                             maxLines = 1,
@@ -2783,17 +2820,17 @@ fun BerandaScreenView(
                         )
                     }
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = Color(0xFFEA580C)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = "Kunjungan",
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
                             )
@@ -2801,47 +2838,50 @@ fun BerandaScreenView(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(12.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Second Action Card (swapped): Kelolaan Nasabah
+            // Second Action Card (compact): Kelolaan Nasabah
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 60.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .testTag("beranda_kelolaan_card")
                     .clickable(onClick = onOpenKelolaan),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = Color(0xFFF8FBFF),
-                shadowElevation = 3.dp,
+                shadowElevation = 2.dp,
                 border = BorderStroke(1.dp, Color(0xFFE2ECF8))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
-                            .background(Color(0xFFE1EEFF), RoundedCornerShape(12.dp)),
+                            .size(32.dp)
+                            .background(Color(0xFFE1EEFF), RoundedCornerShape(10.dp)),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Groups,
                             contentDescription = "Kelolaan Nasabah",
                             tint = Color(0xFF005FAF),
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -2849,7 +2889,7 @@ fun BerandaScreenView(
                         ) {
                             Text(
                                 text = "Kelolaan Nasabah",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF0F172A),
                                 modifier = Modifier.weight(1f),
@@ -2872,7 +2912,7 @@ fun BerandaScreenView(
                         }
                         Text(
                             text = kelolaanSubtitle,
-                            fontSize = 11.5.sp,
+                            fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color(0xFF475569),
                             maxLines = 1,
@@ -2883,12 +2923,12 @@ fun BerandaScreenView(
                         imageVector = Icons.Default.ChevronRight,
                         contentDescription = "Buka Kelolaan",
                         tint = Color(0xFF005FAF),
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            // 2 Side-by-Side Popup Action Buttons: Kualitas & Segmen (with total-data badge indicators)
+            // 2 Side-by-Side Popup Action Buttons (compact): Kualitas & Segmen
             val kualitasTotalDeb = (lancarDeb + smlDeb + nplDeb).takeIf { it > 0 } ?: activeScopeSummary.debtors
             val segmenTotalCount = segmenKelolaanGroups.size
             val segmenTotalDeb = remember(segmenKelolaanGroups) { segmenKelolaanGroups.sumOf { it.third } }
@@ -2897,18 +2937,18 @@ fun BerandaScreenView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 66.dp)
+                        .heightIn(min = 52.dp)
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { showKualitasSheet = true }
                         .testTag("beranda_btn_kualitas"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = Color(0xFFF8FBFF),
                     shadowElevation = 2.dp,
                     border = BorderStroke(1.dp, Color(0xFFDBEAFE))
@@ -2916,7 +2956,7 @@ fun BerandaScreenView(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
@@ -2927,24 +2967,24 @@ fun BerandaScreenView(
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .background(Color(0xFFDBEAFE), RoundedCornerShape(9.dp)),
+                                        .size(24.dp)
+                                        .background(Color(0xFFDBEAFE), RoundedCornerShape(7.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.VerifiedUser,
                                         contentDescription = "Kualitas Kredit",
                                         tint = Color(0xFF005FAF),
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                                 Text(
                                     text = "Kualitas",
-                                    fontSize = 13.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF0F172A),
                                     maxLines = 1,
@@ -2960,7 +3000,7 @@ fun BerandaScreenView(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2969,7 +3009,7 @@ fun BerandaScreenView(
                         ) {
                             Text(
                                 text = "SML ${String.format(Locale.US, "%.1f", smlOsPct)}% • NPL ${String.format(Locale.US, "%.1f", nplOsPct)}%",
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF475569),
                                 maxLines = 1,
@@ -2980,7 +3020,7 @@ fun BerandaScreenView(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = "Lihat Kualitas",
                                 tint = Color(0xFF005FAF),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -2990,12 +3030,12 @@ fun BerandaScreenView(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .heightIn(min = 66.dp)
+                        .heightIn(min = 52.dp)
                         .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable { showSegmenSheet = true }
                         .testTag("beranda_btn_segmen"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = Color(0xFFF8FBFF),
                     shadowElevation = 2.dp,
                     border = BorderStroke(1.dp, Color(0xFFE0E7FF))
@@ -3003,7 +3043,7 @@ fun BerandaScreenView(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                            .padding(horizontal = 9.dp, vertical = 7.dp),
                         verticalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(
@@ -3014,24 +3054,24 @@ fun BerandaScreenView(
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .background(Color(0xFFE0E7FF), RoundedCornerShape(9.dp)),
+                                        .size(24.dp)
+                                        .background(Color(0xFFE0E7FF), RoundedCornerShape(7.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Category,
                                         contentDescription = "Segmen Kelolaan",
                                         tint = Color(0xFF4338CA),
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                                 Text(
                                     text = "Segmen",
-                                    fontSize = 13.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF0F172A),
                                     maxLines = 1,
@@ -3047,7 +3087,7 @@ fun BerandaScreenView(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(6.dp))
+                        Spacer(modifier = Modifier.height(3.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3056,7 +3096,7 @@ fun BerandaScreenView(
                         ) {
                             Text(
                                 text = "${formatter.format(segmenTotalCount)} Segmen • ${effectiveScope.label}",
-                                fontSize = 10.sp,
+                                fontSize = 9.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFF475569),
                                 maxLines = 1,
@@ -3067,7 +3107,7 @@ fun BerandaScreenView(
                                 imageVector = Icons.Default.ChevronRight,
                                 contentDescription = "Lihat Segmen",
                                 tint = Color(0xFF4338CA),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                         }
                     }
@@ -3392,7 +3432,8 @@ fun BerandaScreenView(
                         filterType = BerandaListFilterType.KUALITAS,
                         filterValue = targetKolek,
                         scopeLabel = effectiveScope.label,
-                        customers = resolvedBerandaCustomers
+                        customers = resolvedBerandaCustomers,
+                        collectionReportMap = collectionReportMap
                     )
                 )
             },
@@ -3902,7 +3943,8 @@ private fun RealisasiBarChartContent(
         }
         }
 
-        // Selected Month Inspection Tooltip (on tap)
+        // Selected Month Inspection Tooltip (on tap, non-compact chart only; compact hero chart updates bottom strip)
+        if (!compactMode) {
         val inspectedPoint = points.getOrNull(selectedMonthIndex)
         AnimatedVisibility(
             visible = inspectedPoint != null,
@@ -3970,6 +4012,7 @@ private fun RealisasiBarChartContent(
                     }
                 }
             }
+        }
         }
 
         if (validPoints.isEmpty()) {
@@ -5993,33 +6036,104 @@ private fun NotifikasiNasabahBottomSheet(
             if (customers.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Filter Pills
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    NotifFilterTab.entries.forEach { tab ->
-                        val selected = activeTab == tab
-                        val count = when (tab) {
-                            NotifFilterTab.SEMUA -> customers.size
-                            NotifFilterTab.JATUH_TEMPO -> dueTodayList.size
-                            NotifFilterTab.ACTIVITY_TODAY -> activityTodayList.size
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) Color(0xFF005FAF) else Color(0xFFF1F5F9),
+                // Single Filter Dropdown Button (always 1 row regardless of filter count)
+                var notifFilterExpanded by remember(scopeLabel) { mutableStateOf(false) }
+                val activeFilterCount = when (activeTab) {
+                    NotifFilterTab.SEMUA -> customers.size
+                    NotifFilterTab.JATUH_TEMPO -> dueTodayList.size
+                    NotifFilterTab.ACTIVITY_TODAY -> activityTodayList.size
+                }
+                val isNotifFilterActive = activeTab != NotifFilterTab.SEMUA
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        onClick = { notifFilterExpanded = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("beranda_notif_filter_dropdown"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isNotifFilterActive) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
+                        border = BorderStroke(
+                            width = if (notifFilterExpanded || isNotifFilterActive) 1.2.dp else 1.dp,
+                            color = if (notifFilterExpanded || isNotifFilterActive) Color(0xFF005FAF) else Color(0xFFCBD5E1)
+                        )
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { activeTab = tab }
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Filter notifikasi",
+                                tint = Color(0xFF005FAF),
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = "${tab.label} ($count)",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (selected) Color.White else Color(0xFF475569),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                text = "Filter: ${activeTab.label} ($activeFilterCount)",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isNotifFilterActive) Color(0xFF005FAF) else Color(0xFF1E293B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (notifFilterExpanded) {
+                                    Icons.Default.KeyboardArrowUp
+                                } else {
+                                    Icons.Default.KeyboardArrowDown
+                                },
+                                contentDescription = null,
+                                tint = if (isNotifFilterActive) Color(0xFF005FAF) else Color(0xFF64748B),
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
+
+                    // Anchor DropdownMenu to bottom-right so popup list opens on the right side
+                    Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                        DropdownMenu(
+                            expanded = notifFilterExpanded,
+                            onDismissRequest = { notifFilterExpanded = false },
+                            containerColor = Color.White,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.widthIn(min = 210.dp)
+                        ) {
+                        NotifFilterTab.entries.forEach { tab ->
+                            val selected = activeTab == tab
+                            val count = when (tab) {
+                                NotifFilterTab.SEMUA -> customers.size
+                                NotifFilterTab.JATUH_TEMPO -> dueTodayList.size
+                                NotifFilterTab.ACTIVITY_TODAY -> activityTodayList.size
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${tab.label} ($count)",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color(0xFF005FAF) else Color(0xFF1E293B)
+                                    )
+                                },
+                                trailingIcon = if (selected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = "Terpilih",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                onClick = {
+                                    activeTab = tab
+                                    notifFilterExpanded = false
+                                }
+                            )
+                        }
+                    }
                     }
                 }
 
@@ -6472,47 +6586,6 @@ private fun CompactHealthTrendHeroChart(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Selected Month Inline Detail Tooltip (on tap)
-        val tappedPoint = points.getOrNull(selectedMonthIndex)
-        AnimatedVisibility(
-            visible = tappedPoint != null,
-            enter = expandVertically(
-                expandFrom = Alignment.Top,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-            ),
-            exit = shrinkVertically(
-                shrinkTowards = Alignment.Top,
-                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
-            )
-        ) {
-            tappedPoint?.let { pt ->
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.Black.copy(alpha = 0.24f),
-                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 10.dp)
-                ) {
-                    Text(
-                        text = if (pt.hasData) {
-                            "${pt.fullLabel}: SML ${String.format(Locale.US, "%.2f", pt.smlPct)}% (${formatFullIdr(pt.smlOs, formatter)}) • NPL ${String.format(Locale.US, "%.2f", pt.nplPct)}% (${formatFullIdr(pt.nplOs, formatter)})"
-                        } else {
-                            "${pt.fullLabel}: Belum ada data posisi OS tercatat"
-                        },
-                        fontSize = 9.5.sp,
-                        lineHeight = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                    )
-                }
-            }
-        }
-
         if (validPoints.isEmpty()) {
             Box(
                 modifier = Modifier

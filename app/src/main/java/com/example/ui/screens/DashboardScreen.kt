@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
@@ -828,101 +829,7 @@ fun DashboardScreen(
         val isBerandaScreen = selectedBottomNav == "BERANDA"
         val isSettingScreen = selectedBottomNav == "SETTING"
         val saveableStateHolder = rememberSaveableStateHolder()
-        val renderNonFullBleedHeader: @Composable () -> Unit = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-            // Unstretched normal Setting wave background clipped cleanly at the header bottom border
-            val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clipToBounds()
-            ) {
-                BriWaveHeaderBackground(
-                    modifier = Modifier.matchParentSize(),
-                    seamlessTopBlend = true,
-                    bottomCurveColor = Color.White,
-                    referenceHeight = 142.dp + statusBarTopPadding
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 16.dp)
-                        .padding(top = 4.dp, bottom = 8.dp)
-                ) {
-                    AnimatedContent(
-                        targetState = showGlobalSearchPopup,
-                        transitionSpec = {
-                            val headerSpring = spring<IntOffset>(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium,
-                                visibilityThreshold = IntOffset.VisibilityThreshold
-                            )
-                            slideInHorizontally(animationSpec = headerSpring) { it / 3 } togetherWith
-                                slideOutHorizontally(animationSpec = headerSpring) { it / 3 } using
-                                SizeTransform(clip = true, sizeAnimationSpec = { _, _ -> snap() })
-                        },
-                        label = "header_search_transition"
-                    ) { isSearchExpanded ->
-                        if (isSearchExpanded) {
-                            HeaderPocketSearchBar(
-                                query = globalSearchQuery,
-                                onQueryChange = { globalSearchQuery = it },
-                                onClose = {
-                                    showGlobalSearchPopup = false
-                                    globalSearchQuery = ""
-                                    keyboardController?.hide()
-                                },
-                                focusRequester = globalSearchFocusRequester,
-                                modifier = Modifier
-                                    .padding(vertical = 4.dp)
-                                    .onGloballyPositioned { coords ->
-                                        sharedSearchBarBottomY = coords.positionInWindow().y + coords.size.height
-                                    }
-                            )
-                        } else {
-                            Box(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .padding(vertical = 4.dp)
-                                        .padding(end = 56.dp),
-                                    verticalArrangement = Arrangement.Center
-                                ) {
-                                    androidx.compose.foundation.Image(
-                                        painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.logobaru1),
-                                        contentDescription = "Logo MonBer",
-                                        contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                                        modifier = Modifier
-                                            .height(30.dp)
-                                            .wrapContentWidth()
-                                    )
-                                }
-
-                                HeaderPocketSearchButton(
-                                    onClick = { showGlobalSearchPopup = true },
-                                    modifier = Modifier.align(Alignment.TopEnd)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (isRefreshing) {
-                androidx.compose.material3.LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                    color = Color.White,
-                    trackColor = Color(0xFF005FAF)
-                )
-            } else {
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = Color(0xFF004B96).copy(alpha = 0.22f)
-                )
-            }
-
+        val renderStatusBanners: @Composable () -> Unit = {
             // Automatic In-App Update Notification Banner if available and dialog was dismissed
             val availableUpdateRelease = (appUpdateState as? AppUpdateState.UpdateAvailable)?.release
             androidx.compose.animation.AnimatedVisibility(
@@ -1046,7 +953,121 @@ fun DashboardScreen(
                 }
             }
         }
+        val renderNonFullBleedHeader: @Composable (Boolean) -> Unit = { useBerandaGradient ->
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val statusBarTopPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (useBerandaGradient) {
+                                Modifier.background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color(0xFF003B73), Color(0xFF004788))
+                                    )
+                                )
+                            } else {
+                                Modifier.clipToBounds()
+                            }
+                        )
+                ) {
+                    if (!useBerandaGradient) {
+                        BriWaveHeaderBackground(
+                            modifier = Modifier.matchParentSize(),
+                            seamlessTopBlend = true,
+                            bottomCurveColor = Color.White,
+                            referenceHeight = 142.dp + statusBarTopPadding
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp)
+                            .padding(top = 4.dp, bottom = if (useBerandaGradient) 6.dp else 8.dp)
+                    ) {
+                        AnimatedContent(
+                            targetState = showGlobalSearchPopup,
+                            transitionSpec = {
+                                val headerSpring = spring<IntOffset>(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMedium,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold
+                                )
+                                slideInHorizontally(animationSpec = headerSpring) { it / 3 } togetherWith
+                                    slideOutHorizontally(animationSpec = headerSpring) { it / 3 } using
+                                    SizeTransform(clip = true, sizeAnimationSpec = { _, _ -> snap() })
+                            },
+                            label = "header_search_transition"
+                        ) { isSearchExpanded ->
+                            if (isSearchExpanded) {
+                                HeaderPocketSearchBar(
+                                    query = globalSearchQuery,
+                                    onQueryChange = { globalSearchQuery = it },
+                                    onClose = {
+                                        showGlobalSearchPopup = false
+                                        globalSearchQuery = ""
+                                        keyboardController?.hide()
+                                    },
+                                    focusRequester = globalSearchFocusRequester,
+                                    modifier = Modifier
+                                        .padding(vertical = 4.dp)
+                                        .onGloballyPositioned { coords ->
+                                            sharedSearchBarBottomY = coords.positionInWindow().y + coords.size.height
+                                        }
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterStart)
+                                            .padding(vertical = 4.dp)
+                                            .padding(end = 56.dp),
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        androidx.compose.foundation.Image(
+                                            painter = androidx.compose.ui.res.painterResource(id = com.example.R.drawable.logobaru1),
+                                            contentDescription = "Logo MonBer",
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                            modifier = Modifier
+                                                .height(30.dp)
+                                                .wrapContentWidth()
+                                        )
+                                    }
+
+                                    HeaderPocketSearchButton(
+                                        onClick = { showGlobalSearchPopup = true },
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isRefreshing) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (useBerandaGradient) 2.5.dp else 3.dp),
+                        color = if (useBerandaGradient) Color(0xFF38BDF8) else Color.White,
+                        trackColor = if (useBerandaGradient) Color(0xFF004788) else Color(0xFF005FAF)
+                    )
+                } else if (!useBerandaGradient) {
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = Color(0xFF004B96).copy(alpha = 0.22f)
+                    )
+                }
+
+                if (!useBerandaGradient) {
+                    renderStatusBanners()
+                }
+            }
         }
+
+
 
             Box(
                 modifier = Modifier
@@ -1197,7 +1218,10 @@ fun DashboardScreen(
                             // Shared static header for KELOLAAN, MONITORING, DASHBOARD, and RENCANA;
                             // only the content below the header slides/transitions.
                             Column(modifier = Modifier.fillMaxSize()) {
-                                renderNonFullBleedHeader()
+                                val useBerandaGradientHeader = activeSharedNavState.value == "KELOLAAN" ||
+                                    activeSharedNavState.value == "MONITORING" ||
+                                    activeSharedNavState.value == "DASHBOARD"
+                                renderNonFullBleedHeader(useBerandaGradientHeader)
 
                                 Box(
                                     modifier = Modifier
@@ -1235,6 +1259,8 @@ fun DashboardScreen(
                                                         onCustomerClick = { showDetailDialogForCustomer = it },
                                                         onOpenCustomerTable = { activeDashboardCustomerTable = it },
                                                         onOpenRealizedTable = { activeDashboardRealizedTable = it },
+                                                        useBlueGradientHeader = true,
+                                                        statusBanners = renderStatusBanners,
                                                         modifier = Modifier.fillMaxSize()
                                                     )
                                                 } else {
@@ -1242,8 +1268,10 @@ fun DashboardScreen(
                         TabsHeader(
                             selectedMenu = selectedMenu,
                             onMenuSelect = { viewModel.selectMenu(it) },
-                            isMonitoringOnly = true
+                            isMonitoringOnly = true,
+                            useBlueGradientHeader = true
                         )
+                        renderStatusBanners()
                     } else if (currentNav == "KELOLAAN") {
                         val kelolaanTotalOs = remember(customersList) { customersList.sumOf { it.osPinjaman } }
                         KelolaanHeaderBanner(
@@ -1252,8 +1280,10 @@ fun DashboardScreen(
                             totalOs = kelolaanTotalOs,
                             totalDeb = customersList.size,
                             formatter = formatter,
+                            useBlueGradientHeader = true,
                             onLoginClick = { showLoginDialog = true }
                         )
+                        renderStatusBanners()
                     } else if (currentNav == "RENCANA") {
                         val activeDateFull = if (filterBulanLunas == "SEMUA" || filterBulanLunas.isBlank() || filterBulanLunas.length != 10) {
                             java.text.SimpleDateFormat("dd/MM/yyyy", Locale("id", "ID")).format(java.util.Date())
@@ -1331,7 +1361,12 @@ fun DashboardScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 10.dp)
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (currentNav == "KELOLAAN" || currentNav == "MONITORING") 10.dp else 4.dp,
+                        bottom = 10.dp
+                    )
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -10025,7 +10060,8 @@ data class BottomNavItemData(
 fun TabsHeader(
     selectedMenu: String,
     onMenuSelect: (String) -> Unit,
-    isMonitoringOnly: Boolean = false
+    isMonitoringOnly: Boolean = false,
+    useBlueGradientHeader: Boolean = false
 ) {
     val tabs = if (isMonitoringOnly) {
         listOf("INTRAKOMP", "EKSTRAKOMP", "SIMPANAN")
@@ -10072,17 +10108,35 @@ fun TabsHeader(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(
+                if (useBlueGradientHeader) {
+                    Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF004788), Color(0xFF005FAF))
+                            ),
+                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                        )
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)
+                } else {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                }
+            )
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFFE2E8F0).copy(alpha = 0.72f))
+                .background(
+                    if (useBlueGradientHeader) Color.White.copy(alpha = 0.16f)
+                    else Color(0xFFE2E8F0).copy(alpha = 0.72f)
+                )
                 .border(
                     width = 1.dp,
-                    color = Color(0xFFCBD5E1).copy(alpha = 0.8f),
+                    color = if (useBlueGradientHeader) Color.White.copy(alpha = 0.24f)
+                    else Color(0xFFCBD5E1).copy(alpha = 0.8f),
                     shape = RoundedCornerShape(14.dp)
                 )
                 .padding(4.dp)
@@ -10097,17 +10151,17 @@ fun TabsHeader(
                         .width(boxWidthDp)
                         .height(boxHeightDp)
                         .shadow(
-                            elevation = 3.dp,
+                            elevation = if (useBlueGradientHeader) 2.dp else 3.dp,
                             shape = RoundedCornerShape(10.dp),
                             ambientColor = Color.Black.copy(alpha = 0.08f),
-                            spotColor = Color.Black.copy(alpha = 0.12f),
+                            spotColor = Color.Black.copy(alpha = 0.14f),
                             clip = false
                         )
                         .clip(RoundedCornerShape(10.dp))
                         .background(Color.White)
                         .border(
                             width = 0.9.dp,
-                            color = activeAccentColor.copy(alpha = 0.2f),
+                            color = if (useBlueGradientHeader) Color.White else activeAccentColor.copy(alpha = 0.2f),
                             shape = RoundedCornerShape(10.dp)
                         )
                 )
@@ -10138,6 +10192,7 @@ fun TabsHeader(
                         active && tab == "SIMPANAN" -> Color(0xFF00796B)
                         active && tab == "INTRAKOMP" -> Color(0xFF005FAF)
                         active -> Color(0xFF0F172A)
+                        useBlueGradientHeader -> Color.White.copy(alpha = 0.90f)
                         else -> Color(0xFF475569)
                     }
                     val textCol by animateColorAsState(
@@ -10199,49 +10254,88 @@ fun KelolaanHeaderBanner(
     totalOs: Double = 0.0,
     totalDeb: Int = 0,
     formatter: NumberFormat = NumberFormat.getNumberInstance(Locale("id", "ID")),
+    useBlueGradientHeader: Boolean = false,
     onLoginClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .then(
+                if (useBlueGradientHeader) {
+                    Modifier
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF004788), Color(0xFF005FAF))
+                            ),
+                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                        )
+                        .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp)
+                } else {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                }
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFFEBF5FF))
-                .border(1.dp, Color(0xFF005FAF).copy(alpha = 0.3f), RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp, vertical = 7.dp),
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (useBlueGradientHeader) Color.White.copy(alpha = 0.14f)
+                    else Color(0xFFEBF5FF)
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (useBlueGradientHeader) Color.White.copy(alpha = 0.24f)
+                    else Color(0xFF005FAF).copy(alpha = 0.3f),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                .padding(horizontal = 12.dp, vertical = if (useBlueGradientHeader) 9.dp else 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
                 modifier = Modifier
                     .weight(1f)
                     .padding(end = 8.dp)
             ) {
-                Icon(Icons.Default.People, contentDescription = null, tint = Color(0xFF005FAF), modifier = Modifier.size(20.dp))
+                Box(
+                    modifier = if (useBlueGradientHeader) {
+                        Modifier
+                            .size(32.dp)
+                            .background(Color.White.copy(alpha = 0.18f), CircleShape)
+                    } else {
+                        Modifier
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.People,
+                        contentDescription = null,
+                        tint = if (useBlueGradientHeader) Color.White else Color(0xFF005FAF),
+                        modifier = Modifier.size(if (useBlueGradientHeader) 18.dp else 20.dp)
+                    )
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
                         text = "Kelolaan Nasabah",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp,
-                        lineHeight = 14.sp,
-                        color = Color(0xFF00386B),
+                        fontSize = if (useBlueGradientHeader) 13.sp else 12.sp,
+                        lineHeight = 16.sp,
+                        color = if (useBlueGradientHeader) Color.White else Color(0xFF00386B),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     if (loggedInPN.isNotBlank() || totalDeb > 0) {
                         Text(
                             text = "OS ${formatDoubleClean(totalOs, formatter)} • $totalDeb Deb",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
-                            color = Color(0xFF005FAF),
+                            fontWeight = if (useBlueGradientHeader) FontWeight.SemiBold else FontWeight.ExtraBold,
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            color = if (useBlueGradientHeader) Color.White.copy(alpha = 0.88f) else Color(0xFF005FAF),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -10270,20 +10364,30 @@ fun KelolaanHeaderBanner(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .then(
+                            if (useBlueGradientHeader) {
+                                Modifier
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                            } else {
+                                Modifier
+                            }
+                        )
                         .clickable { onLoginClick() }
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = if (useBlueGradientHeader) 8.dp else 4.dp, vertical = 5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Person,
                         contentDescription = null,
-                        tint = Color(0xFF005FAF),
-                        modifier = Modifier.size(15.dp)
+                        tint = if (useBlueGradientHeader) Color.White else Color(0xFF005FAF),
+                        modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = displayInfo,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF00386B),
+                        color = if (useBlueGradientHeader) Color.White else Color(0xFF00386B),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -10291,11 +10395,19 @@ fun KelolaanHeaderBanner(
             } else {
                 Button(
                     onClick = onLoginClick,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF005FAF)),
-                    modifier = Modifier.height(28.dp)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    colors = if (useBlueGradientHeader) {
+                        ButtonDefaults.buttonColors(
+                            containerColor = Color.White,
+                            contentColor = Color(0xFF004788)
+                        )
+                    } else {
+                        ButtonDefaults.buttonColors(containerColor = Color(0xFF005FAF))
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.height(30.dp)
                 ) {
-                    Text("Login PN", fontSize = 10.sp)
+                    Text("Login PN", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }

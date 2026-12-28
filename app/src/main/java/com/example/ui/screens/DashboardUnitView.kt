@@ -21,6 +21,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -99,6 +100,8 @@ fun DashboardUnitView(
     onCustomerClick: (CustomerEntity) -> Unit,
     onOpenCustomerTable: ((DashboardCustomerTableRequest) -> Unit)? = null,
     onOpenRealizedTable: ((DashboardRealizedTableRequest) -> Unit)? = null,
+    useBlueGradientHeader: Boolean = false,
+    statusBanners: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dashboardPeriodSource by viewModel.dashboardPeriodSource.collectAsState()
@@ -962,51 +965,119 @@ fun DashboardUnitView(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .then(
+                    if (useBlueGradientHeader) Modifier
+                    else Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                ),
+            verticalArrangement = if (useBlueGradientHeader) Arrangement.Top else Arrangement.spacedBy(14.dp)
         ) {
-            // Header / Dropdown Mantri
-            DashboardMantriDropdown(
-                selectedValue = filterMantri,
-                options = mantriOptions,
-                onSelect = { selectedName ->
-                    viewModel.filterMantriDashboard.value = selectedName
-                }
-            )
-            // Pilihan Periode Dashboard: Bulan Lalu, Akhir Bulan, Daily Info
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Row(
+            if (useBlueGradientHeader) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF004788), Color(0xFF005FAF))
+                            ),
+                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                        )
+                        .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    PeriodPill(
-                        title = "Bulan Lalu",
-                        date = dateBln,
-                        isSelected = dashboardPeriodSource == "BULAN_LALU",
-                        onClick = { viewModel.selectDashboardPeriodSource("BULAN_LALU") },
-                        modifier = Modifier.weight(1f)
+                    // Header / Dropdown Mantri
+                    DashboardMantriDropdown(
+                        selectedValue = filterMantri,
+                        options = mantriOptions,
+                        onSelect = { selectedName ->
+                            viewModel.filterMantriDashboard.value = selectedName
+                        },
+                        onDarkHeader = true
                     )
-                    PeriodPill(
-                        title = "Akhir Bulan",
-                        date = dateAkhir,
-                        isSelected = dashboardPeriodSource == "AKHIR_BULAN",
-                        onClick = { viewModel.selectDashboardPeriodSource("AKHIR_BULAN") },
-                        modifier = Modifier.weight(1f)
-                    )
-                    PeriodPill(
-                        title = "Daily",
-                        date = dateDaily,
-                        isSelected = dashboardPeriodSource == "DAILY",
-                        onClick = { viewModel.selectDashboardPeriodSource("DAILY") },
-                        modifier = Modifier.weight(1f)
-                    )
+                    // Pilihan Periode Dashboard: Bulan Lalu, Akhir Bulan, Daily Info
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .border(
+                                width = 1.dp,
+                                color = Color.White.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(14.dp)
+                            )
+                            .padding(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PeriodPill(
+                            title = "Bulan Lalu",
+                            date = dateBln,
+                            isSelected = dashboardPeriodSource == "BULAN_LALU",
+                            onClick = { viewModel.selectDashboardPeriodSource("BULAN_LALU") },
+                            onDarkHeader = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeriodPill(
+                            title = "Akhir Bulan",
+                            date = dateAkhir,
+                            isSelected = dashboardPeriodSource == "AKHIR_BULAN",
+                            onClick = { viewModel.selectDashboardPeriodSource("AKHIR_BULAN") },
+                            onDarkHeader = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeriodPill(
+                            title = "Daily",
+                            date = dateDaily,
+                            isSelected = dashboardPeriodSource == "DAILY",
+                            onClick = { viewModel.selectDashboardPeriodSource("DAILY") },
+                            onDarkHeader = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                statusBanners?.invoke()
+            } else {
+                // Header / Dropdown Mantri
+                DashboardMantriDropdown(
+                    selectedValue = filterMantri,
+                    options = mantriOptions,
+                    onSelect = { selectedName ->
+                        viewModel.filterMantriDashboard.value = selectedName
+                    }
+                )
+                // Pilihan Periode Dashboard: Bulan Lalu, Akhir Bulan, Daily Info
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PeriodPill(
+                            title = "Bulan Lalu",
+                            date = dateBln,
+                            isSelected = dashboardPeriodSource == "BULAN_LALU",
+                            onClick = { viewModel.selectDashboardPeriodSource("BULAN_LALU") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeriodPill(
+                            title = "Akhir Bulan",
+                            date = dateAkhir,
+                            isSelected = dashboardPeriodSource == "AKHIR_BULAN",
+                            onClick = { viewModel.selectDashboardPeriodSource("AKHIR_BULAN") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        PeriodPill(
+                            title = "Daily",
+                            date = dateDaily,
+                            isSelected = dashboardPeriodSource == "DAILY",
+                            onClick = { viewModel.selectDashboardPeriodSource("DAILY") },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -1015,7 +1086,11 @@ fun DashboardUnitView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .then(
+                        if (useBlueGradientHeader) Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        else Modifier
+                    ),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
 
@@ -2277,21 +2352,46 @@ fun DashboardMantriDropdown(
     selectedValue: String,
     options: List<String>,
     onSelect: (String) -> Unit,
+    onDarkHeader: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
     val cleanSelected = cleanMantriNameOnly(selectedValue)
     val isFiltered = cleanSelected != "SEMUA"
 
+    val containerBg = when {
+        isFiltered -> Color(0xFFFFF3E0)
+        onDarkHeader -> Color.White.copy(alpha = 0.16f)
+        else -> Color(0xFFF1F5F9)
+    }
+    val borderColor = when {
+        isFiltered -> if (onDarkHeader) Color(0xFFF59E0B) else Color(0xFFE65100)
+        onDarkHeader -> Color.White.copy(alpha = 0.26f)
+        else -> Color(0xFFCBD5E1)
+    }
+    val contentTint = when {
+        isFiltered -> Color(0xFFBF360C)
+        onDarkHeader -> Color.White
+        else -> Color(0xFF1E293B)
+    }
+    val iconTint = when {
+        isFiltered -> Color(0xFFE65100)
+        onDarkHeader -> Color.White
+        else -> Color(0xFF005FAF)
+    }
+    val chevronTint = when {
+        isFiltered -> Color(0xFFE65100)
+        onDarkHeader -> Color.White.copy(alpha = 0.90f)
+        else -> Color(0xFF475569)
+    }
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isFiltered) Color(0xFFFFF3E0) else Color(0xFFF1F5F9)
-        ),
+        colors = CardDefaults.cardColors(containerColor = containerBg),
         border = androidx.compose.foundation.BorderStroke(
             width = 1.dp,
-            color = if (isFiltered) Color(0xFFE65100) else Color(0xFFCBD5E1)
+            color = borderColor
         )
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -2311,16 +2411,16 @@ fun DashboardMantriDropdown(
                     Icon(
                         imageVector = Icons.Default.Person,
                         contentDescription = null,
-                        tint = if (isFiltered) Color(0xFFE65100) else Color(0xFF005FAF),
+                        tint = iconTint,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
                         text = if (isFiltered) cleanSelected else "Semua Mantri",
                         style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (isFiltered) FontWeight.Bold else FontWeight.Medium,
+                            fontWeight = if (isFiltered || onDarkHeader) FontWeight.Bold else FontWeight.Medium,
                             fontSize = 13.sp
                         ),
-                        color = if (isFiltered) Color(0xFFBF360C) else Color(0xFF1E293B),
+                        color = contentTint,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -2345,7 +2445,7 @@ fun DashboardMantriDropdown(
                     Icon(
                         imageVector = Icons.Default.ArrowDropDown,
                         contentDescription = null,
-                        tint = if (isFiltered) Color(0xFFE65100) else Color(0xFF475569),
+                        tint = chevronTint,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -2408,19 +2508,45 @@ private fun PeriodPill(
     date: String,
     isSelected: Boolean,
     onClick: () -> Unit,
+    onDarkHeader: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val bgColor = when {
+        onDarkHeader && isSelected -> Color.White
+        onDarkHeader -> Color.White.copy(alpha = 0.06f)
+        isSelected -> Color(0xFF005FAF)
+        else -> Color(0xFFF1F5F9)
+    }
+    val borderColor = when {
+        onDarkHeader && isSelected -> Color.White
+        onDarkHeader -> Color.White.copy(alpha = 0.14f)
+        isSelected -> Color(0xFF00386B)
+        else -> Color(0xFFCBD5E1)
+    }
+    val titleColor = when {
+        onDarkHeader && isSelected -> Color(0xFF004788)
+        onDarkHeader -> Color.White.copy(alpha = 0.92f)
+        isSelected -> Color.White
+        else -> Color(0xFF1E293B)
+    }
+    val dateColor = when {
+        onDarkHeader && isSelected -> Color(0xFF005FAF).copy(alpha = 0.85f)
+        onDarkHeader -> Color.White.copy(alpha = 0.72f)
+        isSelected -> Color.White.copy(alpha = 0.85f)
+        else -> Color(0xFF64748B)
+    }
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (isSelected) Color(0xFF005FAF) else Color(0xFFF1F5F9))
+            .background(bgColor)
             .border(
-                width = if (isSelected) 1.5.dp else 0.5.dp,
-                color = if (isSelected) Color(0xFF00386B) else Color(0xFFCBD5E1),
+                width = if (isSelected && !onDarkHeader) 1.5.dp else if (onDarkHeader && isSelected) 1.dp else 0.5.dp,
+                color = borderColor,
                 shape = RoundedCornerShape(10.dp)
             )
             .clickable { onClick() }
-            .padding(vertical = 4.dp, horizontal = 6.dp),
+            .padding(vertical = 5.dp, horizontal = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2430,13 +2556,13 @@ private fun PeriodPill(
                     fontSize = 11.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                 ),
-                color = if (isSelected) Color.White else Color(0xFF1E293B)
+                color = titleColor
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
                 text = date,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                color = if (isSelected) Color.White.copy(alpha = 0.85f) else Color(0xFF64748B),
+                color = dateColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

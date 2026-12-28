@@ -12,7 +12,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -32,18 +31,23 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.GroupOff
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +82,7 @@ import java.text.NumberFormat
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.pow
 
 enum class BerandaListFilterType {
     KUALITAS,
@@ -100,7 +105,8 @@ data class BerandaCustomerListPageRequest(
     val kolekTransitionByKey: Map<String, String> = emptyMap(),
     val pipelineKupedesKuningKeys: Set<String> = emptySet(),
     val pipelineLupusKeys: Set<String> = emptySet(),
-    val pipelineLupusPaidLabelByKey: Map<String, String> = emptyMap()
+    val pipelineLupusPaidLabelByKey: Map<String, String> = emptyMap(),
+    val collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo> = emptyMap()
 )
 
 private fun resolveBerandaRequestKey(customer: CustomerEntity): String {
@@ -190,6 +196,72 @@ private enum class PipelineSegmenFilter(val key: String, val label: String) {
     LUPUS("lupus", "Lupus")
 }
 
+private enum class SmlStatusFilter(val key: String, val label: String, val dotColorHex: Long) {
+    SEMUA("semua", "Semua", 0xFFD97706),
+    KEMBALI_LANCAR("kembali_lancar", "Kembali Lancar", 0xFF16A34A),
+    TETAP_SML("tetap_sml", "Tetap SML", 0xFFEA580C)
+}
+
+private enum class NplStatusFilter(val key: String, val label: String, val dotColorHex: Long) {
+    SEMUA("semua", "Semua", 0xFFDC2626),
+    KEMBALI_SML("kembali_sml", "Kembali SML", 0xFFD97706),
+    TETAP_NPL("tetap_npl", "Tetap NPL", 0xFF991B1B)
+}
+
+private fun getBaseTunggakan(cust: CustomerEntity): Double {
+    return if (cust.totalTunggakan > 0.0) {
+        cust.totalTunggakan
+    } else {
+        cust.tunggakanPokok + cust.tunggakanBunga + cust.pinalty
+    }
+}
+
+private fun getActivityTodayDeduction(
+    collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo>,
+    cust: CustomerEntity
+): Double {
+    if (collectionReportMap.isEmpty()) return 0.0
+    val info = com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+        collectionReportMap,
+        cust.noRekening
+    ) ?: return 0.0
+    val raw = info.activityToday
+    if (!com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(raw)) return 0.0
+    return com.example.data.network.SpreadsheetService.parseNumericActivityToday(raw)?.takeIf { it > 0.0 } ?: 0.0
+}
+
+private fun estimateMonthlyAnnuity(plafond: Double, annualRatePct: Double, tenorMonths: Int): Double {
+    if (plafond <= 0.0 || tenorMonths <= 0) return 0.0
+    val r = (annualRatePct.coerceAtLeast(0.0) / 100.0) / 12.0
+    return if (r > 0.0) {
+        plafond * r / (1.0 - (1.0 + r).pow(-tenorMonths))
+    } else {
+        plafond / tenorMonths.toDouble()
+    }
+}
+
+private fun isSmlKembaliLancar(cust: CustomerEntity, activityTodayAmount: Double): Boolean {
+    if (activityTodayAmount <= 1.0) return false
+    val baseTunggakan = getBaseTunggakan(cust)
+    val sisa = (baseTunggakan - activityTodayAmount).coerceAtLeast(0.0)
+    return sisa <= 0.5
+}
+
+private fun isNplKembaliSml(cust: CustomerEntity, activityTodayAmount: Double): Boolean {
+    val baseTunggakan = getBaseTunggakan(cust)
+    val sisa = (baseTunggakan - activityTodayAmount).coerceAtLeast(0.0)
+    if (sisa <= 0.5) return true
+    if (activityTodayAmount <= 0.0) return false
+    val max3Bulan = if (cust.umurTgk > 90) {
+        baseTunggakan * (90.0 / cust.umurTgk.toDouble())
+    } else if (cust.plafond > 0.0 && cust.tenor > 0) {
+        estimateMonthlyAnnuity(cust.plafond, cust.rate, cust.tenor) * 3.0
+    } else {
+        0.0
+    }
+    return max3Bulan > 0.0 && sisa <= max3Bulan + 0.5
+}
+
 private data class ProcessedBerandaCustomerList(
     val categoryCount: Int = 0,
     val filteredCustomers: List<CustomerEntity> = emptyList(),
@@ -215,13 +287,22 @@ fun BerandaFilteredCustomerListPage(
     val isNewNpl = request.filterType == BerandaListFilterType.NEW_NPL
     val isPantauan = isTusim || isTucil || isTunggakanUnder6 || isNewSml || isNewNpl
     val showSaldoInfo = isTusim || isTucil || isNewSml || isNewNpl
-    val isUrgentKolek = (request.filterType == BerandaListFilterType.KUALITAS &&
-        (request.filterValue.equals("SML", ignoreCase = true) || request.filterValue.equals("NPL", ignoreCase = true))) ||
+    val isKualitasSml = request.filterType == BerandaListFilterType.KUALITAS &&
+        request.filterValue.equals("SML", ignoreCase = true)
+    val isKualitasNpl = request.filterType == BerandaListFilterType.KUALITAS &&
+        request.filterValue.equals("NPL", ignoreCase = true)
+    val isUrgentKolek = isKualitasSml || isKualitasNpl ||
         isTucil || isTunggakanUnder6 || isNewSml || isNewNpl
 
     var searchQuery by remember(request.filterType, request.filterValue, request.scopeLabel) { mutableStateOf("") }
     var pipelineSegmenFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
         mutableStateOf(PipelineSegmenFilter.SEMUA)
+    }
+    var smlStatusFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
+        mutableStateOf(SmlStatusFilter.SEMUA)
+    }
+    var nplStatusFilter by remember(request.filterType, request.filterValue, request.scopeLabel) {
+        mutableStateOf(NplStatusFilter.SEMUA)
     }
     var sortOption by remember(request.filterType, request.filterValue, request.scopeLabel) {
         mutableStateOf(
@@ -302,7 +383,7 @@ fun BerandaFilteredCustomerListPage(
         mutableStateOf(true)
     }
 
-    LaunchedEffect(request, searchQuery, sortOption, pipelineSegmenFilter) {
+    LaunchedEffect(request, searchQuery, sortOption, pipelineSegmenFilter, smlStatusFilter, nplStatusFilter) {
         isProcessing = processedState.filteredCustomers.isEmpty() && processedState.categoryCount == 0
         val result = withContext(Dispatchers.Default) {
             val nowDate = LocalDate.now()
@@ -310,12 +391,38 @@ fun BerandaFilteredCustomerListPage(
             val categoryMatched = when (request.filterType) {
                 BerandaListFilterType.KUALITAS -> request.customers.filter { cust ->
                     val k = cust.kolek.trim().uppercase()
-                    when (targetValueUpper) {
+                    val kolekMatches = when (targetValueUpper) {
                         "LANCAR" -> k == "L" || k == "LANCAR" || k == "1" || (k.contains("LANCAR") && !k.contains("KURANG"))
                         "SML" -> k.startsWith("SML") || k.contains("DPK") || k == "2"
                         "NPL" -> k == "KL" || k.contains("KURANG") || k == "D" || k.contains("DIRAGUKAN") ||
                             k == "M" || k.contains("MACET") || k == "3" || k == "4" || k == "5" || k == "NPL"
                         else -> false
+                    }
+                    if (!kolekMatches) return@filter false
+                    when (targetValueUpper) {
+                        "SML" -> when (smlStatusFilter) {
+                            SmlStatusFilter.SEMUA -> true
+                            SmlStatusFilter.KEMBALI_LANCAR -> {
+                                val act = getActivityTodayDeduction(request.collectionReportMap, cust)
+                                isSmlKembaliLancar(cust, act)
+                            }
+                            SmlStatusFilter.TETAP_SML -> {
+                                val act = getActivityTodayDeduction(request.collectionReportMap, cust)
+                                !isSmlKembaliLancar(cust, act)
+                            }
+                        }
+                        "NPL" -> when (nplStatusFilter) {
+                            NplStatusFilter.SEMUA -> true
+                            NplStatusFilter.KEMBALI_SML -> {
+                                val act = getActivityTodayDeduction(request.collectionReportMap, cust)
+                                isNplKembaliSml(cust, act)
+                            }
+                            NplStatusFilter.TETAP_NPL -> {
+                                val act = getActivityTodayDeduction(request.collectionReportMap, cust)
+                                !isNplKembaliSml(cust, act)
+                            }
+                        }
+                        else -> true
                     }
                 }
                 BerandaListFilterType.SEGMEN -> request.customers.filter { cust ->
@@ -428,7 +535,7 @@ fun BerandaFilteredCustomerListPage(
 
     val listState = rememberLazyListState()
     val paginationResetKey = Triple(
-        "${request.filterType}_${request.filterValue}_${request.scopeLabel}_${pipelineSegmenFilter.key}",
+        "${request.filterType}_${request.filterValue}_${request.scopeLabel}_${pipelineSegmenFilter.key}_${smlStatusFilter.key}_${nplStatusFilter.key}",
         searchQuery.trim(),
         sortOption
     )
@@ -720,67 +827,7 @@ fun BerandaFilteredCustomerListPage(
                     }
                 }
 
-                if (isPipeline) {
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        PipelineSegmenFilter.entries.forEach { segFilter ->
-                            val selected = pipelineSegmenFilter == segFilter
-                            val isKuning = segFilter == PipelineSegmenFilter.KUPEDES_KUNING
-                            val isLupusChip = segFilter == PipelineSegmenFilter.LUPUS
-                            val chipBg = when {
-                                selected && isKuning -> Color(0xFFD97706)
-                                selected && isLupusChip -> Color(0xFF0369A1)
-                                selected -> Color(0xFF065F46)
-                                isKuning -> Color(0xFFFFFBEB)
-                                isLupusChip -> Color(0xFFF0F9FF)
-                                else -> Color(0xFFECFDF5)
-                            }
-                            val chipBorder = when {
-                                selected && isKuning -> Color(0xFFD97706)
-                                selected && isLupusChip -> Color(0xFF0369A1)
-                                selected -> Color(0xFF065F46)
-                                isKuning -> Color(0xFFFCD34D)
-                                isLupusChip -> Color(0xFFBAE6FD)
-                                else -> Color(0xFFA7F3D0)
-                            }
-                            val chipTextColor = when {
-                                selected -> Color.White
-                                isKuning -> Color(0xFFB45309)
-                                isLupusChip -> Color(0xFF0369A1)
-                                else -> Color(0xFF047857)
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .clickable { pipelineSegmenFilter = segFilter }
-                                    .testTag("beranda_pipeline_segmen_${segFilter.key}"),
-                                shape = RoundedCornerShape(999.dp),
-                                color = chipBg,
-                                border = BorderStroke(1.dp, chipBorder)
-                            ) {
-                                Text(
-                                    text = segFilter.label,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = chipTextColor,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Sort Chips Row
+                // Single unified Filter & Sort Dropdown Button (never scrolls horizontally)
                 val visibleSortOptions = remember(isPipeline, showSaldoInfo) {
                     when {
                         isPipeline -> listOf(
@@ -801,35 +848,263 @@ fun BerandaFilteredCustomerListPage(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    visibleSortOptions.forEach { option ->
-                        val selected = sortOption == option
-                        Surface(
+                var filterMenuExpanded by remember(request.filterType, request.filterValue, request.scopeLabel) {
+                    mutableStateOf(false)
+                }
+                val hasActiveSubFilter = (isPipeline && pipelineSegmenFilter != PipelineSegmenFilter.SEMUA) ||
+                    (isKualitasSml && smlStatusFilter != SmlStatusFilter.SEMUA) ||
+                    (isKualitasNpl && nplStatusFilter != NplStatusFilter.SEMUA)
+                val dropdownLabel = when {
+                    isPipeline -> "Segmen: ${pipelineSegmenFilter.label}  •  ${sortOption.label}"
+                    isKualitasSml -> "Status: ${smlStatusFilter.label}  •  ${sortOption.label}"
+                    isKualitasNpl -> "Status: ${nplStatusFilter.label}  •  ${sortOption.label}"
+                    else -> "Urutkan: ${sortOption.label}"
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        onClick = { filterMenuExpanded = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("beranda_list_page_filter_dropdown"),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (hasActiveSubFilter) badgeBgColor else Color.White,
+                        border = BorderStroke(
+                            width = if (filterMenuExpanded || hasActiveSubFilter) 1.2.dp else 1.dp,
+                            color = if (filterMenuExpanded || hasActiveSubFilter) accentColor else Color(0xFFCBD5E1)
+                        )
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { sortOption = option }
-                                .testTag("beranda_list_page_sort_${option.key}"),
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) accentColor else Color.White,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) accentColor else Color(0xFFE2E8F0)
-                            )
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = option.label,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (selected) Color.White else Color(0xFF475569),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Filter dan urutkan",
+                                tint = accentColor,
+                                modifier = Modifier.size(16.dp)
                             )
+                            Text(
+                                text = dropdownLabel,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hasActiveSubFilter) accentColor else Color(0xFF1E293B),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (filterMenuExpanded) {
+                                    Icons.Default.KeyboardArrowUp
+                                } else {
+                                    Icons.Default.KeyboardArrowDown
+                                },
+                                contentDescription = null,
+                                tint = if (hasActiveSubFilter) accentColor else Color(0xFF64748B),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+
+                    // Anchor DropdownMenu to bottom-right so popup list opens on the right side
+                    Box(modifier = Modifier.align(Alignment.BottomEnd)) {
+                        DropdownMenu(
+                            expanded = filterMenuExpanded,
+                            onDismissRequest = { filterMenuExpanded = false },
+                            containerColor = Color.White,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.widthIn(min = 230.dp)
+                        ) {
+                            if (isPipeline) {
+                                Text(
+                                    text = "FILTER SEGMEN",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF64748B),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                                PipelineSegmenFilter.entries.forEach { segFilter ->
+                                    val selected = pipelineSegmenFilter == segFilter
+                                    val dotColor = when (segFilter) {
+                                        PipelineSegmenFilter.KUPEDES_KUNING -> Color(0xFFD97706)
+                                        PipelineSegmenFilter.LUPUS -> Color(0xFF0369A1)
+                                        else -> Color(0xFF047857)
+                                    }
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("beranda_pipeline_segmen_${segFilter.key}"),
+                                        text = {
+                                            Text(
+                                                text = segFilter.label,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) dotColor else Color(0xFF1E293B)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .background(dotColor, CircleShape)
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Terpilih",
+                                                    tint = dotColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            pipelineSegmenFilter = segFilter
+                                            filterMenuExpanded = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = Color(0xFFE2E8F0)
+                                )
+                            } else if (isKualitasSml) {
+                                Text(
+                                    text = "FILTER STATUS SML",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF64748B),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                                SmlStatusFilter.entries.forEach { stFilter ->
+                                    val selected = smlStatusFilter == stFilter
+                                    val dotColor = Color(stFilter.dotColorHex)
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("beranda_sml_status_${stFilter.key}"),
+                                        text = {
+                                            Text(
+                                                text = stFilter.label,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) dotColor else Color(0xFF1E293B)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .background(dotColor, CircleShape)
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Terpilih",
+                                                    tint = dotColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            smlStatusFilter = stFilter
+                                            filterMenuExpanded = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = Color(0xFFE2E8F0)
+                                )
+                            } else if (isKualitasNpl) {
+                                Text(
+                                    text = "FILTER STATUS NPL",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF64748B),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                                NplStatusFilter.entries.forEach { stFilter ->
+                                    val selected = nplStatusFilter == stFilter
+                                    val dotColor = Color(stFilter.dotColorHex)
+                                    DropdownMenuItem(
+                                        modifier = Modifier.testTag("beranda_npl_status_${stFilter.key}"),
+                                        text = {
+                                            Text(
+                                                text = stFilter.label,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) dotColor else Color(0xFF1E293B)
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .background(dotColor, CircleShape)
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Terpilih",
+                                                    tint = dotColor,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            nplStatusFilter = stFilter
+                                            filterMenuExpanded = false
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(vertical = 4.dp),
+                                    color = Color(0xFFE2E8F0)
+                                )
+                            }
+
+                            Text(
+                                text = "URUTKAN",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            visibleSortOptions.forEach { option ->
+                                val selected = sortOption == option
+                                DropdownMenuItem(
+                                    modifier = Modifier.testTag("beranda_list_page_sort_${option.key}"),
+                                    text = {
+                                        Text(
+                                            text = option.label,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) accentColor else Color(0xFF1E293B)
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = "Terpilih",
+                                                tint = accentColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        sortOption = option
+                                        filterMenuExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
