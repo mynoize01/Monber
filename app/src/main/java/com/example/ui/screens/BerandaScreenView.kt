@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -53,6 +54,8 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -517,7 +520,7 @@ fun BerandaScreenView(
         mutableStateOf(if (loggedInPN.isNotBlank()) BerandaScope.KELOLAAN else BerandaScope.UNIT)
     }
     var activeChartTab by remember { mutableStateOf(BerandaChartTab.REALISASI) }
-    var chartPeriodMonths by remember { mutableIntStateOf(6) }
+    val chartPeriodMonths = 12
     var selectedChartMonthIndex by remember { mutableIntStateOf(-1) }
     var showKualitasSheet by remember { mutableStateOf(false) }
     var showSegmenSheet by remember { mutableStateOf(false) }
@@ -754,11 +757,9 @@ fun BerandaScreenView(
             }?.value ?: emptyList()
         }
 
-        val monthCount = chartPeriodMonths.coerceIn(3, 12)
-        (-(monthCount - 1)..0).map { offset ->
-            val totalMonths = endYear * 12 + (endMonth - 1) + offset
-            val yr = totalMonths.floorDiv(12)
-            val mo = (totalMonths % 12 + 12) % 12 + 1
+        // Fixed 12-month calendar range starting from January of the report year
+        (1..12).map { mo ->
+            val yr = endYear
             val snapshot = dashboardMonthlyRealisasi[yr * 100 + mo]
 
             val metrics = if (effectiveScope == BerandaScope.KELOLAAN) {
@@ -830,15 +831,15 @@ fun BerandaScreenView(
         val blnLaluYm = if (summaryBulanLalu.debtors > 0) parseYm(periodDateBulanLalu) else null
 
         val (endYear, endMonth) = dailyYm ?: akhirYm ?: blnLaluYm ?: (fallbackY to fallbackM)
-        val monthCount = chartPeriodMonths.coerceIn(3, 12)
 
-        (-(monthCount - 1)..0).map { offset ->
-            val totalMonths = endYear * 12 + (endMonth - 1) + offset
-            val yr = totalMonths.floorDiv(12)
-            val mo = (totalMonths % 12 + 12) % 12 + 1
+        // Fixed 12-month calendar range starting from January of the report year
+        (1..12).map { mo ->
+            val yr = endYear
             val ym = yr to mo
 
-            val (totalOs, smlData, nplData) = if (effectiveScope == BerandaScope.KELOLAAN) {
+            val (totalOs, smlData, nplData) = if (mo > endMonth) {
+                Triple(0.0, UnitSummaryData(), UnitSummaryData())
+            } else if (effectiveScope == BerandaScope.KELOLAAN) {
                 val mantriDetail = when {
                     dailyYm == ym -> findMantriDetail(mantriSummaryDaily)
                         ?: dashboardMonthlyMantriSummary[mo]?.let { findMantriDetail(it) }
@@ -2029,176 +2030,627 @@ fun BerandaScreenView(
         }
     }
 
+    val isHeroScrolled by remember { derivedStateOf { scrollState.value > 4 } }
+    val chartPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+
+    LaunchedEffect(chartPagerState.currentPage) {
+        activeChartTab = if (chartPagerState.currentPage == 0) {
+            BerandaChartTab.REALISASI
+        } else {
+            BerandaChartTab.TREND_HEALTH
+        }
+    }
+
     Box(
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
     ) {
-        // Lightweight base gradient + async cached wallpaper background for zero-jank frame 1 transition
+        // Upper dark-blue backing matching Pipeline popup gradient so overscroll never flashes white
         Box(
             modifier = Modifier
-                .matchParentSize()
-                .background(Color(0xFFEDF3FC))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(320.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color(0xFF003B8E),
-                                Color(0xFF005EC4),
-                                Color(0xFF0F7EE6)
-                            )
-                        )
-                    )
-            )
-        }
-        bgBitmap?.let { bitmap ->
-            Image(
-                bitmap = bitmap,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
-                modifier = Modifier.matchParentSize()
-            )
-        }
+                .fillMaxWidth()
+                .height(statusBarTopPadding + 100.dp)
+                .background(Color(0xFF003B73))
+        )
 
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // 1. Frozen Transparent Hero Overlay aligned with the dark-blue upper region of bg_beranda
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = statusBarTopPadding, bottom = 10.dp)
-                    .padding(horizontal = 18.dp)
+            // 1. Pinned Compact Blue Gradient Header (matching Pipeline popup colors)
+            Surface(
+                color = Color.Transparent,
+                shadowElevation = if (isHeroScrolled) 4.dp else 0.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // Top Brand & Action Icons Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Image(
-                            painter = painterResource(id = R.drawable.logobaru1),
-                            contentDescription = "Logo MONBER!",
-                            contentScale = ContentScale.FillBounds,
-                            modifier = Modifier
-                                .height(78.dp)
-                                .aspectRatio(80f / 64f, matchHeightConstraintsFirst = true)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF003B73), Color(0xFF004788))
+                            )
                         )
-                    }
-
+                        .padding(top = statusBarTopPadding + 6.dp, bottom = 6.dp)
+                        .padding(start = 18.dp, end = 8.dp)
+                ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.TopEnd) {
-                            IconButton(
-                                onClick = { showNotificationsDialog = true },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("beranda_notification_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Notifications,
-                                    contentDescription = "Notifikasi",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(25.dp)
-                                )
-                            }
-                            if (bellBadgeCount > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(top = 7.dp, end = 6.dp)
-                                        .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
-                                        .background(Color(0xFFEF4444), CircleShape)
-                                        .border(1.5.dp, Color(0xFF005FAF), CircleShape)
-                                        .padding(horizontal = 3.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (bellBadgeCount > 99) "99+" else bellBadgeCount.toString(),
-                                        fontSize = 8.5.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color.White,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-
-                        IconButton(
-                            onClick = onOpenGlobalSearch,
+                        Column(
                             modifier = Modifier
-                                .size(48.dp)
-                                .testTag("beranda_search_button")
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = loggedInPN.isBlank(), onClick = onOpenLogin),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = "Cari Nasabah",
-                                tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                            Text(
+                                text = "Selamat Datang,",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.88f),
+                                lineHeight = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = displayName,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 22.sp
                             )
                         }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                IconButton(
+                                    onClick = { showNotificationsDialog = true },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("beranda_notification_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Notifications,
+                                        contentDescription = "Notifikasi",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(25.dp)
+                                    )
+                                }
+                                if (bellBadgeCount > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(top = 7.dp, end = 6.dp)
+                                            .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                                            .background(Color(0xFFEF4444), CircleShape)
+                                            .border(1.5.dp, Color(0xFF005FAF), CircleShape)
+                                            .padding(horizontal = 3.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (bellBadgeCount > 99) "99+" else bellBadgeCount.toString(),
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            IconButton(
+                                onClick = onOpenGlobalSearch,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("beranda_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = "Cari Nasabah",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                        }
                     }
-                }
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Greeting kept on the left so the right-side 3D people artwork in bg_beranda stays clear
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(0.58f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(enabled = loggedInPN.isBlank(), onClick = onOpenLogin)
-                ) {
-                    Text(
-                        text = "Selamat Datang,",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        lineHeight = 22.sp
-                    )
-                    Text(
-                        text = displayName,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 24.sp
-                    )
-                    Spacer(modifier = Modifier.height(5.dp))
-                    Text(
-                        text = "Kelola nasabah, pantau tunggakan\ndengan lebih mudah",
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = Color.White.copy(alpha = 0.90f)
-                    )
                 }
             }
 
-            // Sync progress indicator pinned right below the frozen hero
+            // Sync progress indicator pinned right below the header
             if (isRefreshing) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(2.5.dp),
-                    color = Color(0xFF005FAF),
-                    trackColor = Color(0xFFE0ECFA)
+                    color = Color(0xFF38BDF8),
+                    trackColor = Color(0xFF004788)
                 )
             }
 
-            // 2. Scrollable area from Kelolaan Nasabah button card downward
+            // 2. Scrollable Area: Pipeline-style rounded blue gradient chart section + White Menu Body
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .background(MaterialTheme.colorScheme.background)
                     .clipToBounds()
                     .verticalScroll(scrollState)
             ) {
+                // Rounded-bottom vertical blue gradient matching Pipeline popup header
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF004788), Color(0xFF005FAF))
+                            ),
+                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                        )
+                        .testTag(
+                            if (chartPagerState.currentPage == 0) "beranda_portfolio_chart_card"
+                            else "beranda_health_line_chart_card"
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 0.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        // Compact Chart Title Row with swipe dots, Kelolaan/Unit toggle & Detail action
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                val isRealisasiPage = chartPagerState.currentPage == 0
+                                Icon(
+                                    imageVector = if (isRealisasiPage) {
+                                        Icons.Default.BarChart
+                                    } else {
+                                        Icons.AutoMirrored.Filled.ShowChart
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isRealisasiPage) Color(0xFFBAE6FD) else Color(0xFFFDE68A),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                AnimatedContent(
+                                    targetState = isRealisasiPage,
+                                    transitionSpec = {
+                                        fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120))
+                                    },
+                                    label = "hero_chart_title"
+                                ) { showReal ->
+                                    Text(
+                                        text = if (showReal) "Realisasi & Netdisburse" else "Rasio SML & NPL",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // Compact inline swipe dots
+                            Row(
+                                modifier = Modifier
+                                    .padding(horizontal = 2.dp)
+                                    .testTag("chart_pager_dots"),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(2) { dotIndex ->
+                                    val isSelected = chartPagerState.currentPage == dotIndex
+                                    val dotWidth by animateDpAsState(
+                                        targetValue = if (isSelected) 14.dp else 5.dp,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        ),
+                                        label = "chart_pager_dot_width"
+                                    )
+                                    if (dotIndex > 0) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .height(5.dp)
+                                            .width(dotWidth)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(
+                                                if (isSelected) Color.White else Color.White.copy(alpha = 0.36f)
+                                            )
+                                    )
+                                }
+                            }
+
+                            if (loggedInPN.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.20f),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            berandaScope = if (berandaScope == BerandaScope.KELOLAAN) {
+                                                BerandaScope.UNIT
+                                            } else {
+                                                BerandaScope.KELOLAAN
+                                            }
+                                            selectedChartMonthIndex = -1
+                                            selectedTrendMonthIndex = -1
+                                        }
+                                        .testTag("beranda_scope_toggle")
+                                ) {
+                                    Text(
+                                        text = effectiveScope.label,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onOpenDashboard)
+                                    .padding(horizontal = 2.dp, vertical = 4.dp)
+                                    .testTag("beranda_lihat_detail"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Detail",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White.copy(alpha = 0.90f)
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Lihat Detail Dashboard",
+                                    tint = Color.White.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+
+                        // Swipeable 2-page 12-month Chart Pager (shifted closer to left edge)
+                        HorizontalPager(
+                            state = chartPagerState,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(start = 2.dp, end = 12.dp),
+                            pageSpacing = 12.dp
+                        ) { page ->
+                            if (page == 0) {
+                                RealisasiBarChartContent(
+                                    points = realisasiPoints,
+                                    selectedPeriodMonths = 12,
+                                    selectedMonthIndex = selectedChartMonthIndex,
+                                    onSelectMonthIndex = { idx ->
+                                        selectedChartMonthIndex = if (selectedChartMonthIndex == idx) -1 else idx
+                                    },
+                                    onOpenMonthCustomers = { pt ->
+                                        onOpenCustomerListPage(
+                                            BerandaCustomerListPageRequest(
+                                                filterType = BerandaListFilterType.REALISASI,
+                                                filterValue = pt.fullLabel,
+                                                scopeLabel = effectiveScope.label,
+                                                customers = pt.customers
+                                            )
+                                        )
+                                    },
+                                    scopeLabel = effectiveScope.label,
+                                    formatter = formatter,
+                                    showSummaryTotals = false,
+                                    compactMode = true
+                                )
+                            } else {
+                                CompactHealthTrendHeroChart(
+                                    points = kolekTrendPoints,
+                                    selectedMonthIndex = selectedTrendMonthIndex,
+                                    onSelectMonthIndex = { idx ->
+                                        selectedTrendMonthIndex = if (selectedTrendMonthIndex == idx) -1 else idx
+                                    },
+                                    scopeLabel = effectiveScope.label,
+                                    formatter = formatter
+                                )
+                            }
+                        }
+
+                        // Report-month info strip below chart (1 row per chart page)
+                        val reportMonthPoint = remember(
+                            realisasiPoints,
+                            periodDateDaily,
+                            periodDateAkhirBulan,
+                            periodDateBulanLalu
+                        ) {
+                            val activeDateRaw = periodDateDaily
+                                .ifBlank { periodDateAkhirBulan.ifBlank { periodDateBulanLalu } }
+                            val parsedYm = DateTenorUtils.parseYearMonthDay(activeDateRaw)
+                            val matched = if (parsedYm != null) {
+                                realisasiPoints.firstOrNull {
+                                    it.yearNumber == parsedYm.first && it.monthNumber == parsedYm.second
+                                }
+                            } else {
+                                null
+                            }
+                            matched ?: realisasiPoints.lastOrNull { it.hasData }
+                        }
+
+                        val reportTrendPoint = remember(
+                            kolekTrendPoints,
+                            periodDateDaily,
+                            periodDateAkhirBulan,
+                            periodDateBulanLalu
+                        ) {
+                            val activeDateRaw = periodDateDaily
+                                .ifBlank { periodDateAkhirBulan.ifBlank { periodDateBulanLalu } }
+                            val parsedYm = DateTenorUtils.parseYearMonthDay(activeDateRaw)
+                            val matched = if (parsedYm != null) {
+                                kolekTrendPoints.firstOrNull {
+                                    it.yearNumber == parsedYm.first && it.monthNumber == parsedYm.second
+                                }
+                            } else {
+                                null
+                            }
+                            matched ?: kolekTrendPoints.lastOrNull { it.hasData }
+                        }
+
+                        AnimatedContent(
+                            targetState = chartPagerState.currentPage == 0,
+                            transitionSpec = {
+                                fadeIn(animationSpec = tween(180)) togetherWith fadeOut(animationSpec = tween(120))
+                            },
+                            label = "beranda_report_month_strip"
+                        ) { showRealisasiInfo ->
+                            if (showRealisasiInfo) {
+                                reportMonthPoint?.let { rpt ->
+                                    val isNetNeg = rpt.netDisburs < -0.5
+                                    val realText = formatFullIdr(rpt.realisasi, formatter)
+                                    val netText = formatSignedFullIdr(rpt.netDisburs, formatter)
+                                    val yrShort = (rpt.yearNumber % 100).toString().padStart(2, '0')
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, top = 6.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .then(
+                                                if (rpt.hasData) {
+                                                    Modifier.clickable {
+                                                        onOpenCustomerListPage(
+                                                            BerandaCustomerListPageRequest(
+                                                                filterType = BerandaListFilterType.REALISASI,
+                                                                filterValue = rpt.fullLabel,
+                                                                scopeLabel = effectiveScope.label,
+                                                                customers = rpt.customers
+                                                            )
+                                                        )
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .testTag("beranda_report_month_info")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "${rpt.shortLabel} '$yrShort",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFE0F2FE),
+                                                maxLines = 1
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(12.dp)
+                                                    .background(Color.White.copy(alpha = 0.22f))
+                                            )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(width = 5.dp, height = 7.dp)
+                                                        .background(
+                                                            Brush.verticalGradient(
+                                                                listOf(Color(0xFFE0F2FE), Color(0xFF60A5FA))
+                                                            ),
+                                                            RoundedCornerShape(topStart = 1.5.dp, topEnd = 1.5.dp)
+                                                        )
+                                                )
+                                                Text(
+                                                    text = "Real",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFFBAE6FD),
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = realText,
+                                                    fontSize = adaptiveOsFontSize(realText, maxSp = 10f, minSp = 7.6f),
+                                                    letterSpacing = (-0.25).sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(12.dp)
+                                                    .background(Color.White.copy(alpha = 0.22f))
+                                            )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(
+                                                            if (isNetNeg) Color(0xFFFB7185) else Color(0xFF34D399),
+                                                            CircleShape
+                                                        )
+                                                )
+                                                Text(
+                                                    text = "Net",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (isNetNeg) Color(0xFFFECDD3) else Color(0xFFA7F3D0),
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = netText,
+                                                    fontSize = adaptiveOsFontSize(netText, maxSp = 10f, minSp = 7.6f),
+                                                    letterSpacing = (-0.25).sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (isNetNeg) Color(0xFFFECDD3) else Color(0xFFA7F3D0),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                reportTrendPoint?.let { tpt ->
+                                    val smlPctText = "${String.format(Locale.US, "%.2f", tpt.smlPct)}%"
+                                    val nplPctText = "${String.format(Locale.US, "%.2f", tpt.nplPct)}%"
+                                    val yrShort = (tpt.yearNumber % 100).toString().padStart(2, '0')
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color.White.copy(alpha = 0.12f),
+                                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.18f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, end = 12.dp, top = 6.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable(onClick = onOpenDashboard)
+                                            .testTag("beranda_report_month_sml_npl_info")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "Laporan ${tpt.shortLabel} '$yrShort",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFFE0F2FE),
+                                                maxLines = 1
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(12.dp)
+                                                    .background(Color.White.copy(alpha = 0.22f))
+                                            )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(Color(0xFFFCD34D), CircleShape)
+                                                )
+                                                Text(
+                                                    text = "SML",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFFFDE68A),
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = if (tpt.hasData) "$smlPctText (${formatter.format(tpt.smlDeb)})" else "-",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(12.dp)
+                                                    .background(Color.White.copy(alpha = 0.22f))
+                                            )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(6.dp)
+                                                        .background(Color(0xFFFB7185), CircleShape)
+                                                )
+                                                Text(
+                                                    text = "NPL",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFFFECDD3),
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = if (tpt.hasData) "$nplPctText (${formatter.format(tpt.nplDeb)})" else "-",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
                 // Offline mini notice banner when applicable
                 AnimatedVisibility(
                     visible = isShowingCachedOfflineData,
@@ -2251,8 +2703,9 @@ fun BerandaScreenView(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
                         .padding(horizontal = 16.dp)
-                        .padding(top = 6.dp, bottom = 20.dp),
+                        .padding(top = 6.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
             // Top Action Card (swapped): Rencana Kunjungan
@@ -2889,136 +3342,6 @@ fun BerandaScreenView(
                 }
             }
 
-            // Unified Portfolio Analytics Section Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = if (activeChartTab == BerandaChartTab.REALISASI) {
-                            Icons.Default.BarChart
-                        } else {
-                            Icons.AutoMirrored.Filled.ShowChart
-                        },
-                        contentDescription = null,
-                        tint = if (activeChartTab == BerandaChartTab.REALISASI) {
-                            Color(0xFF005FAF)
-                        } else {
-                            Color(0xFFE11D48)
-                        },
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Text(
-                        text = if (activeChartTab == BerandaChartTab.REALISASI) {
-                            "Realisasi & Netdisburse"
-                        } else {
-                            "Tren Historis NPL & SML"
-                        },
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF0F172A)
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (loggedInPN.isNotBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFFEBF4FF),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable {
-                                    berandaScope = if (berandaScope == BerandaScope.KELOLAAN) {
-                                        BerandaScope.UNIT
-                                    } else {
-                                        BerandaScope.KELOLAAN
-                                    }
-                                    selectedChartMonthIndex = -1
-                                    selectedTrendMonthIndex = -1
-                                }
-                                .testTag("beranda_scope_toggle")
-                        ) {
-                            Text(
-                                text = effectiveScope.label,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF005FAF),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenDashboard)
-                            .padding(horizontal = 4.dp, vertical = 4.dp)
-                            .testTag("beranda_lihat_detail"),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Lihat Detail",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF005FAF)
-                        )
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = "Lihat Detail Dashboard",
-                            tint = Color(0xFF005FAF),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            // Single Unified Tabbed Chart Card: Realisasi & Netdisburse | SML & NPL
-            UnifiedPortfolioChartCard(
-                activeTab = activeChartTab,
-                onSelectTab = { tab -> activeChartTab = tab },
-                selectedPeriodMonths = chartPeriodMonths,
-                onSelectPeriodMonths = { months ->
-                    chartPeriodMonths = months
-                    selectedChartMonthIndex = -1
-                    selectedTrendMonthIndex = -1
-                },
-                realisasiPoints = realisasiPoints,
-                selectedChartMonthIndex = selectedChartMonthIndex,
-                onSelectChartMonthIndex = { idx ->
-                    selectedChartMonthIndex = if (selectedChartMonthIndex == idx) -1 else idx
-                },
-                onOpenMonthCustomers = { pt ->
-                    onOpenCustomerListPage(
-                        BerandaCustomerListPageRequest(
-                            filterType = BerandaListFilterType.REALISASI,
-                            filterValue = pt.fullLabel,
-                            scopeLabel = effectiveScope.label,
-                            customers = pt.customers
-                        )
-                    )
-                },
-                trendPoints = kolekTrendPoints,
-                selectedTrendMonthIndex = selectedTrendMonthIndex,
-                onSelectTrendMonthIndex = { idx ->
-                    selectedTrendMonthIndex = if (selectedTrendMonthIndex == idx) -1 else idx
-                },
-                activeFocus = trendFocus,
-                onSelectFocus = { target ->
-                    trendFocus = if (trendFocus == target) KolekTrendFocus.ALL else target
-                },
-                scopeLabel = effectiveScope.label,
-                formatter = formatter
-            )
         }
             }
         }
@@ -3316,7 +3639,9 @@ private fun RealisasiBarChartContent(
     onSelectMonthIndex: (Int) -> Unit,
     onOpenMonthCustomers: (MonthlyRealisasiPoint) -> Unit,
     scopeLabel: String,
-    formatter: NumberFormat
+    formatter: NumberFormat,
+    showSummaryTotals: Boolean = true,
+    compactMode: Boolean = false
 ) {
     val totalRealisasi = remember(points) { points.sumOf { it.realisasi } }
     val totalNetDisburs = remember(points) { points.sumOf { it.netDisburs } }
@@ -3398,8 +3723,9 @@ private fun RealisasiBarChartContent(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(if (compactMode) 4.dp else 8.dp)
     ) {
+        if (showSummaryTotals) {
         // Top Metrics: Realisasi (kiri) + Netdisburse (kanan)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -3574,6 +3900,7 @@ private fun RealisasiBarChartContent(
                 }
             }
         }
+        }
 
         // Selected Month Inspection Tooltip (on tap)
         val inspectedPoint = points.getOrNull(selectedMonthIndex)
@@ -3649,7 +3976,7 @@ private fun RealisasiBarChartContent(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp)
+                    .height(if (compactMode) 80.dp else 126.dp)
                     .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
@@ -3663,14 +3990,14 @@ private fun RealisasiBarChartContent(
                 )
             }
         } else {
-            val yAxisWidth = 38.dp
-            val yAxisGap = 4.dp
+            val yAxisWidth = if (compactMode) 32.dp else 38.dp
+            val yAxisGap = if (compactMode) 2.dp else 4.dp
 
             // Combo Bar (Realisasi) + Smooth Curve Line (Netdisburse) with Y-Axis Scale & Dashed Avg Line
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(132.dp),
+                    .height(if (compactMode) 80.dp else 132.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Y-Axis Scale Canvas (aligned pixel-for-pixel with horizontal gridlines & zero baseline)
@@ -3679,8 +4006,8 @@ private fun RealisasiBarChartContent(
                         .width(yAxisWidth)
                         .fillMaxHeight()
                 ) {
-                    val topPad = 18.dp.toPx()
-                    val bottomPad = 8.dp.toPx()
+                    val topPad = if (compactMode) 14.dp.toPx() else 18.dp.toPx()
+                    val bottomPad = if (compactMode) 6.dp.toPx() else 8.dp.toPx()
                     val chartH = (size.height - topPad - bottomPad).coerceAtLeast(16f)
 
                     fun yAt(v: Double): Float {
@@ -3713,7 +4040,7 @@ private fun RealisasiBarChartContent(
                         )
                         val ty = (yAt(tickVal) - measured.size.height * 0.5f)
                             .coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
-                        val tx = (size.width - measured.size.width - 2.dp.toPx()).coerceAtLeast(0f)
+                        val tx = (size.width - measured.size.width - if (compactMode) 1.dp.toPx() else 2.dp.toPx()).coerceAtLeast(0f)
                         drawText(
                             textLayoutResult = measured,
                             topLeft = Offset(tx, ty)
@@ -3731,7 +4058,7 @@ private fun RealisasiBarChartContent(
                         .pointerInput(points) {
                             detectTapGestures { offset ->
                                 if (points.isNotEmpty() && size.width > 0) {
-                                    val padPx = 4.dp.toPx()
+                                    val padPx = if (compactMode) 2.dp.toPx() else 4.dp.toPx()
                                     val plotW = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
                                     val slotW = plotW / points.size.toFloat()
                                     val idx = ((offset.x - padPx) / slotW).toInt().coerceIn(0, points.lastIndex)
@@ -3743,9 +4070,9 @@ private fun RealisasiBarChartContent(
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = size.width
                         val h = size.height
-                        val topPad = 18.dp.toPx()
-                        val bottomPad = 8.dp.toPx()
-                        val leftPad = 4.dp.toPx()
+                        val topPad = if (compactMode) 14.dp.toPx() else 18.dp.toPx()
+                        val bottomPad = if (compactMode) 6.dp.toPx() else 8.dp.toPx()
+                        val leftPad = if (compactMode) 2.dp.toPx() else 4.dp.toPx()
                         val rightPad = 4.dp.toPx()
                         val chartH = (h - topPad - bottomPad).coerceAtLeast(16f)
                         val plotW = (w - leftPad - rightPad).coerceAtLeast(16f)
@@ -4047,12 +4374,12 @@ private fun RealisasiBarChartContent(
                         ) {
                             Text(
                                 text = pt.shortLabel,
-                                fontSize = if (points.size <= 6) 9.5.sp else 8.sp,
+                                fontSize = if (points.size <= 6) 9.5.sp else if (compactMode) 7.5.sp else 8.sp,
                                 fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
                                 color = when {
                                     isActive -> Color.White
-                                    pt.hasData -> Color.White.copy(alpha = 0.80f)
-                                    else -> Color.White.copy(alpha = 0.42f)
+                                    pt.hasData -> Color.White.copy(alpha = 0.82f)
+                                    else -> Color.White.copy(alpha = 0.46f)
                                 },
                                 textAlign = TextAlign.Center,
                                 maxLines = 1
@@ -4062,7 +4389,8 @@ private fun RealisasiBarChartContent(
                 }
             }
 
-            // Compact Legend & Average Info Strip
+            // Compact Legend & Average Info Strip (shown only in full non-compact chart)
+            if (!compactMode) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -4164,6 +4492,7 @@ private fun RealisasiBarChartContent(
                     color = Color.White.copy(alpha = 0.62f),
                     maxLines = 1
                 )
+            }
             }
         }
     }
@@ -6092,6 +6421,338 @@ private data class Quadruple<A, B, C, D>(
     val third: C,
     val fourth: D
 )
+
+@Composable
+private fun CompactHealthTrendHeroChart(
+    points: List<MonthlyKolekTrendPoint>,
+    selectedMonthIndex: Int,
+    onSelectMonthIndex: (Int) -> Unit,
+    scopeLabel: String,
+    formatter: NumberFormat
+) {
+    val smlColor = Color(0xFFFCD34D)
+    val nplColor = Color(0xFFFB7185)
+
+    val validPoints = remember(points) { points.filter { it.hasData } }
+    val activeIdx = if (selectedMonthIndex in points.indices && points[selectedMonthIndex].hasData) {
+        selectedMonthIndex
+    } else {
+        points.indexOfLast { it.hasData }
+    }
+
+    var lineAnimKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(scopeLabel, validPoints.size) {
+        lineAnimKey++
+    }
+    val lineProgress by animateFloatAsState(
+        targetValue = if (lineAnimKey >= 0) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "compact_hero_health_progress"
+    )
+
+    val rawMaxPct = remember(validPoints) {
+        validPoints.maxOfOrNull { maxOf(it.smlPct, it.nplPct) } ?: 0.0
+    }
+    val yMaxPct = remember(rawMaxPct) {
+        val scaled = (rawMaxPct * 1.22).coerceAtLeast(1.0)
+        when {
+            scaled <= 2.0 -> 2.0
+            scaled <= 5.0 -> kotlin.math.ceil(scaled)
+            else -> kotlin.math.ceil(scaled / 2.0) * 2.0
+        }
+    }
+
+    val yAxisWidth = 32.dp
+    val yAxisGap = 2.dp
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Selected Month Inline Detail Tooltip (on tap)
+        val tappedPoint = points.getOrNull(selectedMonthIndex)
+        AnimatedVisibility(
+            visible = tappedPoint != null,
+            enter = expandVertically(
+                expandFrom = Alignment.Top,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            ),
+            exit = shrinkVertically(
+                shrinkTowards = Alignment.Top,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)
+            )
+        ) {
+            tappedPoint?.let { pt ->
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.24f),
+                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.16f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp)
+                ) {
+                    Text(
+                        text = if (pt.hasData) {
+                            "${pt.fullLabel}: SML ${String.format(Locale.US, "%.2f", pt.smlPct)}% (${formatFullIdr(pt.smlOs, formatter)}) • NPL ${String.format(Locale.US, "%.2f", pt.nplPct)}% (${formatFullIdr(pt.nplOs, formatter)})"
+                        } else {
+                            "${pt.fullLabel}: Belum ada data posisi OS tercatat"
+                        },
+                        fontSize = 9.5.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        if (validPoints.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp)
+                    .padding(start = 12.dp)
+                    .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Belum ada data historis SML & NPL untuk periode ini.",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(yAxisWidth)
+                        .fillMaxHeight()
+                        .padding(vertical = 6.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "${String.format(Locale.US, "%.1f", yMaxPct)}%",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "${String.format(Locale.US, "%.1f", yMaxPct * 0.5)}%",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = "0%",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White.copy(alpha = 0.90f),
+                        maxLines = 1
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(yAxisGap))
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .testTag("beranda_health_line_chart_canvas")
+                        .pointerInput(points) {
+                            detectTapGestures { offset ->
+                                if (points.isNotEmpty() && size.width > 0) {
+                                    val padPx = 6.dp.toPx()
+                                    val plotW = (size.width.toFloat() - padPx * 2f).coerceAtLeast(1f)
+                                    val idx = if (points.size == 1) {
+                                        0
+                                    } else {
+                                        val step = plotW / (points.size - 1).toFloat()
+                                        kotlin.math.round((offset.x - padPx) / step).toInt()
+                                            .coerceIn(0, points.lastIndex)
+                                    }
+                                    onSelectMonthIndex(idx)
+                                }
+                            }
+                        }
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val topPad = 10.dp.toPx()
+                        val bottomPad = 6.dp.toPx()
+                        val leftPad = 6.dp.toPx()
+                        val rightPad = 6.dp.toPx()
+                        val chartH = (h - topPad - bottomPad).coerceAtLeast(12f)
+                        val plotW = (w - leftPad - rightPad).coerceAtLeast(12f)
+                        val bottomY = topPad + chartH
+
+                        val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                        for (g in 0..2) {
+                            val gy = topPad + (chartH / 2f) * g
+                            drawLine(
+                                color = Color.White.copy(alpha = if (g == 2) 0.30f else 0.14f),
+                                start = Offset(leftPad, gy),
+                                end = Offset(w - rightPad, gy),
+                                strokeWidth = 0.9.dp.toPx(),
+                                pathEffect = if (g < 2) dashEffect else null
+                            )
+                        }
+
+                        fun xAt(index: Int): Float {
+                            return if (points.size <= 1) {
+                                leftPad + plotW * 0.5f
+                            } else {
+                                leftPad + (index.toFloat() / (points.size - 1).toFloat()) * plotW
+                            }
+                        }
+
+                        fun yAt(pct: Double): Float {
+                            val ratio = (pct / yMaxPct).toFloat().coerceIn(0f, 1f)
+                            return bottomY - (ratio * chartH * lineProgress)
+                        }
+
+                        if (selectedMonthIndex in points.indices) {
+                            val selX = xAt(selectedMonthIndex)
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.45f),
+                                start = Offset(selX, topPad),
+                                end = Offset(selX, bottomY),
+                                strokeWidth = 1.dp.toPx(),
+                                pathEffect = dashEffect
+                            )
+                        }
+
+                        fun drawSeries(
+                            color: Color,
+                            selector: (MonthlyKolekTrendPoint) -> Double
+                        ) {
+                            val coords = points.mapIndexedNotNull { idx, pt ->
+                                if (!pt.hasData) null else idx to Offset(xAt(idx), yAt(selector(pt)))
+                            }
+                            if (coords.isEmpty()) return
+
+                            if (coords.size >= 2) {
+                                val linePath = Path()
+                                val fillPath = Path()
+                                linePath.moveTo(coords[0].second.x, coords[0].second.y)
+                                fillPath.moveTo(coords[0].second.x, bottomY)
+                                fillPath.lineTo(coords[0].second.x, coords[0].second.y)
+                                for (i in 0 until coords.lastIndex) {
+                                    val p1 = coords[i].second
+                                    val p2 = coords[i + 1].second
+                                    val midX = (p1.x + p2.x) * 0.5f
+                                    linePath.cubicTo(midX, p1.y, midX, p2.y, p2.x, p2.y)
+                                    fillPath.cubicTo(midX, p1.y, midX, p2.y, p2.x, p2.y)
+                                }
+                                fillPath.lineTo(coords.last().second.x, bottomY)
+                                fillPath.close()
+
+                                drawPath(
+                                    path = fillPath,
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.02f)),
+                                        startY = topPad,
+                                        endY = bottomY
+                                    )
+                                )
+                                drawPath(
+                                    path = linePath,
+                                    color = Color(0xFF003B73).copy(alpha = 0.50f),
+                                    style = Stroke(width = 3.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                                drawPath(
+                                    path = linePath,
+                                    color = color,
+                                    style = Stroke(width = 2.3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                )
+                            }
+
+                            val dotR = 2.8.dp.toPx()
+                            coords.forEach { (idx, ptOffset) ->
+                                val isNodeActive = idx == activeIdx
+                                val outerR = if (isNodeActive) dotR + 1.8.dp.toPx() else dotR
+                                if (isNodeActive) {
+                                    drawCircle(
+                                        color = color.copy(alpha = 0.26f),
+                                        radius = outerR + 3.dp.toPx(),
+                                        center = ptOffset
+                                    )
+                                }
+                                drawCircle(color = Color(0xFF003B73), radius = outerR + 0.8.dp.toPx(), center = ptOffset)
+                                drawCircle(color = color, radius = outerR, center = ptOffset)
+                                drawCircle(color = Color.White, radius = (outerR * 0.42f).coerceAtLeast(1.2.dp.toPx()), center = ptOffset)
+                            }
+                        }
+
+                        drawSeries(color = smlColor) { it.smlPct }
+                        drawSeries(color = nplColor) { it.nplPct }
+                    }
+                }
+            }
+
+            // Month X-Axis Labels (Jan - Des) aligned flush with plot area
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.width(yAxisWidth + yAxisGap))
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    points.forEachIndexed { idx, pt ->
+                        val isActive = idx == activeIdx
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 24.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isActive && selectedMonthIndex != -1) Color.White.copy(alpha = 0.18f)
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectMonthIndex(idx) }
+                                .testTag("beranda_health_month_label_$idx")
+                        ) {
+                            Text(
+                                text = pt.shortLabel,
+                                fontSize = 7.5.sp,
+                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
+                                color = when {
+                                    isActive -> Color.White
+                                    pt.hasData -> Color.White.copy(alpha = 0.82f)
+                                    else -> Color.White.copy(alpha = 0.46f)
+                                },
+                                textAlign = TextAlign.Center,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
+        }
+    }
+}
 
 @Composable
 private fun PortfolioHealthLineChartContent(

@@ -720,22 +720,14 @@ fun SettingsWaveProfileHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(
+                Image(
+                    painter = painterResource(id = R.drawable.logobaru1),
+                    contentDescription = "Logo MONBER!",
+                    contentScale = ContentScale.Fit,
                     modifier = Modifier
-                        .size(58.dp)
-                        .shadow(elevation = 6.dp, shape = CircleShape)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                        .border(1.5.dp, Color(0xFFE0EEFF), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Person,
-                        contentDescription = "Foto Profil Mantri",
-                        tint = Color(0xFF005FAF),
-                        modifier = Modifier.size(34.dp)
-                    )
-                }
+                        .height(52.dp)
+                        .width(65.dp)
+                )
 
                 Column(
                     modifier = Modifier.weight(1f),
