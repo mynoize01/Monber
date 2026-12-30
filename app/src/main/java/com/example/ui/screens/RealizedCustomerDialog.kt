@@ -14,13 +14,17 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +55,9 @@ fun RealizedCustomersPopupDialog(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filterStatus by remember { mutableStateOf("ALL") } // "ALL", "BARU", "SUPLESI"
+    val context = LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    var isExportingPdf by remember { mutableStateOf(false) }
 
     val newCount = remember(items) { items.count { it.isNasabahBaru } }
     val suplesiCount = remember(items) { items.size - newCount }
@@ -122,13 +129,18 @@ fun RealizedCustomersPopupDialog(
             color = Color(0xFFF3F6FA)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header Bar Full Screen (status bar edge-to-edge)
+                // Header Bar Full Screen (blue gradient with rounded bottom corners matching Dashboard)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF00386B))
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color(0xFF003B73), Color(0xFF004788), Color(0xFF005FAF))
+                            ),
+                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                        )
                         .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                        .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                        .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -147,7 +159,7 @@ fun RealizedCustomersPopupDialog(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(end = 6.dp)
+                            .padding(end = 4.dp)
                     ) {
                         Text(
                             text = "Nasabah Realisasi: ${cleanMantriNameOnly(mantriName)}",
@@ -171,14 +183,82 @@ fun RealizedCustomersPopupDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    IconButton(
+                        onClick = {
+                            if (isExportingPdf) return@IconButton
+                            if (filteredList.isEmpty()) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Tidak ada data untuk diexport",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                                return@IconButton
+                            }
+                            isExportingPdf = true
+                            val statusLabel = when (filterStatus) {
+                                "BARU" -> "Baru"
+                                "SUPLESI" -> "Suplesi"
+                                else -> "Semua"
+                            }
+                            val req = com.example.ui.util.DashboardRealizedPdfRequest(
+                                mantriName = mantriName,
+                                filterStatusLabel = statusLabel,
+                                searchQuery = searchQuery,
+                                items = filteredList
+                            )
+                            exportScope.launch {
+                                val result = com.example.ui.util.DashboardTablePdfExporter.generateRealizedTablePdf(context, req)
+                                isExportingPdf = false
+                                result.onSuccess { pdfFile ->
+                                    val shared = com.example.ui.util.DashboardTablePdfExporter.sharePdf(
+                                        context = context,
+                                        pdfFile = pdfFile,
+                                        title = "Nasabah Realisasi - ${cleanMantriNameOnly(mantriName)}"
+                                    )
+                                    if (!shared) {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Gagal membuka menu bagikan PDF",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }.onFailure { err ->
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Gagal export PDF: ${err.localizedMessage ?: "Error"}",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("realized_table_export_pdf_button")
+                    ) {
+                        if (isExportingPdf) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(19.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = "Export PDF",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                 }
 
-                // Search & Filter Status Chips
+                // Search & Filter Status Chips (outside blue gradient header)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     BasicTextField(

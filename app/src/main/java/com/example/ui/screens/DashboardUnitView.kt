@@ -50,6 +50,7 @@ import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 fun getMonthsBetweenDates(startDateStr: String, endDateStr: String): Int? {
@@ -3573,6 +3574,10 @@ fun CustomerTablePopupDialog(
         }
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    var isExportingPdf by remember { mutableStateOf(false) }
+
     val density = androidx.compose.ui.platform.LocalDensity.current
     val dropdownGapPx = with(density) { 6.dp.roundToPx() }
     val dropdownMarginPx = with(density) { 8.dp.roundToPx() }
@@ -3596,13 +3601,18 @@ fun CustomerTablePopupDialog(
                     .onGloballyPositioned { popupContainerCoords = it }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Header Bar Full Screen (status bar edge-to-edge)
+                    // Header Bar Full Screen (blue gradient with rounded bottom corners matching Dashboard)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFF00386B))
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF003B73), Color(0xFF004788), Color(0xFF005FAF))
+                                ),
+                                shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                            )
                             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                            .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                            .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -3621,7 +3631,7 @@ fun CustomerTablePopupDialog(
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .padding(end = 6.dp)
+                                .padding(end = 4.dp)
                         ) {
                             Text(
                                 text = title,
@@ -3648,14 +3658,81 @@ fun CustomerTablePopupDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        IconButton(
+                            onClick = {
+                                if (isExportingPdf) return@IconButton
+                                if (filteredCustomers.isEmpty()) {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Tidak ada data untuk diexport",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                    return@IconButton
+                                }
+                                isExportingPdf = true
+                                val mantriLabel = if (selectedMantriFilter == "SEMUA") "Semua Mantri" else selectedMantriFilter
+                                val req = com.example.ui.util.DashboardCustomerPdfRequest(
+                                    title = title,
+                                    mantriFilterLabel = mantriLabel,
+                                    searchQuery = searchQuery,
+                                    customers = filteredCustomers,
+                                    dailyDataMap = dailyDataMap,
+                                    collectionReportMap = collectionReportMap,
+                                    showMasukColumn = isActivityTodayPopup
+                                )
+                                exportScope.launch {
+                                    val result = com.example.ui.util.DashboardTablePdfExporter.generateCustomerTablePdf(context, req)
+                                    isExportingPdf = false
+                                    result.onSuccess { pdfFile ->
+                                        val shared = com.example.ui.util.DashboardTablePdfExporter.sharePdf(
+                                            context = context,
+                                            pdfFile = pdfFile,
+                                            title = "$title - $mantriLabel"
+                                        )
+                                        if (!shared) {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "Gagal membuka menu bagikan PDF",
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }.onFailure { err ->
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Gagal export PDF: ${err.localizedMessage ?: "Error"}",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("customer_table_export_pdf_button")
+                        ) {
+                            if (isExportingPdf) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(19.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = "Export PDF",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                     }
 
-                    // Kolom Pencarian Cepat - Ukuran dan desain identik dengan searchbar menu monitoring
+                    // Kolom Pencarian Cepat - berada di luar area gradasi biru
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp)
                     ) {
                         BasicTextField(
                             value = searchQuery,

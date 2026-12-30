@@ -12,4 +12,7 @@
     <cache-path
         name="loan_simulations"
         path="loan_simulations/" />
+    <cache-path
+        name="dashboard_exports"
+        path="dashboard_exports/" />
 </paths>

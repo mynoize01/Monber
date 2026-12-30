@@ -20,9 +20,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -62,7 +66,7 @@ fun SpLetterDialog(
             val days = when (spType) {
                 SpType.SP1 -> 13
                 SpType.SP2 -> 7
-                SpType.SP3 -> 3
+                SpType.SP3 -> 10
                 SpType.PANGGILAN -> 3
             }
             add(Calendar.DAY_OF_MONTH, days)
@@ -72,6 +76,31 @@ fun SpLetterDialog(
 
     val coroutineScope = rememberCoroutineScope()
     var isGeneratingWaPdf by remember { mutableStateOf(false) }
+    val isSp2 = spType == SpType.SP2
+    val isSp3 = spType == SpType.SP3
+    val isSp2Or3 = isSp2 || isSp3
+    var sp1Number by remember(spType) { mutableStateOf("") }
+    var sp1Date by remember(spType) { mutableStateOf("") }
+    var sp2Number by remember(spType) { mutableStateOf("") }
+    var sp2Date by remember(spType) { mutableStateOf("") }
+    val posisiDateStr = remember(currentDate) {
+        val cal = Calendar.getInstance().apply { time = currentDate }
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val monthStr = SimpleDateFormat("MMMM", idLocale).format(currentDate)
+        val year = cal.get(Calendar.YEAR)
+        "$day $monthStr tahun $year"
+    }
+    val rekPrefix = remember(customer.noRekening, customer.cif) {
+        val r = if (customer.noRekening.isNotBlank()) customer.noRekening else customer.cif
+        if (r.length >= 4) r.take(4) else "3289"
+    }
+    val currentYear = remember(currentDate) {
+        Calendar.getInstance().apply { time = currentDate }.get(Calendar.YEAR)
+    }
+    val resolvedSp1No = sp1Number.trim().ifBlank { "..../SP1/$rekPrefix/..../$currentYear" }
+    val resolvedSp1Date = sp1Date.trim().ifBlank { "..../..../$currentYear" }
+    val resolvedSp2No = sp2Number.trim().ifBlank { "..../SP2/$rekPrefix/..../$currentYear" }
+    val resolvedSp2Date = sp2Date.trim().ifBlank { "..../..../$currentYear" }
 
     // Extract debtor phone number if available in extraColumns
     val phone = remember(customer.extraColumns) {
@@ -151,12 +180,71 @@ fun SpLetterDialog(
                             )
                         }
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Tutup", tint = Color.Gray)
                     }
                 }
 
-                HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = Color(0xFFE2E8F0))
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = Color(0xFFE2E8F0))
+
+                // Optional SP1 / SP2 reference inputs for SP2 & SP3
+                if (isSp2Or3) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = sp1Number,
+                                onValueChange = { sp1Number = it },
+                                label = { Text("No. SP1 (opsional)", fontSize = 10.sp) },
+                                placeholder = { Text("0299/SP1/$rekPrefix/...", fontSize = 10.sp) },
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                modifier = Modifier.weight(1.3f)
+                            )
+                            OutlinedTextField(
+                                value = sp1Date,
+                                onValueChange = { sp1Date = it },
+                                label = { Text("Tgl SP1", fontSize = 10.sp) },
+                                placeholder = { Text("08/10/$currentYear", fontSize = 10.sp) },
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                modifier = Modifier.weight(0.9f)
+                            )
+                        }
+                        if (isSp3) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = sp2Number,
+                                    onValueChange = { sp2Number = it },
+                                    label = { Text("No. SP2 (opsional)", fontSize = 10.sp) },
+                                    placeholder = { Text("0338/SP2/$rekPrefix/...", fontSize = 10.sp) },
+                                    singleLine = true,
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                    modifier = Modifier.weight(1.3f)
+                                )
+                                OutlinedTextField(
+                                    value = sp2Date,
+                                    onValueChange = { sp2Date = it },
+                                    label = { Text("Tgl SP2", fontSize = 10.sp) },
+                                    placeholder = { Text("29/12/$currentYear", fontSize = 10.sp) },
+                                    singleLine = true,
+                                    textStyle = LocalTextStyle.current.copy(fontSize = 11.sp),
+                                    modifier = Modifier.weight(0.9f)
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // Scrollable Paper Preview
                 Box(
@@ -232,22 +320,81 @@ fun SpLetterDialog(
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Surat Pengakuan Hutang Nomor $rek/${rek.take(4)}/21",
-                            fontSize = 9.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.Black
-                        )
-                        HorizontalDivider(thickness = 1.dp, color = Color.Black, modifier = Modifier.padding(vertical = 4.dp))
+                        if (isSp2) {
+                            Text(
+                                text = "1. Surat Pengakuan Hutang Nomor $rek/$rekPrefix/${currentYear.toString().takeLast(2)}",
+                                fontSize = 8.5.sp,
+                                color = Color.Black
+                            )
+                            Text(
+                                text = "2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date",
+                                fontSize = 8.5.sp,
+                                color = Color.Black
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Menunjuk Surat Pengakuan Hutang dan Surat Peringatan Pertama tersebut di atas, kami sampaikan bahwa sampai dengan saat ini Saudara masih belum menyelesaikan kewajiban di BRI. Dengan ini kami sampaikan kewajiban kredit Saudara posisi tanggal $posisiDateStr adalah sebagai berikut:",
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black,
+                                textAlign = TextAlign.Justify
+                            )
+                        } else if (isSp3) {
+                            Text(
+                                text = "1. Surat Pengakuan Hutang Nomor $rek/$rekPrefix/${currentYear.toString().takeLast(2)}",
+                                fontSize = 8.5.sp,
+                                color = Color.Black
+                            )
+                            Text(
+                                text = "2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date",
+                                fontSize = 8.5.sp,
+                                color = Color.Black
+                            )
+                            Text(
+                                text = "3. Surat Peringatan Kedua No $resolvedSp2No Tanggal $resolvedSp2Date",
+                                fontSize = 8.5.sp,
+                                color = Color.Black
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Menunjuk Surat Pengakuan Hutang dan Surat-surat Peringatan tersebut di atas, kami sampaikan bahwa sampai dengan saat ini ternyata Saudara tidak memenuhi kewajiban kredit Saudara yang telah menunggak.",
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black,
+                                textAlign = TextAlign.Justify
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = buildAnnotatedString {
+                                    append("Bersama ini kami sampaikan ")
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                        append("\"Peringatan Ketiga\"")
+                                    }
+                                    append(" kepada saudara untuk segera menyelesaikan semua kewajiban yang tertunggak di BRI dimana kewajiban kredit saudara posisi tanggal $posisiDateStr adalah sebagai berikut:")
+                                },
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black,
+                                textAlign = TextAlign.Justify
+                            )
+                        } else {
+                            Text(
+                                text = "Surat Pengakuan Hutang Nomor $rek/${rek.take(4)}/21",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.Black
+                            )
+                            HorizontalDivider(thickness = 1.dp, color = Color.Black, modifier = Modifier.padding(vertical = 4.dp))
 
-                        // Paragraf Pembuka
-                        Text(
-                            text = "Menunjuk Surat Pengakuan Hutang tersebut diatas dengan ini kami sampaikan bahwa berdasarkan catatan administrasi yang ada pada BRI, berikut kami sampaikan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut :",
-                            fontSize = 8.5.sp,
-                            lineHeight = 11.sp,
-                            color = Color.Black,
-                            textAlign = TextAlign.Justify
-                        )
+                            // Paragraf Pembuka
+                            Text(
+                                text = "Menunjuk Surat Pengakuan Hutang tersebut diatas dengan ini kami sampaikan bahwa berdasarkan catatan administrasi yang ada pada BRI, berikut kami sampaikan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut :",
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black,
+                                textAlign = TextAlign.Justify
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
@@ -286,28 +433,65 @@ fun SpLetterDialog(
                                 }
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 3.dp), color = Color(0xFFCBD5E1))
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Total Kewajiban", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
-                                    Text("Rp ${currencyFormat.format(calcTotal.toLong())}", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD32F2F))
+                                    Text("Total Kewajiban", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (isSp2Or3) Color.Black else Color(0xFFD32F2F))
+                                    Text("Rp. ${currencyFormat.format(calcTotal.toLong())}", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = if (isSp2Or3) Color.Black else Color(0xFFD32F2F))
                                 }
                             }
+                        }
+
+                        if (isSp2Or3) {
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "Catatan : Kewajiban tersebut diatas belum termasuk bunga, denda dan biaya lain yang akan timbul kemudian hari",
+                                fontSize = 7.sp,
+                                fontStyle = FontStyle.Italic,
+                                lineHeight = 9.sp,
+                                color = Color.Black
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
                         // Paragraf Peringatan
-                        val warningText = when (spType) {
-                            SpType.SP1 -> "Sehubungan dengan hal tersebut diatas, apabila Saudara tidak memenuhi panggilan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr maka untuk selanjutnya BRI akan melakukan langkah hukum berupa penyelesaian melalui saluran hukum sesuai dengan ketentuan yang berlaku."
-                            SpType.SP2 -> "Sehubungan dengan Surat Peringatan Pertama yang telah kami sampaikan sebelumnya dan Saudara belum menyelesaikan kewajiban tersebut, maka kami sampaikan Surat Peringatan Kedua. Apabila Saudara tidak menyelesaikan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr, maka BRI akan melanjutkan proses penyelesaian sesuai ketentuan hukum yang berlaku."
-                            SpType.SP3 -> "Sehubungan dengan Surat Peringatan sebelumnya dan belum adanya penyelesaian kewajiban kredit Saudara, maka dengan ini kami sampaikan Surat Peringatan Ketiga (Terakhir). Apabila Saudara tidak menyelesaikan kewajiban tersebut selambat - lambatnya tanggal $deadlineDateStr, maka BRI akan segera melakukan tindakan hukum dan penyerahan penagihan/eksekusi agunan."
-                            SpType.PANGGILAN -> "Sehubungan dengan penyelesaian kewajiban kredit Saudara pada BRI, dengan ini kami mengharapkan kehadiran Saudara di Kantor BRI Unit Katapang selambat - lambatnya tanggal $deadlineDateStr pukul 09.00 WIB untuk bermusyawarah mencari solusi penyelesaian kewajiban kredit Saudara."
+                        if (isSp3) {
+                            Text(
+                                text = buildAnnotatedString {
+                                    append("Mengingat sampai saat ini kami belum mendapatkan kepastian penyelesaian / pembayaran kewajiban sebagaimana tercatat diatas, maka diharapkan Saudara untuk ")
+                                    withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
+                                        append("segera")
+                                    }
+                                    append(" menyelesaikan / melunasi kewajiban tunggakan tersebut selambat-lambatnya tanggal $deadlineDateStr")
+                                },
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black,
+                                textAlign = TextAlign.Justify
+                            )
+                        } else {
+                            val warningText = when (spType) {
+                                SpType.SP1 -> "Sehubungan dengan hal tersebut diatas, apabila Saudara tidak memenuhi panggilan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr maka untuk selanjutnya BRI akan melakukan langkah hukum berupa penyelesaian melalui saluran hukum sesuai dengan ketentuan yang berlaku."
+                                SpType.SP2 -> "Sehubungan dengan hal tersebut di atas, maka diharapkan Saudara untuk segera menyelesaikan / melunasi kewajiban tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr"
+                                SpType.SP3 -> ""
+                                SpType.PANGGILAN -> "Sehubungan dengan penyelesaian kewajiban kredit Saudara pada BRI, dengan ini kami mengharapkan kehadiran Saudara di Kantor BRI Unit Katapang selambat - lambatnya tanggal $deadlineDateStr pukul 09.00 WIB untuk bermusyawarah mencari solusi penyelesaian kewajiban kredit Saudara."
+                            }
+                            Text(
+                                text = warningText,
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black,
+                                textAlign = TextAlign.Justify
+                            )
                         }
-                        Text(
-                            text = warningText,
-                            fontSize = 8.5.sp,
-                            lineHeight = 11.sp,
-                            color = Color.Black,
-                            textAlign = TextAlign.Justify
-                        )
+
+                        if (isSp2Or3) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Demikian, atas perhatian dan kerjasamanya Saudara kami sampaikan terima kasih.",
+                                fontSize = 8.5.sp,
+                                lineHeight = 11.sp,
+                                color = Color.Black
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
@@ -322,6 +506,18 @@ fun SpLetterDialog(
                                 Spacer(modifier = Modifier.height(28.dp))
                                 Text("Atep Dani Nugraha", fontSize = 8.5.sp, fontWeight = FontWeight.Bold, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline, color = Color.Black)
                                 Text("Kepala Unit", fontSize = 8.sp, color = Color.Black)
+                            }
+                        }
+
+                        if (isSp2Or3) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Column {
+                                Text("Tindasan :", fontSize = 8.sp, color = Color.Black)
+                                Text("- Arsip", fontSize = 8.sp, color = Color.Black)
+                                Text("- Branch Office", fontSize = 8.sp, color = Color.Black)
+                                if (isSp3) {
+                                    Text("- Regional Office", fontSize = 8.sp, color = Color.Black)
+                                }
                             }
                         }
                     }
@@ -342,14 +538,18 @@ fun SpLetterDialog(
                                 context = context,
                                 customer = customer,
                                 spType = spType,
-                                customDate = currentDate
+                                customDate = currentDate,
+                                sp1Number = sp1Number,
+                                sp1Date = sp1Date,
+                                sp2Number = sp2Number,
+                                sp2Date = sp2Date
                             )
                             val jobName = "${spType.code}_${customer.namaNasabah.replace(' ', '_')}"
                             SuratSpGenerator.printDocument(context, html, jobName)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF005FAF)),
                         shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f).height(42.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)
                     ) {
                         Icon(
@@ -379,7 +579,11 @@ fun SpLetterDialog(
                                         context = context,
                                         customer = customer,
                                         spType = spType,
-                                        customDate = currentDate
+                                        customDate = currentDate,
+                                        sp1Number = sp1Number,
+                                        sp1Date = sp1Date,
+                                        sp2Number = sp2Number,
+                                        sp2Date = sp2Date
                                     )
                                 }
                                 isGeneratingWaPdf = false

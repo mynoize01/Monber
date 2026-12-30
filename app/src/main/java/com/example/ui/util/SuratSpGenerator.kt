@@ -15,8 +15,11 @@ import android.os.Build
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.text.Layout
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.style.StyleSpan
 import android.util.Base64
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -37,7 +40,7 @@ import java.util.Locale
 enum class SpType(val code: String, val title: String, val perihal: String) {
     SP1("SP1", "Surat Peringatan Pertama", "Surat Peringatan Pertama"),
     SP2("SP2", "Surat Peringatan Kedua", "Surat Peringatan Kedua"),
-    SP3("SP3", "Surat Peringatan Ketiga", "Surat Peringatan Ketiga (Terakhir)"),
+    SP3("SP3", "Surat Peringatan Ketiga", "Surat Peringatan Ketiga"),
     PANGGILAN("SPg", "Surat Panggilan", "Surat Panggilan");
 
     companion object {
@@ -117,8 +120,12 @@ object SuratSpGenerator {
         customDate: Date = Date(),
         unitName: String = "KATAPANG",
         branchName: String = "SOREANG",
-        city: String = "Kab Bandung",
-        kaunitName: String = "Atep Dani Nugraha"
+        city: String = "Kab. Bandung",
+        kaunitName: String = "Atep Dani Nugraha",
+        sp1Number: String = "",
+        sp1Date: String = "",
+        sp2Number: String = "",
+        sp2Date: String = ""
     ): String {
         val cal = Calendar.getInstance().apply { time = customDate }
         val day = cal.get(Calendar.DAY_OF_MONTH)
@@ -132,7 +139,7 @@ object SuratSpGenerator {
             val daysToAdd = when (spType) {
                 SpType.SP1 -> 13
                 SpType.SP2 -> 7
-                SpType.SP3 -> 3
+                SpType.SP3 -> 10
                 SpType.PANGGILAN -> 3
             }
             add(Calendar.DAY_OF_MONTH, daysToAdd)
@@ -168,15 +175,24 @@ object SuratSpGenerator {
         val desaStr = customer.desa.ifBlank { "Sukamukti" }
         val alamatStr = customer.alamat.ifBlank { "Kp Pasung Rt 2 Rw 5" }
 
+        val isSp2 = spType == SpType.SP2
+        val isSp3 = spType == SpType.SP3
+        val isSp2Or3 = isSp2 || isSp3
+        val resolvedSp1No = sp1Number.trim().ifBlank { "..../SP1/$rekPrefix/..../$year" }
+        val resolvedSp1Date = sp1Date.trim().ifBlank { "..../..../$year" }
+        val resolvedSp2No = sp2Number.trim().ifBlank { "..../SP2/$rekPrefix/..../$year" }
+        val resolvedSp2Date = sp2Date.trim().ifBlank { "..../..../$year" }
+        val posisiDateStr = "$day $monthStr tahun $year"
+
         val bodyParagraph2 = when (spType) {
             SpType.SP1 -> {
                 "Sehubungan dengan hal tersebut diatas, apabila Saudara tidak memenuhi panggilan tunggakan tersebut selambat - lambatnya tanggal <b>$deadlineDateStr</b> maka untuk selanjutnya BRI akan melakukan langkah hukum berupa penyelesaian melalui saluran hukum sesuai dengan ketentuan yang berlaku."
             }
             SpType.SP2 -> {
-                "Sehubungan dengan Surat Peringatan Pertama yang telah kami sampaikan sebelumnya dan Saudara belum menyelesaikan kewajiban tersebut, maka kami sampaikan Surat Peringatan Kedua. Apabila Saudara tidak menyelesaikan tunggakan tersebut selambat - lambatnya tanggal <b>$deadlineDateStr</b>, maka BRI akan melanjutkan proses penyelesaian sesuai ketentuan hukum yang berlaku."
+                "Sehubungan dengan hal tersebut di atas, maka diharapkan Saudara untuk segera menyelesaikan / melunasi kewajiban tunggakan tersebut selambat - lambatnya tanggal <b>$deadlineDateStr</b>"
             }
             SpType.SP3 -> {
-                "Sehubungan dengan Surat Peringatan sebelumnya dan belum adanya penyelesaian kewajiban kredit Saudara, maka dengan ini kami sampaikan Surat Peringatan Ketiga (Terakhir). Apabila Saudara tidak menyelesaikan kewajiban tersebut selambat - lambatnya tanggal <b>$deadlineDateStr</b>, maka BRI akan segera melakukan tindakan hukum berupa penyerahan penagihan dan eksekusi agunan sesuai ketentuan perundang-undangan yang berlaku."
+                "Mengingat sampai saat ini kami belum mendapatkan kepastian penyelesaian / pembayaran kewajiban sebagaimana tercatat diatas, maka diharapkan Saudara untuk <b>segera</b> menyelesaikan / melunasi kewajiban tunggakan tersebut selambat-lambatnya tanggal $deadlineDateStr"
             }
             SpType.PANGGILAN -> {
                 "Sehubungan dengan penyelesaian kewajiban kredit Saudara pada BRI, dengan ini kami mengharapkan kehadiran Saudara di Kantor BRI Unit $unitName pada hari <b>$deadlineDayName</b>, tanggal <b>$deadlineDateStr</b> pukul 09.00 WIB untuk bermusyawarah mencari solusi penyelesaian kewajiban kredit Saudara."
@@ -336,15 +352,44 @@ object SuratSpGenerator {
         </tr>
     </table>
 
+    ${when {
+        isSp2 -> """
+    <div class="sph-title" style="line-height: 1.5; margin-bottom: 14px;">
+        1. Surat Pengakuan Hutang Nomor $sphNomor<br/>
+        2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date
+    </div>
+
+    <div class="content-p">
+        Menunjuk Surat Pengakuan Hutang dan Surat Peringatan Pertama tersebut di atas, kami sampaikan bahwa sampai dengan saat ini Saudara masih belum menyelesaikan kewajiban di BRI. Dengan ini kami sampaikan kewajiban kredit Saudara posisi tanggal $posisiDateStr adalah sebagai berikut:
+    </div>
+    """
+        isSp3 -> """
+    <div class="sph-title" style="line-height: 1.5; margin-bottom: 14px;">
+        1. Surat Pengakuan Hutang Nomor $sphNomor<br/>
+        2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date<br/>
+        3. Surat Peringatan Kedua No $resolvedSp2No Tanggal $resolvedSp2Date
+    </div>
+
+    <div class="content-p">
+        Menunjuk Surat Pengakuan Hutang dan Surat-surat Peringatan tersebut di atas, kami sampaikan bahwa sampai dengan saat ini ternyata Saudara tidak memenuhi kewajiban kredit Saudara yang telah menunggak.
+    </div>
+
+    <div class="content-p">
+        Bersama ini kami sampaikan <b>"Peringatan Ketiga"</b> kepada saudara untuk segera menyelesaikan semua kewajiban yang tertunggak di BRI dimana kewajiban kredit saudara posisi tanggal $posisiDateStr adalah sebagai berikut:
+    </div>
+    """
+        else -> """
     <div class="sph-title">Surat Pengakuan Hutang Nomor $sphNomor</div>
     <div class="divider"></div>
 
     <div class="content-p">
         Menunjuk Surat Pengakuan Hutang tersebut diatas dengan ini kami sampaikan bahwa berdasarkan catatan administrasi yang ada pada BRI, berikut kami sampaikan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut :
     </div>
+    """
+    }}
 
     <!-- TABEL RINCIAN -->
-    <table class="data-table">
+    <table class="data-table" ${if (isSp2Or3) "style=\"margin-bottom: 4px;\"" else ""}>
         <thead>
             <tr>
                 <th rowspan="2" style="width: 20%;">Nomor Rekening</th>
@@ -371,15 +416,16 @@ object SuratSpGenerator {
         <tbody>
             <tr>
                 <td>$rek</td>
-                <td>$plafondFormatted</td>
-                <td>$osFormatted</td>
-                <td>$tgkPokokFormatted</td>
-                <td>$tgkBungaFormatted</td>
-                <td>$penaltyFormatted</td>
-                <td class="bold">$totalFormatted</td>
+                <td>${if (isSp2Or3) "Rp.<br/>$plafondFormatted" else plafondFormatted}</td>
+                <td>${if (isSp2Or3) "Rp.<br/>$osFormatted" else osFormatted}</td>
+                <td>${if (isSp2Or3) "Rp.<br/>$tgkPokokFormatted" else tgkPokokFormatted}</td>
+                <td>${if (isSp2Or3) "Rp.<br/>$tgkBungaFormatted" else tgkBungaFormatted}</td>
+                <td>${if (isSp2Or3) "Rp.<br/>$penaltyFormatted" else penaltyFormatted}</td>
+                <td class="bold">${if (isSp2Or3) "Rp.<br/>$totalFormatted" else totalFormatted}</td>
             </tr>
         </tbody>
     </table>
+    ${if (isSp2Or3) """<div style="font-size: 7.5pt; font-style: italic; margin: 2px 0 14px 0;">Catatan : Kewajiban tersebut diatas belum termasuk bunga, denda dan biaya lain yang akan timbul kemudian hari</div>""" else ""}
 
     <div class="content-p">
         $bodyParagraph2
@@ -440,7 +486,7 @@ object SuratSpGenerator {
 
     <div class="tindasan">
         Tindasan :<br/>
-        - Arsip
+        - Arsip${if (isSp2Or3) "<br/>\n        - Branch Office" else ""}${if (isSp3) "<br/>\n        - Regional Office" else ""}
     </div>
 </body>
 </html>
@@ -473,7 +519,11 @@ object SuratSpGenerator {
         customDate: Date = Date(),
         unitName: String = "KATAPANG",
         branchName: String = "SOREANG",
-        kaunitName: String = "Atep Dani Nugraha"
+        kaunitName: String = "Atep Dani Nugraha",
+        sp1Number: String = "",
+        sp1Date: String = "",
+        sp2Number: String = "",
+        sp2Date: String = ""
     ): String {
         val cal = Calendar.getInstance().apply { time = customDate }
         val day = cal.get(Calendar.DAY_OF_MONTH)
@@ -487,7 +537,7 @@ object SuratSpGenerator {
             val daysToAdd = when (spType) {
                 SpType.SP1 -> 13
                 SpType.SP2 -> 7
-                SpType.SP3 -> 3
+                SpType.SP3 -> 10
                 SpType.PANGGILAN -> 3
             }
             add(Calendar.DAY_OF_MONTH, daysToAdd)
@@ -513,11 +563,38 @@ object SuratSpGenerator {
         }
         val totalFormatted = formatRupiah(calcTotal)
 
+        val isSp2 = spType == SpType.SP2
+        val isSp3 = spType == SpType.SP3
+        val resolvedSp1No = sp1Number.trim().ifBlank { "..../SP1/$rekPrefix/..../$year" }
+        val resolvedSp1Date = sp1Date.trim().ifBlank { "..../..../$year" }
+        val resolvedSp2No = sp2Number.trim().ifBlank { "..../SP2/$rekPrefix/..../$year" }
+        val resolvedSp2Date = sp2Date.trim().ifBlank { "..../..../$year" }
+        val posisiDateStr = "$day $monthStr tahun $year"
+
         val bodyWarning = when (spType) {
             SpType.SP1 -> "Sehubungan dengan hal tersebut diatas, apabila Saudara tidak menyelesaikan tunggakan tersebut selambat-lambatnya tanggal *$deadlineDateStr*, maka untuk selanjutnya BRI akan melakukan langkah hukum berupa penyelesaian melalui saluran hukum sesuai ketentuan yang berlaku."
-            SpType.SP2 -> "Sehubungan dengan Surat Peringatan Pertama yang telah disampaikan dan belum diselesaikan, maka kami sampaikan Surat Peringatan Kedua. Apabila Saudara tidak menyelesaikan tunggakan selambat-lambatnya tanggal *$deadlineDateStr*, maka BRI akan melanjutkan proses penyelesaian hukum."
-            SpType.SP3 -> "Sehubungan dengan Surat Peringatan sebelumnya dan belum adanya penyelesaian, maka kami sampaikan Surat Peringatan Ketiga (Terakhir). Apabila belum selesai selambat-lambatnya tanggal *$deadlineDateStr*, BRI segera melakukan penagihan dan eksekusi agunan sesuai ketentuan perundang-undangan."
+            SpType.SP2 -> "Sehubungan dengan hal tersebut di atas, maka diharapkan Saudara untuk segera menyelesaikan / melunasi kewajiban tunggakan tersebut selambat - lambatnya tanggal *$deadlineDateStr*"
+            SpType.SP3 -> "Mengingat sampai saat ini kami belum mendapatkan kepastian penyelesaian / pembayaran kewajiban sebagaimana tercatat diatas, maka diharapkan Saudara untuk *segera* menyelesaikan / melunasi kewajiban tunggakan tersebut selambat-lambatnya tanggal $deadlineDateStr"
             SpType.PANGGILAN -> "Kami mengharapkan kehadiran Saudara di Kantor BRI Unit $unitName pada hari *$deadlineDayName*, tanggal *$deadlineDateStr* pukul 09.00 WIB untuk bermusyawarah mencari solusi penyelesaian kewajiban kredit Saudara."
+        }
+
+        val openingSection = when {
+            isSp2 -> """
+1. Surat Pengakuan Hutang Nomor $sphNomor
+2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date
+
+Menunjuk Surat Pengakuan Hutang dan Surat Peringatan Pertama tersebut di atas, kami sampaikan bahwa sampai dengan saat ini Saudara masih belum menyelesaikan kewajiban di BRI. Dengan ini kami sampaikan kewajiban kredit Saudara posisi tanggal $posisiDateStr adalah sebagai berikut:
+            """.trimIndent()
+            isSp3 -> """
+1. Surat Pengakuan Hutang Nomor $sphNomor
+2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date
+3. Surat Peringatan Kedua No $resolvedSp2No Tanggal $resolvedSp2Date
+
+Menunjuk Surat Pengakuan Hutang dan Surat-surat Peringatan tersebut di atas, kami sampaikan bahwa sampai dengan saat ini ternyata Saudara tidak memenuhi kewajiban kredit Saudara yang telah menunggak.
+
+Bersama ini kami sampaikan *"Peringatan Ketiga"* kepada saudara untuk segera menyelesaikan semua kewajiban yang tertunggak di BRI dimana kewajiban kredit saudara posisi tanggal $posisiDateStr adalah sebagai berikut:
+            """.trimIndent()
+            else -> "Menunjuk Surat Pengakuan Hutang Nomor $sphNomor, dengan ini kami sampaikan catatan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut:"
         }
 
         return """
@@ -531,7 +608,7 @@ Kepada Yth.
 Bapak/Ibu *${customer.namaNasabah.uppercase()}*
 Di Tempat
 
-Menunjuk Surat Pengakuan Hutang Nomor $sphNomor, dengan ini kami sampaikan catatan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut:
+$openingSection
 
 • *No. Rekening* : $rek
 • *Plafond* : Rp $plafondFormatted
@@ -562,8 +639,12 @@ Kepala Unit
         customDate: Date = Date(),
         unitName: String = "KATAPANG",
         branchName: String = "SOREANG",
-        city: String = "Kab Bandung",
-        kaunitName: String = "Atep Dani Nugraha"
+        city: String = "Kab. Bandung",
+        kaunitName: String = "Atep Dani Nugraha",
+        sp1Number: String = "",
+        sp1Date: String = "",
+        sp2Number: String = "",
+        sp2Date: String = ""
     ): File? {
         val pdfDocument = PdfDocument()
         return try {
@@ -579,7 +660,7 @@ Kepala Unit
                 val daysToAdd = when (spType) {
                     SpType.SP1 -> 13
                     SpType.SP2 -> 7
-                    SpType.SP3 -> 3
+                    SpType.SP3 -> 10
                     SpType.PANGGILAN -> 3
                 }
                 add(Calendar.DAY_OF_MONTH, daysToAdd)
@@ -609,15 +690,29 @@ Kepala Unit
             val desaStr = customer.desa.ifBlank { "Sukamukti" }
             val alamatStr = customer.alamat.ifBlank { "Kp Pasung Rt 2 Rw 5" }
 
-            val bodyParagraph2 = when (spType) {
+            val isSp2 = spType == SpType.SP2
+            val isSp3 = spType == SpType.SP3
+            val isSp2Or3 = isSp2 || isSp3
+            val resolvedSp1No = sp1Number.trim().ifBlank { "..../SP1/$rekPrefix/..../$year" }
+            val resolvedSp1Date = sp1Date.trim().ifBlank { "..../..../$year" }
+            val resolvedSp2No = sp2Number.trim().ifBlank { "..../SP2/$rekPrefix/..../$year" }
+            val resolvedSp2Date = sp2Date.trim().ifBlank { "..../..../$year" }
+            val posisiDateStr = "$day $monthStr tahun $year"
+
+            val bodyParagraph2: CharSequence = when (spType) {
                 SpType.SP1 -> {
                     "Sehubungan dengan hal tersebut diatas, apabila Saudara tidak memenuhi panggilan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr maka untuk selanjutnya BRI akan melakukan langkah hukum berupa penyelesaian melalui saluran hukum sesuai dengan ketentuan yang berlaku."
                 }
                 SpType.SP2 -> {
-                    "Sehubungan dengan Surat Peringatan Pertama yang telah kami sampaikan sebelumnya dan Saudara belum menyelesaikan kewajiban tersebut, maka kami sampaikan Surat Peringatan Kedua. Apabila Saudara tidak menyelesaikan tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr, maka BRI akan melanjutkan proses penyelesaian sesuai ketentuan hukum yang berlaku."
+                    "Sehubungan dengan hal tersebut di atas, maka diharapkan Saudara untuk segera menyelesaikan / melunasi kewajiban tunggakan tersebut selambat - lambatnya tanggal $deadlineDateStr"
                 }
                 SpType.SP3 -> {
-                    "Sehubungan dengan Surat Peringatan sebelumnya dan belum adanya penyelesaian kewajiban kredit Saudara, maka dengan ini kami sampaikan Surat Peringatan Ketiga (Terakhir). Apabila Saudara tidak menyelesaikan kewajiban tersebut selambat - lambatnya tanggal $deadlineDateStr, maka BRI akan segera melakukan tindakan hukum berupa penyerahan penagihan dan eksekusi agunan sesuai ketentuan perundang-undangan yang berlaku."
+                    val prefix = "Mengingat sampai saat ini kami belum mendapatkan kepastian penyelesaian / pembayaran kewajiban sebagaimana tercatat diatas, maka diharapkan Saudara untuk "
+                    val boldWord = "segera"
+                    val suffix = " menyelesaikan / melunasi kewajiban tunggakan tersebut selambat-lambatnya tanggal $deadlineDateStr"
+                    SpannableStringBuilder(prefix + boldWord + suffix).apply {
+                        setSpan(StyleSpan(Typeface.BOLD), prefix.length, prefix.length + boldWord.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
                 }
                 SpType.PANGGILAN -> {
                     "Sehubungan dengan penyelesaian kewajiban kredit Saudara pada BRI, dengan ini kami mengharapkan kehadiran Saudara di Kantor BRI Unit $unitName pada hari $deadlineDayName, tanggal $deadlineDateStr pukul 09.00 WIB untuk bermusyawarah mencari solusi penyelesaian kewajiban kredit Saudara."
@@ -730,22 +825,68 @@ Kepala Unit
             val rightTotalBottom = recipientY + 5f + nameLayout.height + 2f + addrLayout.height
             y = maxOf(y + 40f, rightTotalBottom) + 18f
 
-            // 3. SPH + DIVIDER
-            val sphPaint = makePaint(10f, bold = true)
-            canvas.drawText("Surat Pengakuan Hutang Nomor $sphNomor", marginLeft, y, sphPaint)
-            y += 7f
-            canvas.drawLine(marginLeft, y, pageWidth - marginRight, y, boldLinePaint)
-            y += 16f
-
-            // 4. PARAGRAF PEMBUKA
+            // 3. SPH / Referensi Surat
             val bodyPaint = makePaint(10f, bold = false)
-            val openingText = "Menunjuk Surat Pengakuan Hutang tersebut diatas dengan ini kami sampaikan bahwa berdasarkan catatan administrasi yang ada pada BRI, berikut kami sampaikan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut :"
-            val openingLayout = buildLayout(openingText, bodyPaint, contentWidth.toInt())
-            canvas.save()
-            canvas.translate(marginLeft, y)
-            openingLayout.draw(canvas)
-            canvas.restore()
-            y += openingLayout.height + 14f
+            if (isSp2) {
+                val refText = "1. Surat Pengakuan Hutang Nomor $sphNomor\n2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date"
+                val refLayout = buildLayout(refText, bodyPaint, contentWidth.toInt())
+                canvas.save()
+                canvas.translate(marginLeft, y)
+                refLayout.draw(canvas)
+                canvas.restore()
+                y += refLayout.height + 16f
+
+                val openingText = "Menunjuk Surat Pengakuan Hutang dan Surat Peringatan Pertama tersebut di atas, kami sampaikan bahwa sampai dengan saat ini Saudara masih belum menyelesaikan kewajiban di BRI. Dengan ini kami sampaikan kewajiban kredit Saudara posisi tanggal $posisiDateStr adalah sebagai berikut:"
+                val openingLayout = buildLayout(openingText, bodyPaint, contentWidth.toInt())
+                canvas.save()
+                canvas.translate(marginLeft, y)
+                openingLayout.draw(canvas)
+                canvas.restore()
+                y += openingLayout.height + 14f
+            } else if (isSp3) {
+                val refText = "1. Surat Pengakuan Hutang Nomor $sphNomor\n2. Surat Peringatan Pertama No $resolvedSp1No Tanggal $resolvedSp1Date\n3. Surat Peringatan Kedua No $resolvedSp2No Tanggal $resolvedSp2Date"
+                val refLayout = buildLayout(refText, bodyPaint, contentWidth.toInt())
+                canvas.save()
+                canvas.translate(marginLeft, y)
+                refLayout.draw(canvas)
+                canvas.restore()
+                y += refLayout.height + 16f
+
+                val opening1 = "Menunjuk Surat Pengakuan Hutang dan Surat-surat Peringatan tersebut di atas, kami sampaikan bahwa sampai dengan saat ini ternyata Saudara tidak memenuhi kewajiban kredit Saudara yang telah menunggak."
+                val opening1Layout = buildLayout(opening1, bodyPaint, contentWidth.toInt())
+                canvas.save()
+                canvas.translate(marginLeft, y)
+                opening1Layout.draw(canvas)
+                canvas.restore()
+                y += opening1Layout.height + 10f
+
+                val p2Prefix = "Bersama ini kami sampaikan "
+                val p2Bold = "\"Peringatan Ketiga\""
+                val p2Suffix = " kepada saudara untuk segera menyelesaikan semua kewajiban yang tertunggak di BRI dimana kewajiban kredit saudara posisi tanggal $posisiDateStr adalah sebagai berikut:"
+                val opening2 = SpannableStringBuilder(p2Prefix + p2Bold + p2Suffix).apply {
+                    setSpan(StyleSpan(Typeface.BOLD), p2Prefix.length, p2Prefix.length + p2Bold.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                val opening2Layout = buildLayout(opening2, bodyPaint, contentWidth.toInt())
+                canvas.save()
+                canvas.translate(marginLeft, y)
+                opening2Layout.draw(canvas)
+                canvas.restore()
+                y += opening2Layout.height + 14f
+            } else {
+                val sphPaint = makePaint(10f, bold = true)
+                canvas.drawText("Surat Pengakuan Hutang Nomor $sphNomor", marginLeft, y, sphPaint)
+                y += 7f
+                canvas.drawLine(marginLeft, y, pageWidth - marginRight, y, boldLinePaint)
+                y += 16f
+
+                val openingText = "Menunjuk Surat Pengakuan Hutang tersebut diatas dengan ini kami sampaikan bahwa berdasarkan catatan administrasi yang ada pada BRI, berikut kami sampaikan kewajiban kredit Saudara posisi tanggal $fullDateStr untuk segera diselesaikan dengan rincian sebagai berikut :"
+                val openingLayout = buildLayout(openingText, bodyPaint, contentWidth.toInt())
+                canvas.save()
+                canvas.translate(marginLeft, y)
+                openingLayout.draw(canvas)
+                canvas.restore()
+                y += openingLayout.height + 14f
+            }
 
             // 5. TABEL RINCIAN (7 kolom matching HTML)
             val colFractions = floatArrayOf(0.20f, 0.13f, 0.13f, 0.13f, 0.13f, 0.11f, 0.17f)
@@ -809,15 +950,28 @@ Kepala Unit
                 drawCenteredInCell(subLabels[i], colXs[i], h1Bottom, colXs[i + 1], headerBottom, thSmallPaint)
             }
 
-            val rowValues = listOf(
-                rek,
-                plafondFormatted,
-                osFormatted,
-                tgkPokokFormatted,
-                tgkBungaFormatted,
-                penaltyFormatted,
-                totalFormatted
-            )
+            val rowValues = if (isSp2Or3) {
+                listOf(
+                    rek,
+                    "Rp.\n$plafondFormatted",
+                    "Rp.\n$osFormatted",
+                    "Rp.\n$tgkPokokFormatted",
+                    "Rp.\n$tgkBungaFormatted",
+                    "Rp.\n$penaltyFormatted",
+                    "Rp.\n$totalFormatted"
+                )
+            } else {
+                listOf(
+                    rek,
+                    plafondFormatted,
+                    osFormatted,
+                    tgkPokokFormatted,
+                    tgkBungaFormatted,
+                    penaltyFormatted,
+                    totalFormatted
+                )
+            }
+            val sp2TotalPaint = makePaint(8f, bold = true, color = Color.BLACK)
             for (i in rowValues.indices) {
                 drawCenteredInCell(
                     rowValues[i],
@@ -825,11 +979,30 @@ Kepala Unit
                     headerBottom,
                     colXs[i + 1],
                     tableBottom,
-                    if (i == rowValues.lastIndex) tdBoldPaint else tdPaint
+                    when {
+                        i == rowValues.lastIndex && isSp2Or3 -> sp2TotalPaint
+                        i == rowValues.lastIndex -> tdBoldPaint
+                        else -> tdPaint
+                    }
                 )
             }
 
-            y = tableBottom + 16f
+            if (isSp2Or3) {
+                val notePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textSize = 7f
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.ITALIC)
+                    color = Color.BLACK
+                }
+                canvas.drawText(
+                    "Catatan : Kewajiban tersebut diatas belum termasuk bunga, denda dan biaya lain yang akan timbul kemudian hari",
+                    marginLeft,
+                    tableBottom + 10f,
+                    notePaint
+                )
+                y = tableBottom + 24f
+            } else {
+                y = tableBottom + 16f
+            }
 
             // 6. PARAGRAF PERINGATAN + PENUTUP
             val warningLayout = buildLayout(bodyParagraph2, bodyPaint, contentWidth.toInt())
@@ -916,9 +1089,15 @@ Kepala Unit
 
             // 8. TINDASAN
             val tindasanPaint = makePaint(8.5f, bold = false)
-            val tindasanY = maxOf(kaunitY + 34f, pageHeight - 62f)
+            val tindasanY = maxOf(kaunitY + 34f, pageHeight - 74f)
             canvas.drawText("Tindasan :", marginLeft, tindasanY, tindasanPaint)
             canvas.drawText("- Arsip", marginLeft, tindasanY + 12f, tindasanPaint)
+            if (isSp2Or3) {
+                canvas.drawText("- Branch Office", marginLeft, tindasanY + 24f, tindasanPaint)
+            }
+            if (isSp3) {
+                canvas.drawText("- Regional Office", marginLeft, tindasanY + 36f, tindasanPaint)
+            }
 
             pdfDocument.finishPage(page)
 
