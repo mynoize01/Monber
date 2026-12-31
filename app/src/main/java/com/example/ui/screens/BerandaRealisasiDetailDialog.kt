@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.graphics.Color as AndroidColor
-import android.graphics.drawable.ColorDrawable
-import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -32,7 +29,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DonutLarge
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
@@ -47,17 +43,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.WindowCompat
 import com.example.data.model.CustomerEntity
 import com.example.data.util.DateTenorUtils
 import com.example.ui.viewmodel.KolekSummaryData
@@ -140,6 +131,19 @@ private val MANTRI_CHART_PALETTE = listOf(
     Color(0xFF64748B)  // Slate
 )
 
+data class BerandaRealisasiDetailRequest(
+    val initialYearMonth: Int,
+    val dashboardMonthlyRealisasi: Map<Int, MonthlyRealisasiSnapshot>,
+    val mantriSummaryAkhirBulan: Map<String, MantriDetailData>,
+    val mantriSummaryDaily: Map<String, MantriDetailData>,
+    val summaryAkhirBulan: UnitSummaryData,
+    val summaryDaily: UnitSummaryData,
+    val kolekSummaryAkhirBulan: KolekSummaryData,
+    val kolekSummaryDaily: KolekSummaryData,
+    val periodDateAkhirBulan: String,
+    val periodDateDaily: String
+)
+
 @Composable
 fun BerandaRealisasiDetailDialog(
     initialYearMonth: Int,
@@ -154,7 +158,8 @@ fun BerandaRealisasiDetailDialog(
     periodDateDaily: String,
     formatter: NumberFormat,
     onOpenMantriRealisasiCustomers: (monthLabel: String, mantriName: String, customers: List<CustomerEntity>) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     var activeTab by remember { mutableStateOf(RealisasiDetailTab.REALISASI_NET) }
     var activeDonutMetric by remember { mutableStateOf(RealisasiDonutMetric.REALISASI) }
@@ -370,53 +375,33 @@ fun BerandaRealisasiDetailDialog(
         formatYearMonthLabel(selectedYearMonth, short = false)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+    Surface(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("beranda_realisasi_detail_dialog"),
+        color = MaterialTheme.colorScheme.background
     ) {
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            dialogWindow?.let { window ->
-                window.setLayout(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.MATCH_PARENT
-                )
-                window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
-                window.setDimAmount(0f)
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = false
-                    isAppearanceLightNavigationBars = true
-                }
-            }
-        }
-
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("beranda_realisasi_detail_dialog"),
-            color = MaterialTheme.colorScheme.background
+        Column(
+            modifier = Modifier.fillMaxSize()
         ) {
+            // Compact rounded-bottom blue gradient header matching Beranda & Dashboard
             Column(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                // Compact rounded-bottom blue gradient header matching Beranda & Dashboard
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color(0xFF003B73), Color(0xFF004788), Color(0xFF005FAF))
-                            ),
-                            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF003B73), Color(0xFF004788), Color(0xFF005FAF))
+                        ),
+                        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                    )
+                    .windowInsetsPadding(
+                        WindowInsets.statusBars.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                         )
-                        .statusBarsPadding()
-                        .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
+                    )
+                    .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
@@ -577,7 +562,6 @@ fun BerandaRealisasiDetailDialog(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -618,7 +602,9 @@ private fun RealisasiNetTabContent(
 
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,
@@ -648,9 +634,9 @@ private fun RealisasiNetTabContent(
                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Top compact strip: YTD Jan s/d bulan laporan
+                    // Top compact section: YTD Jan s/d bulan laporan with Deb at top-right & side-by-side full Realisasi/Netdisburse
                     if (ytdSummary.year > 0) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(
@@ -659,17 +645,20 @@ private fun RealisasiNetTabContent(
                                     )
                                 )
                                 .padding(horizontal = 11.dp, vertical = 7.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Text(
                                         text = "YTD $ytdRangeLabel",
-                                        fontSize = 10.sp,
+                                        fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF1E3A8A),
                                         maxLines = 1
@@ -689,23 +678,90 @@ private fun RealisasiNetTabContent(
                                         }
                                     }
                                 }
-                                Text(
-                                    text = "${formatter.format(ytdSummary.totalDebtors)} Deb • Net ${formatSignedIdrCompact(ytdSummary.totalNetDisburs)}",
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (isYtdNetNeg) Color(0xFF991B1B) else Color(0xFF334155),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.85f),
+                                    border = BorderStroke(0.6.dp, Color(0xFF93C5FD))
+                                ) {
+                                    Text(
+                                        text = "${formatter.format(ytdSummary.totalDebtors)} Deb",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF003B73),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.5.dp)
+                                    )
+                                }
                             }
-                            Text(
-                                text = "Rp ${formatIdrFull(ytdSummary.totalRealisasi, formatter)}",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF003B73),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = "Total Realisasi",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF334155)
+                                    )
+                                    Text(
+                                        text = "Rp ${formatIdrFull(ytdSummary.totalRealisasi, formatter)}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF003B73),
+                                        letterSpacing = (-0.2).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                VerticalDivider(
+                                    modifier = Modifier.padding(horizontal = 8.dp),
+                                    color = Color(0xFF93C5FD),
+                                    thickness = 0.8.dp
+                                )
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = "Netdisburse",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isYtdNetNeg) Color(0xFF991B1B) else Color(0xFF166534)
+                                        )
+                                        Icon(
+                                            imageVector = if (isYtdNetNeg) {
+                                                Icons.AutoMirrored.Filled.TrendingDown
+                                            } else {
+                                                Icons.AutoMirrored.Filled.TrendingUp
+                                            },
+                                            contentDescription = null,
+                                            tint = if (isYtdNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = formatSignedIdrFull(ytdSummary.totalNetDisburs, formatter),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (isYtdNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
+                                        letterSpacing = (-0.2).sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                         HorizontalDivider(color = Color(0xFFBFDBFE), thickness = 0.8.dp)
                     }
@@ -936,121 +992,244 @@ private fun RealisasiNetTabContent(
                             }
                         )
                     } else {
-                        val centerTitle: String
-                        val centerValue: String
-                        val centerSub: String
-                        val centerValueColor: Color
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val centerTitle: String
+                            val centerValue: String
+                            val centerSub: String
+                            val centerValueColor: Color
 
-                        if (selectedRow != null) {
-                            val metricVal = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
-                                selectedRow.realisasi
+                            if (selectedRow != null) {
+                                val metricVal = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
+                                    selectedRow.realisasi
+                                } else {
+                                    selectedRow.netDisburs
+                                }
+                                val pct = if (positiveSum > 0.0 && metricVal > 0.0) {
+                                    (metricVal / positiveSum) * 100.0
+                                } else 0.0
+                                centerTitle = selectedRow.name
+                                centerValue = if (metricVal < -0.5) "Minus" else formatPct(pct)
+                                centerSub = "${selectedRow.debtors} Deb"
+                                centerValueColor = when {
+                                    activeDonutMetric == RealisasiDonutMetric.NET_DISBURS && metricVal < -0.5 -> Color(0xFFDC2626)
+                                    activeDonutMetric == RealisasiDonutMetric.NET_DISBURS -> Color(0xFF166534)
+                                    else -> selectedRow.color
+                                }
                             } else {
-                                selectedRow.netDisburs
+                                val displayedTotal = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
+                                    totalRealisasi
+                                } else {
+                                    totalNetDisburs
+                                }
+                                centerTitle = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
+                                    "Realisasi"
+                                } else {
+                                    "Netdisburse"
+                                }
+                                centerValue = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
+                                    formatIdrCompact(displayedTotal)
+                                } else {
+                                    formatSignedIdrCompact(displayedTotal)
+                                }
+                                centerSub = "${donutSlices.size} Mantri"
+                                centerValueColor = when {
+                                    activeDonutMetric == RealisasiDonutMetric.NET_DISBURS && displayedTotal < -0.5 -> Color(0xFFDC2626)
+                                    activeDonutMetric == RealisasiDonutMetric.NET_DISBURS -> Color(0xFF166534)
+                                    else -> Color(0xFF003B73)
+                                }
                             }
-                            val pct = if (positiveSum > 0.0 && metricVal > 0.0) {
-                                (metricVal / positiveSum) * 100.0
-                            } else 0.0
-                            centerTitle = selectedRow.name
-                            centerValue = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
-                                formatIdrCompact(metricVal)
-                            } else {
-                                formatSignedIdrCompact(metricVal)
-                            }
-                            centerSub = if (metricVal < -0.5) {
-                                "${selectedRow.debtors} Deb • Minus"
-                            } else {
-                                "${String.format(java.util.Locale.forLanguageTag("id-ID"), "%.1f", pct)}% • ${selectedRow.debtors} Deb"
-                            }
-                            centerValueColor = when {
-                                activeDonutMetric == RealisasiDonutMetric.NET_DISBURS && metricVal < -0.5 -> Color(0xFFDC2626)
-                                activeDonutMetric == RealisasiDonutMetric.NET_DISBURS -> Color(0xFF166534)
-                                else -> selectedRow.color
-                            }
-                        } else {
-                            val displayedTotal = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
-                                totalRealisasi
-                            } else {
-                                totalNetDisburs
-                            }
-                            centerTitle = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
-                                "Total Realisasi"
-                            } else {
-                                "Total Netdisburse"
-                            }
-                            centerValue = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
-                                formatIdrCompact(displayedTotal)
-                            } else {
-                                formatSignedIdrCompact(displayedTotal)
-                            }
-                            centerSub = "${donutSlices.size} Mantri • $totalDebtors Deb"
-                            centerValueColor = when {
-                                activeDonutMetric == RealisasiDonutMetric.NET_DISBURS && displayedTotal < -0.5 -> Color(0xFFDC2626)
-                                activeDonutMetric == RealisasiDonutMetric.NET_DISBURS -> Color(0xFF166534)
-                                else -> Color(0xFF003B73)
-                            }
-                        }
 
-                        InteractiveDonutChart(
-                            slices = donutSlices,
-                            selectedKey = selectedMantriKey,
-                            onSelectSlice = onSelectMantriKey,
-                            centerTitle = centerTitle,
-                            centerValue = centerValue,
-                            centerSub = centerSub,
-                            centerValueColor = centerValueColor,
-                            modifier = Modifier.size(190.dp)
-                        )
+                            InteractiveDonutChart(
+                                slices = donutSlices,
+                                selectedKey = selectedMantriKey,
+                                onSelectSlice = onSelectMantriKey,
+                                centerTitle = centerTitle,
+                                centerValue = centerValue,
+                                centerSub = centerSub,
+                                centerValueColor = centerValueColor,
+                                modifier = Modifier.size(138.dp)
+                            )
 
-                        if (selectedRow != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = selectedRow.color.copy(alpha = 0.08f),
-                                border = BorderStroke(1.dp, selectedRow.color.copy(alpha = 0.30f)),
-                                modifier = Modifier.fillMaxWidth()
+                            // Right panel matching SML & NPL format: selected mantri detail OR top-5 mantri names + amounts
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                if (selectedRow != null) {
+                                    val isSelNetNeg = selectedRow.netDisburs < -0.5
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .background(selectedRow.color, CircleShape)
+                                        )
                                         Text(
                                             text = selectedRow.name,
-                                            fontSize = 12.sp,
+                                            fontSize = 11.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = Color(0xFF0F172A),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFF8FAFC))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
                                         Text(
-                                            text = "Real: Rp ${formatIdrFull(selectedRow.realisasi, formatter)}  •  Net: ${formatSignedIdrFull(selectedRow.netDisburs, formatter)}",
-                                            fontSize = 10.sp,
-                                            color = Color(0xFF334155),
+                                            text = "Realisasi",
+                                            fontSize = 8.5.sp,
+                                            color = Color(0xFF64748B)
+                                        )
+                                        Text(
+                                            text = "Rp ${formatIdrFull(selectedRow.realisasi, formatter)}",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF003B73),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Netdisburse",
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isSelNetNeg) Color(0xFF991B1B) else Color(0xFF166534)
+                                        )
+                                        Text(
+                                            text = formatSignedIdrFull(selectedRow.netDisburs, formatter),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    if (selectedRow.customers.isNotEmpty()) {
-                                        TextButton(
-                                            onClick = { onOpenMantriCustomers(selectedRow) },
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                            modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${formatter.format(selectedRow.debtors)} Deb",
+                                            fontSize = 8.8.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF475569)
+                                        )
+                                        if (selectedRow.customers.isNotEmpty()) {
+                                            Surface(
+                                                onClick = { onOpenMantriCustomers(selectedRow) },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFEFF6FF),
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "Nasabah",
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFF005FAF)
+                                                    )
+                                                    Icon(
+                                                        imageVector = Icons.Default.ChevronRight,
+                                                        contentDescription = "Lihat nasabah realisasi",
+                                                        tint = Color(0xFF005FAF),
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = "Ketuk ulang irisan untuk semua mantri",
+                                        fontSize = 8.sp,
+                                        color = Color(0xFF94A3B8),
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Terbesar (ketuk untuk fokus):",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF64748B)
+                                    )
+                                    donutSlices.take(5).forEach { slice ->
+                                        val share = if (positiveSum > 0.0) (slice.value / positiveSum) * 100.0 else 0.0
+                                        val amountText = if (activeDonutMetric == RealisasiDonutMetric.REALISASI) {
+                                            "Rp ${formatIdrFull(slice.value, formatter)}"
+                                        } else {
+                                            formatSignedIdrFull(slice.value, formatter)
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onSelectMantriKey(slice.key) }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp)
                                         ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .background(slice.color, CircleShape)
+                                                )
+                                                Text(
+                                                    text = slice.label,
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFF1E293B),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = "${String.format(java.util.Locale.forLanguageTag("id-ID"), "%.1f", share)}%",
+                                                    fontSize = 8.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = slice.color
+                                                )
+                                            }
                                             Text(
-                                                text = "Nasabah",
-                                                fontSize = 11.sp,
+                                                text = amountText,
+                                                fontSize = 8.8.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF005FAF)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Default.ChevronRight,
-                                                contentDescription = "Lihat nasabah realisasi",
-                                                tint = Color(0xFF005FAF),
-                                                modifier = Modifier.size(15.dp)
+                                                color = if (activeDonutMetric == RealisasiDonutMetric.NET_DISBURS) {
+                                                    Color(0xFF166534)
+                                                } else {
+                                                    Color(0xFF003B73)
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(start = 12.dp)
                                             )
                                         }
+                                    }
+                                    if (donutSlices.size > 5) {
+                                        Text(
+                                            text = "+${donutSlices.size - 5} mantri lain di bawah",
+                                            fontSize = 8.5.sp,
+                                            color = Color(0xFF94A3B8),
+                                            modifier = Modifier.padding(start = 4.dp)
+                                        )
                                     }
                                 }
                             }
@@ -1316,7 +1495,9 @@ private fun SmlNplComparisonTabContent(
 
     val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         contentPadding = PaddingValues(
             start = 12.dp,
             end = 12.dp,

@@ -58,6 +58,7 @@ fun SettingsScreenView(
     onOpenAnalytics: () -> Unit = { viewModel.setBottomNav("DASHBOARD") },
     onOpenInputLinks: () -> Unit = {},
     onOpenLoanCalculator: () -> Unit = {},
+    onOpenKeringananBunga: () -> Unit = {},
     onOpenSettingsMenu: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -739,6 +740,53 @@ fun SettingsScreenView(
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // 5b. Pengajuan Keringanan Bunga (Halaman Baru)
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .testTag("keringanan_bunga_toggle")
+                            .clickable { onOpenKeringananBunga() },
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.Transparent
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = "Pengajuan Keringanan Bunga",
+                                tint = Color(0xFF005FAF),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pengajuan Keringanan Bunga",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF1E293B)
+                                )
+                                Text(
+                                    text = "Form data permohonan nasabah Intra & Ekstra",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Buka Halaman Pengajuan Keringanan Bunga",
+                                tint = Color(0xFF64748B)
+                            )
                         }
                     }
 

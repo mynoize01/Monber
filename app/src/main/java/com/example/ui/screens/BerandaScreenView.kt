@@ -440,6 +440,7 @@ fun BerandaScreenView(
     onOpenUpdateDialog: () -> Unit,
     onOpenCustomerListPage: (BerandaCustomerListPageRequest) -> Unit,
     onOpenCustomerDetail: (CustomerEntity) -> Unit,
+    onOpenRealisasiDetail: (BerandaRealisasiDetailRequest) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -534,7 +535,6 @@ fun BerandaScreenView(
     var selectedTrendMonthIndex by remember { mutableIntStateOf(-1) }
     var trendFocus by remember { mutableStateOf(KolekTrendFocus.ALL) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
-    var showRealisasiDetailDialog by remember { mutableStateOf(false) }
 
     // Helper to look up Mantri stats cleanly inside MantriDetailData map
     fun findMantriDetail(map: Map<String, MantriDetailData>): MantriDetailData? {
@@ -2315,7 +2315,37 @@ fun BerandaScreenView(
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         if (chartPagerState.currentPage == 0) {
-                                            showRealisasiDetailDialog = true
+                                            val activeDateRaw = periodDateDaily
+                                                .ifBlank { periodDateAkhirBulan.ifBlank { periodDateBulanLalu } }
+                                            val parsedReportYm = DateTenorUtils.parseYearMonthDay(activeDateRaw)
+                                            val initialYm = when {
+                                                selectedChartMonthIndex in realisasiPoints.indices -> {
+                                                    val pt = realisasiPoints[selectedChartMonthIndex]
+                                                    pt.yearNumber * 100 + pt.monthNumber
+                                                }
+                                                parsedReportYm != null && dashboardMonthlyRealisasi.containsKey(parsedReportYm.first * 100 + parsedReportYm.second) -> {
+                                                    parsedReportYm.first * 100 + parsedReportYm.second
+                                                }
+                                                else -> {
+                                                    val lastPt = realisasiPoints.lastOrNull { it.hasData }
+                                                    if (lastPt != null) lastPt.yearNumber * 100 + lastPt.monthNumber
+                                                    else dashboardMonthlyRealisasi.keys.maxOrNull() ?: 0
+                                                }
+                                            }
+                                            onOpenRealisasiDetail(
+                                                BerandaRealisasiDetailRequest(
+                                                    initialYearMonth = initialYm,
+                                                    dashboardMonthlyRealisasi = dashboardMonthlyRealisasi,
+                                                    mantriSummaryAkhirBulan = mantriSummaryAkhirBulan,
+                                                    mantriSummaryDaily = mantriSummaryDaily,
+                                                    summaryAkhirBulan = summaryAkhirBulan,
+                                                    summaryDaily = summaryDaily,
+                                                    kolekSummaryAkhirBulan = kolekSummaryAkhirBulan,
+                                                    kolekSummaryDaily = kolekSummaryDaily,
+                                                    periodDateAkhirBulan = periodDateAkhirBulan,
+                                                    periodDateDaily = periodDateDaily
+                                                )
+                                            )
                                         } else {
                                             onOpenDashboard()
                                         }
@@ -3467,51 +3497,6 @@ fun BerandaScreenView(
                 )
             },
             onDismiss = { showSegmenSheet = false }
-        )
-    }
-
-    if (showRealisasiDetailDialog) {
-        val activeDateRaw = periodDateDaily
-            .ifBlank { periodDateAkhirBulan.ifBlank { periodDateBulanLalu } }
-        val parsedReportYm = DateTenorUtils.parseYearMonthDay(activeDateRaw)
-        val initialYm = when {
-            selectedChartMonthIndex in realisasiPoints.indices -> {
-                val pt = realisasiPoints[selectedChartMonthIndex]
-                pt.yearNumber * 100 + pt.monthNumber
-            }
-            parsedReportYm != null && dashboardMonthlyRealisasi.containsKey(parsedReportYm.first * 100 + parsedReportYm.second) -> {
-                parsedReportYm.first * 100 + parsedReportYm.second
-            }
-            else -> {
-                val lastPt = realisasiPoints.lastOrNull { it.hasData }
-                if (lastPt != null) lastPt.yearNumber * 100 + lastPt.monthNumber
-                else dashboardMonthlyRealisasi.keys.maxOrNull() ?: 0
-            }
-        }
-        BerandaRealisasiDetailDialog(
-            initialYearMonth = initialYm,
-            dashboardMonthlyRealisasi = dashboardMonthlyRealisasi,
-            mantriSummaryAkhirBulan = mantriSummaryAkhirBulan,
-            mantriSummaryDaily = mantriSummaryDaily,
-            summaryAkhirBulan = summaryAkhirBulan,
-            summaryDaily = summaryDaily,
-            kolekSummaryAkhirBulan = kolekSummaryAkhirBulan,
-            kolekSummaryDaily = kolekSummaryDaily,
-            periodDateAkhirBulan = periodDateAkhirBulan,
-            periodDateDaily = periodDateDaily,
-            formatter = formatter,
-            onOpenMantriRealisasiCustomers = { monthLabel, mantriName, customers ->
-                showRealisasiDetailDialog = false
-                onOpenCustomerListPage(
-                    BerandaCustomerListPageRequest(
-                        filterType = BerandaListFilterType.REALISASI,
-                        filterValue = "$monthLabel • $mantriName",
-                        scopeLabel = mantriName,
-                        customers = customers
-                    )
-                )
-            },
-            onDismiss = { showRealisasiDetailDialog = false }
         )
     }
 }

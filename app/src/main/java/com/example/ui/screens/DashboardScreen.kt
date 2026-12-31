@@ -675,9 +675,15 @@ fun DashboardScreen(
     if (activeBerandaListPage != null) {
         displayedBerandaListPage = activeBerandaListPage
     }
+    var activeRealisasiDetailRequest by remember { mutableStateOf<BerandaRealisasiDetailRequest?>(null) }
+    var displayedRealisasiDetailRequest by remember { mutableStateOf<BerandaRealisasiDetailRequest?>(null) }
+    if (activeRealisasiDetailRequest != null) {
+        displayedRealisasiDetailRequest = activeRealisasiDetailRequest
+    }
     var activeDashboardCustomerTable by remember { mutableStateOf<DashboardCustomerTableRequest?>(null) }
     var activeDashboardRealizedTable by remember { mutableStateOf<DashboardRealizedTableRequest?>(null) }
     var showLoanCalculatorPage by remember { mutableStateOf(false) }
+    var showKeringananBungaPage by remember { mutableStateOf(false) }
     var showInputLinksPage by remember { mutableStateOf(false) }
     var showSettingsMenuPage by remember { mutableStateOf(false) }
     val isInitialLocalCacheLoaded by viewModel.isInitialLocalCacheLoaded.collectAsStateWithLifecycle()
@@ -723,7 +729,7 @@ fun DashboardScreen(
         showLoanCalculatorPage = false
     }
     BackHandler(
-        enabled = activeBerandaListPage != null &&
+        enabled = showKeringananBungaPage &&
             !showSettingsMenuPage &&
             !showInputLinksPage &&
             !showLoanCalculatorPage &&
@@ -734,14 +740,47 @@ fun DashboardScreen(
             !showSettingsDialog &&
             !showLoginDialog
     ) {
+        showKeringananBungaPage = false
+    }
+    BackHandler(
+        enabled = activeBerandaListPage != null &&
+            !showSettingsMenuPage &&
+            !showInputLinksPage &&
+            !showLoanCalculatorPage &&
+            !showKeringananBungaPage &&
+            activeDashboardCustomerTable == null &&
+            activeDashboardRealizedTable == null &&
+            !showGlobalSearchPopup &&
+            showDetailDialogForCustomer == null &&
+            !showSettingsDialog &&
+            !showLoginDialog
+    ) {
         activeBerandaListPage = null
+    }
+    BackHandler(
+        enabled = activeRealisasiDetailRequest != null &&
+            activeBerandaListPage == null &&
+            !showSettingsMenuPage &&
+            !showInputLinksPage &&
+            !showLoanCalculatorPage &&
+            !showKeringananBungaPage &&
+            activeDashboardCustomerTable == null &&
+            activeDashboardRealizedTable == null &&
+            !showGlobalSearchPopup &&
+            showDetailDialogForCustomer == null &&
+            !showSettingsDialog &&
+            !showLoginDialog
+    ) {
+        activeRealisasiDetailRequest = null
     }
     BackHandler(
         enabled = selectedBottomNav == "RENCANA" &&
             !showSettingsMenuPage &&
             !showInputLinksPage &&
             !showLoanCalculatorPage &&
+            !showKeringananBungaPage &&
             activeBerandaListPage == null &&
+            activeRealisasiDetailRequest == null &&
             activeDashboardCustomerTable == null &&
             activeDashboardRealizedTable == null &&
             !showGlobalSearchPopup &&
@@ -1148,6 +1187,9 @@ fun DashboardScreen(
                                     onOpenCustomerDetail = { customer ->
                                         showDetailDialogForCustomer = customer
                                     },
+                                    onOpenRealisasiDetail = { request ->
+                                        activeRealisasiDetailRequest = request
+                                    },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
@@ -1159,6 +1201,7 @@ fun DashboardScreen(
                                         viewModel = viewModel,
                                         onOpenAnalytics = { showDetailUnitDialog = true },
                                         onOpenLoanCalculator = { showLoanCalculatorPage = true },
+                                        onOpenKeringananBunga = { showKeringananBungaPage = true },
                                         onOpenInputLinks = { showInputLinksPage = true },
                                         onOpenSettingsMenu = { showSettingsMenuPage = true },
                                         modifier = Modifier.fillMaxSize()
@@ -2516,6 +2559,52 @@ fun DashboardScreen(
     }
 
     androidx.compose.animation.AnimatedVisibility(
+        visible = activeRealisasiDetailRequest != null,
+        enter = slideInVertically(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            initialOffsetY = { fullHeight -> fullHeight / 16 }
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ),
+        exit = slideOutVertically(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            targetOffsetY = { fullHeight -> fullHeight / 16 }
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing)
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(48f)
+    ) {
+        displayedRealisasiDetailRequest?.let { detailReq ->
+            BerandaRealisasiDetailDialog(
+                initialYearMonth = detailReq.initialYearMonth,
+                dashboardMonthlyRealisasi = detailReq.dashboardMonthlyRealisasi,
+                mantriSummaryAkhirBulan = detailReq.mantriSummaryAkhirBulan,
+                mantriSummaryDaily = detailReq.mantriSummaryDaily,
+                summaryAkhirBulan = detailReq.summaryAkhirBulan,
+                summaryDaily = detailReq.summaryDaily,
+                kolekSummaryAkhirBulan = detailReq.kolekSummaryAkhirBulan,
+                kolekSummaryDaily = detailReq.kolekSummaryDaily,
+                periodDateAkhirBulan = detailReq.periodDateAkhirBulan,
+                periodDateDaily = detailReq.periodDateDaily,
+                formatter = formatter,
+                onOpenMantriRealisasiCustomers = { monthLabel, mantriName, customers ->
+                    activeRealisasiDetailRequest = null
+                    activeBerandaListPage = BerandaCustomerListPageRequest(
+                        filterType = BerandaListFilterType.REALISASI,
+                        filterValue = "$monthLabel • $mantriName",
+                        scopeLabel = mantriName,
+                        customers = customers
+                    )
+                },
+                onDismiss = { activeRealisasiDetailRequest = null },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
         visible = activeBerandaListPage != null,
         enter = slideInHorizontally(
             animationSpec = spring(
@@ -2576,6 +2665,38 @@ fun DashboardScreen(
             onBack = { showLoanCalculatorPage = false },
             customers = allCustomers,
             dailyDataMap = dailyDataMap,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+
+    androidx.compose.animation.AnimatedVisibility(
+        visible = showKeringananBungaPage,
+        enter = slideInHorizontally(
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = IntOffset.VisibilityThreshold
+            ),
+            initialOffsetX = { fullWidth -> fullWidth }
+        ) + fadeIn(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+        ),
+        exit = slideOutHorizontally(
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            targetOffsetX = { fullWidth -> fullWidth }
+        ) + fadeOut(
+            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+        ),
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(50f)
+    ) {
+        KeringananBungaPage(
+            onBack = { showKeringananBungaPage = false },
+            customers = allCustomers,
+            dailyDataMap = dailyDataMap,
+            savingsMap = savingsMap,
+            formatter = formatter,
             modifier = Modifier.fillMaxSize()
         )
     }
