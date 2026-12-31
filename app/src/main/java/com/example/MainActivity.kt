@@ -19,6 +19,7 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.CustomerViewModel
 import com.example.update.AppUpdateManager
+import com.example.widget.KelolaanWidgetProvider
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,6 +29,7 @@ class MainActivity : ComponentActivity() {
     )
     WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
     val shouldOpenUpdate = intent?.getBooleanExtra("open_update_dialog", false) == true
+    val openMenuExtra = intent?.getStringExtra(KelolaanWidgetProvider.EXTRA_OPEN_MENU)
     val justUpdated = intent?.getBooleanExtra("just_updated", false) == true
     if (justUpdated) {
       AppUpdateManager.dismissPostUpdateNotification(this)
@@ -38,6 +40,11 @@ class MainActivity : ComponentActivity() {
           modifier = Modifier.fillMaxSize()
         ) {
           val customerViewModel: CustomerViewModel = viewModel()
+          LaunchedEffect(openMenuExtra) {
+            if (!openMenuExtra.isNullOrBlank()) {
+              customerViewModel.setBottomNav(openMenuExtra)
+            }
+          }
           LaunchedEffect(shouldOpenUpdate) {
             if (shouldOpenUpdate) {
               customerViewModel.openUpdateDialog()
@@ -65,11 +72,20 @@ class MainActivity : ComponentActivity() {
     AppUpdateManager.dismissPostUpdateNotification(this)
   }
 
+  override fun onStop() {
+    super.onStop()
+    KelolaanWidgetProvider.notifyDataChanged(this)
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    val vm = ViewModelProvider(this)[CustomerViewModel::class.java]
+    val openMenuExtra = intent.getStringExtra(KelolaanWidgetProvider.EXTRA_OPEN_MENU)
+    if (!openMenuExtra.isNullOrBlank()) {
+      vm.setBottomNav(openMenuExtra)
+    }
     if (intent.getBooleanExtra("open_update_dialog", false)) {
-      val vm = ViewModelProvider(this)[CustomerViewModel::class.java]
       vm.openUpdateDialog()
       vm.checkForUpdates(autoInstallOnFind = false, isAutoBackgroundCheck = false)
     }

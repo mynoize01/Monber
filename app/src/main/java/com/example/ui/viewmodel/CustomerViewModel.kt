@@ -626,6 +626,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         val trimmed = pn.trim()
         sharedPrefs.edit().putString("logged_in_pn", trimmed).apply()
         loggedInPN.value = trimmed
+        com.example.widget.KelolaanWidgetProvider.notifyDataChanged(getApplication())
         viewModelScope.launch(Dispatchers.IO) {
             if (repository.getTotalCustomersCount() == 0 &&
                 (isOfflineModeEnabled.value || repository.isNetworkAvailable(getApplication()))
@@ -638,6 +639,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     fun logoff() {
         sharedPrefs.edit().remove("logged_in_pn").apply()
         loggedInPN.value = ""
+        com.example.widget.KelolaanWidgetProvider.notifyDataChanged(getApplication())
     }
 
     fun saveLink(key: String, url: String) {

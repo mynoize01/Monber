@@ -4,4 +4,6 @@
     <string name="filter_label">Filter Kolek (Dpk123)</string>
     <string name="menu_intrakomp">Intrakomp</string>
     <string name="menu_ekstrakomp">Ekstrakomp</string>
+    <string name="widget_kelolaan_label">Tabel Kelolaan</string>
+    <string name="widget_kelolaan_description">Tabel nasabah Kelolaan (Nama, OS, Desa, Alamat)</string>
 </resources>

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.graphics.Color as AndroidColor
+import android.graphics.drawable.ColorDrawable
+import android.view.WindowManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -44,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.data.model.CustomerEntity
 import com.example.data.util.DateTenorUtils
 import com.example.ui.viewmodel.KolekSummaryData
@@ -371,6 +377,23 @@ fun BerandaRealisasiDetailDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { window ->
+                window.setLayout(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT
+                )
+                window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
+                window.setDimAmount(0f)
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = false
+                    isAppearanceLightNavigationBars = true
+                }
+            }
+        }
+
         Surface(
             modifier = Modifier
                 .fillMaxSize()
@@ -378,11 +401,9 @@ fun BerandaRealisasiDetailDialog(
             color = MaterialTheme.colorScheme.background
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .navigationBarsPadding()
+                modifier = Modifier.fillMaxSize()
             ) {
-                // Rounded-bottom blue gradient header matching Beranda & Dashboard
+                // Compact rounded-bottom blue gradient header matching Beranda & Dashboard
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -390,11 +411,11 @@ fun BerandaRealisasiDetailDialog(
                             Brush.verticalGradient(
                                 colors = listOf(Color(0xFF003B73), Color(0xFF004788), Color(0xFF005FAF))
                             ),
-                            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
                         )
                         .statusBarsPadding()
-                        .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -595,121 +616,175 @@ private fun RealisasiNetTabContent(
         selectedMantriKey?.let { key -> rows.firstOrNull { it.key == key } }
     }
 
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = 10.dp,
+            bottom = navBottomPadding + 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Year-to-date Realisasi (Januari s/d bulan laporan)
-        if (ytdSummary.year > 0) {
-            item(key = "ytd_realisasi_card") {
-                val endMonthName = formatMonthNameOnly(ytdSummary.endMonth)
-                val rangeLabel = if (ytdSummary.endMonth <= 1) {
-                    "Januari ${ytdSummary.year}"
-                } else {
-                    "Januari – $endMonthName ${ytdSummary.year}"
-                }
-                val isYtdNetNeg = ytdSummary.totalNetDisburs < -0.5
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("realisasi_detail_ytd_card"),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-                    border = BorderStroke(1.dp, Color(0xFFBFDBFE))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(Color(0xFFEFF6FF), Color(0xFFDBEAFE))
-                                )
-                            )
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+        // Unified Compact Summary Card: YTD (Jan - Bulan Laporan) + Bulan Terpilih (Realisasi & Net)
+        item(key = "unified_realisasi_summary") {
+            val endMonthName = formatMonthShortName(ytdSummary.endMonth)
+            val ytdRangeLabel = if (ytdSummary.endMonth <= 1) {
+                "Jan ${ytdSummary.year}"
+            } else {
+                "Jan–$endMonthName ${ytdSummary.year}"
+            }
+            val isYtdNetNeg = ytdSummary.totalNetDisburs < -0.5
+            val isMonthNetNeg = totalNetDisburs < -0.5
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("realisasi_detail_ytd_card"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(0.8.dp, Color(0xFFBFDBFE)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Top compact strip: YTD Jan s/d bulan laporan
+                    if (ytdSummary.year > 0) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(Color(0xFFEFF6FF), Color(0xFFDBEAFE))
+                                    )
+                                )
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color(0xFF005FAF).copy(alpha = 0.14f),
-                                    modifier = Modifier.size(28.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Default.CalendarMonth,
-                                            contentDescription = null,
-                                            tint = Color(0xFF005FAF),
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                                    Text(
+                                        text = "YTD $ytdRangeLabel",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1E3A8A),
+                                        maxLines = 1
+                                    )
+                                    if (ytdSummary.monthsWithData > 0) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = Color(0xFF005FAF)
+                                        ) {
+                                            Text(
+                                                text = "${ytdSummary.monthsWithData} Bln",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
                                     }
                                 }
-                                Column {
-                                    Text(
-                                        text = "Total Realisasi YTD",
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF1E3A8A)
-                                    )
-                                    Text(
-                                        text = rangeLabel,
-                                        fontSize = 10.sp,
-                                        color = Color(0xFF475569),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = "${formatter.format(ytdSummary.totalDebtors)} Deb • Net ${formatSignedIdrCompact(ytdSummary.totalNetDisburs)}",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (isYtdNetNeg) Color(0xFF991B1B) else Color(0xFF334155),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            if (ytdSummary.monthsWithData > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color(0xFF005FAF)
-                                ) {
-                                    Text(
-                                        text = "${ytdSummary.monthsWithData} Bulan",
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                    )
-                                }
+                            Text(
+                                text = "Rp ${formatIdrFull(ytdSummary.totalRealisasi, formatter)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF003B73),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        HorizontalDivider(color = Color(0xFFBFDBFE), thickness = 0.8.dp)
+                    }
+
+                    // Bottom compact 2-column row: Selected month Realisasi & Netdisburse
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Realisasi",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF64748B)
+                                )
+                                Text(
+                                    text = "${formatter.format(totalDebtors)} Deb",
+                                    fontSize = 9.sp,
+                                    color = Color(0xFF64748B)
+                                )
                             }
+                            Text(
+                                text = "Rp ${formatIdrFull(totalRealisasi, formatter)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF005FAF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
 
-                        Text(
-                            text = "Rp ${formatIdrFull(ytdSummary.totalRealisasi, formatter)}",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF003B73),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        VerticalDivider(color = Color(0xFFE2E8F0), thickness = 0.8.dp)
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Netdisburse",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF64748B)
+                                )
+                                Icon(
+                                    imageVector = if (isMonthNetNeg) {
+                                        Icons.AutoMirrored.Filled.TrendingDown
+                                    } else {
+                                        Icons.AutoMirrored.Filled.TrendingUp
+                                    },
+                                    contentDescription = null,
+                                    tint = if (isMonthNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                             Text(
-                                text = "${formatter.format(ytdSummary.totalDebtors)} Debitur",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF334155)
-                            )
-                            Text(
-                                text = "Net: ${formatSignedIdrFull(ytdSummary.totalNetDisburs, formatter)}",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isYtdNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
+                                text = formatSignedIdrFull(totalNetDisburs, formatter),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isMonthNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -719,162 +794,117 @@ private fun RealisasiNetTabContent(
             }
         }
 
-        // Unit Totals Summary Row (2 crisp cards for selected month)
-        item(key = "summary_totals") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                MetricSummaryMiniCard(
-                    label = "Total Realisasi",
-                    value = "Rp ${formatIdrFull(totalRealisasi, formatter)}",
-                    sublabel = "${formatter.format(totalDebtors)} Debitur • $activeMonthLabel",
-                    accentColor = Color(0xFF005FAF),
-                    modifier = Modifier.weight(1f)
-                )
-                val isNetNeg = totalNetDisburs < -0.5
-                MetricSummaryMiniCard(
-                    label = "Total Netdisburse",
-                    value = formatSignedIdrFull(totalNetDisburs, formatter),
-                    sublabel = if (isNetNeg) "Penurunan portofolio" else "Pertumbuhan portofolio",
-                    accentColor = if (isNetNeg) Color(0xFFDC2626) else Color(0xFF166534),
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
-        // Month Dropdown Selector right above Donut Chart
-        if (availableYearMonths.isNotEmpty()) {
-            item(key = "month_dropdown") {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Surface(
-                        onClick = { monthDropdownExpanded = true },
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("realisasi_detail_month_dropdown")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.CalendarMonth,
-                                    contentDescription = null,
-                                    tint = Color(0xFF005FAF),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Pilih Bulan:",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color(0xFF64748B)
-                                )
-                                Text(
-                                    text = activeMonthLabel,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A)
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.Default.ArrowDropDown,
-                                contentDescription = "Buka daftar bulan",
-                                tint = Color(0xFF005FAF)
-                            )
-                        }
-                    }
-
-                    DropdownMenu(
-                        expanded = monthDropdownExpanded,
-                        onDismissRequest = { monthDropdownExpanded = false },
-                        modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .background(Color.White)
-                    ) {
-                        availableYearMonths.asReversed().forEach { ym ->
-                            val isSelected = ym == selectedYearMonth
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = formatYearMonthLabel(ym, short = false),
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) Color(0xFF005FAF) else Color(0xFF0F172A)
-                                    )
-                                },
-                                trailingIcon = if (isSelected) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Terpilih",
-                                            tint = Color(0xFF005FAF),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                } else null,
-                                onClick = {
-                                    onSelectYearMonth(ym)
-                                    monthDropdownExpanded = false
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Interactive Donut Chart Card
+        // Compact Interactive Donut Chart Card with inline Month Dropdown + Real/Net Toggle
         item(key = "donut_card") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.5.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        // Compact inline month dropdown
+                        if (availableYearMonths.isNotEmpty()) {
+                            Box {
+                                Surface(
+                                    onClick = { monthDropdownExpanded = true },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFF1F5F9),
+                                    border = BorderStroke(0.8.dp, Color(0xFFCBD5E1)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("realisasi_detail_month_dropdown")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = formatYearMonthLabel(selectedYearMonth, short = true),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0F172A),
+                                            maxLines = 1
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDropDown,
+                                            contentDescription = "Pilih bulan",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+
+                                DropdownMenu(
+                                    expanded = monthDropdownExpanded,
+                                    onDismissRequest = { monthDropdownExpanded = false },
+                                    modifier = Modifier
+                                        .widthIn(min = 175.dp)
+                                        .background(Color.White)
+                                ) {
+                                    availableYearMonths.asReversed().forEach { ym ->
+                                        val isSelected = ym == selectedYearMonth
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = formatYearMonthLabel(ym, short = false),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (isSelected) Color(0xFF005FAF) else Color(0xFF0F172A)
+                                                )
+                                            },
+                                            trailingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Terpilih",
+                                                        tint = Color(0xFF005FAF),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            } else null,
+                                            onClick = {
+                                                onSelectYearMonth(ym)
+                                                monthDropdownExpanded = false
+                                            },
+                                            modifier = Modifier.defaultMinSize(minHeight = 44.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
                             Text(
                                 text = "Distribusi per Mantri",
-                                fontSize = 14.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color(0xFF0F172A)
                             )
-                            Text(
-                                text = "Ketuk irisan donat atau daftar untuk detail",
-                                fontSize = 10.5.sp,
-                                color = Color(0xFF64748B)
-                            )
                         }
 
-                        // Metric toggle pill
+                        // Compact metric toggle pill
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color(0xFFF1F5F9))
-                                .padding(3.dp),
+                                .padding(2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             RealisasiDonutMetric.entries.forEach { metric ->
@@ -883,14 +913,14 @@ private fun RealisasiNetTabContent(
                                     onClick = { onSelectDonutMetric(metric) },
                                     shape = RoundedCornerShape(8.dp),
                                     color = if (active) Color(0xFF005FAF) else Color.Transparent,
-                                    modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(
-                                        text = if (metric == RealisasiDonutMetric.REALISASI) "Real" else "Net",
-                                        fontSize = 11.sp,
+                                        text = if (metric == RealisasiDonutMetric.REALISASI) "Realisasi" else "Net",
+                                        fontSize = 10.5.sp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                         color = if (active) Color.White else Color(0xFF475569),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
                             }
@@ -968,7 +998,7 @@ private fun RealisasiNetTabContent(
                             centerValue = centerValue,
                             centerSub = centerSub,
                             centerValueColor = centerValueColor,
-                            modifier = Modifier.size(216.dp)
+                            modifier = Modifier.size(190.dp)
                         )
 
                         if (selectedRow != null) {
@@ -1122,8 +1152,8 @@ private fun RealisasiNetTabContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1284,103 +1314,109 @@ private fun SmlNplComparisonTabContent(
         selectedMantriKey?.let { key -> rows.firstOrNull { it.key == key } }
     }
 
+    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(
+            start = 12.dp,
+            end = 12.dp,
+            top = 10.dp,
+            bottom = navBottomPadding + 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Side-by-side Unit SML & NPL comparison cards
+        // Unified full-width compact SML & NPL comparison card (zero wasted whitespace, full exact delta)
         item(key = "unit_sml_npl_cards") {
-            Row(
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                border = BorderStroke(0.8.dp, Color(0xFFE2E8F0)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
-                UnitQualityCompareCard(
-                    title = "SML Unit",
-                    accentColor = QualityCompareMetric.SML.accent,
-                    akhirSummary = akhirKolek.sml,
-                    dailySummary = dailyKolek.sml,
-                    akhirTotalOs = akhirTotal.os,
-                    dailyTotalOs = dailyTotal.os,
-                    akhirDate = akhirLabel,
-                    dailyDate = dailyLabel,
-                    formatter = formatter,
-                    isHighlighted = activeMetric == QualityCompareMetric.SML,
-                    onClick = { onSelectMetric(QualityCompareMetric.SML) },
-                    modifier = Modifier.weight(1f)
-                )
-                UnitQualityCompareCard(
-                    title = "NPL Unit",
-                    accentColor = QualityCompareMetric.NPL.accent,
-                    akhirSummary = akhirKolek.npl,
-                    dailySummary = dailyKolek.npl,
-                    akhirTotalOs = akhirTotal.os,
-                    dailyTotalOs = dailyTotal.os,
-                    akhirDate = akhirLabel,
-                    dailyDate = dailyLabel,
-                    formatter = formatter,
-                    isHighlighted = activeMetric == QualityCompareMetric.NPL,
-                    onClick = { onSelectMetric(QualityCompareMetric.NPL) },
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    UnitQualityCompactRow(
+                        title = "SML",
+                        accentColor = QualityCompareMetric.SML.accent,
+                        akhirSummary = akhirKolek.sml,
+                        dailySummary = dailyKolek.sml,
+                        akhirTotalOs = akhirTotal.os,
+                        dailyTotalOs = dailyTotal.os,
+                        akhirDate = akhirLabel,
+                        dailyDate = dailyLabel,
+                        formatter = formatter,
+                        isHighlighted = activeMetric == QualityCompareMetric.SML,
+                        onClick = { onSelectMetric(QualityCompareMetric.SML) }
+                    )
+                    HorizontalDivider(color = Color(0xFFE2E8F0), thickness = 0.8.dp)
+                    UnitQualityCompactRow(
+                        title = "NPL",
+                        accentColor = QualityCompareMetric.NPL.accent,
+                        akhirSummary = akhirKolek.npl,
+                        dailySummary = dailyKolek.npl,
+                        akhirTotalOs = akhirTotal.os,
+                        dailyTotalOs = dailyTotal.os,
+                        akhirDate = akhirLabel,
+                        dailyDate = dailyLabel,
+                        formatter = formatter,
+                        isHighlighted = activeMetric == QualityCompareMetric.NPL,
+                        onClick = { onSelectMetric(QualityCompareMetric.NPL) }
+                    )
+                }
             }
         }
 
-        // Interactive Donut Chart for Daily SML / NPL share per mantri
+        // Dense side-by-side Interactive Donut + Legend/Detail Panel (eliminates left/right empty space)
         item(key = "quality_donut_card") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                border = BorderStroke(0.8.dp, Color(0xFFE2E8F0)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 10.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Header row: title + SML/NPL toggle
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Porsi ${activeMetric.label} ($dailyLabel) per Mantri",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A)
-                            )
-                            Text(
-                                text = "Ketuk irisan untuk melihat perbandingan mantri",
-                                fontSize = 10.sp,
-                                color = Color(0xFF64748B)
-                            )
-                        }
-
+                        Text(
+                            text = "Porsi ${activeMetric.label} ($dailyLabel)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F172A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(Color(0xFFF1F5F9))
-                                .padding(3.dp),
+                                .padding(2.dp),
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             QualityCompareMetric.entries.forEach { m ->
                                 val active = activeMetric == m
                                 Surface(
                                     onClick = { onSelectMetric(m) },
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = RoundedCornerShape(6.dp),
                                     color = if (active) m.accent else Color.Transparent,
-                                    modifier = Modifier.defaultMinSize(minHeight = 32.dp)
+                                    modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(
                                         text = m.label,
-                                        fontSize = 11.sp,
+                                        fontSize = 10.sp,
                                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                                         color = if (active) Color.White else Color(0xFF475569),
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -1388,42 +1424,185 @@ private fun SmlNplComparisonTabContent(
                     }
 
                     if (donutSlices.isEmpty()) {
-                        EmptyChartPlaceholder("Tidak ada saldo ${activeMetric.label} ($dailyLabel) saat ini")
+                        EmptyChartPlaceholder("Tidak ada saldo ${activeMetric.label} ($dailyLabel)")
                     } else {
-                        val centerTitle: String
-                        val centerValue: String
-                        val centerSub: String
-                        val centerColor: Color
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            val centerTitle: String
+                            val centerValue: String
+                            val centerSub: String
+                            val centerColor: Color
 
-                        if (selectedRow != null) {
-                            val dSum = if (activeMetric == QualityCompareMetric.SML) selectedRow.dailySml else selectedRow.dailyNpl
-                            val aSum = if (activeMetric == QualityCompareMetric.SML) selectedRow.akhirSml else selectedRow.akhirNpl
-                            val delta = dSum.os - aSum.os
-                            centerTitle = selectedRow.name
-                            centerValue = formatIdrCompact(dSum.os)
-                            centerSub = "Δ ${formatSignedIdrCompact(delta)}"
-                            centerColor = when {
-                                delta < -0.5 -> Color(0xFF166534)
-                                delta > 0.5 -> Color(0xFFDC2626)
-                                else -> selectedRow.color
+                            if (selectedRow != null) {
+                                val dSum = if (activeMetric == QualityCompareMetric.SML) selectedRow.dailySml else selectedRow.dailyNpl
+                                val pct = if (dailyDonutTotal > 0.0) (dSum.os / dailyDonutTotal) * 100.0 else 0.0
+                                centerTitle = selectedRow.name
+                                centerValue = formatPct(pct)
+                                centerSub = "${dSum.debtors} Deb"
+                                centerColor = selectedRow.color
+                            } else {
+                                centerTitle = activeMetric.label
+                                centerValue = formatIdrCompact(dailyDonutTotal)
+                                centerSub = "${donutSlices.size} Mantri"
+                                centerColor = activeMetric.accent
                             }
-                        } else {
-                            centerTitle = "${activeMetric.label} $dailyLabel"
-                            centerValue = formatIdrCompact(dailyDonutTotal)
-                            centerSub = "${donutSlices.size} Mantri"
-                            centerColor = activeMetric.accent
-                        }
 
-                        InteractiveDonutChart(
-                            slices = donutSlices,
-                            selectedKey = selectedMantriKey,
-                            onSelectSlice = onSelectMantriKey,
-                            centerTitle = centerTitle,
-                            centerValue = centerValue,
-                            centerSub = centerSub,
-                            centerValueColor = centerColor,
-                            modifier = Modifier.size(196.dp)
-                        )
+                            InteractiveDonutChart(
+                                slices = donutSlices,
+                                selectedKey = selectedMantriKey,
+                                onSelectSlice = onSelectMantriKey,
+                                centerTitle = centerTitle,
+                                centerValue = centerValue,
+                                centerSub = centerSub,
+                                centerValueColor = centerColor,
+                                modifier = Modifier.size(138.dp)
+                            )
+
+                            // Right panel: selected mantri full details OR top-4 mantri legend
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (selectedRow != null) {
+                                    val dSum = if (activeMetric == QualityCompareMetric.SML) selectedRow.dailySml else selectedRow.dailyNpl
+                                    val aSum = if (activeMetric == QualityCompareMetric.SML) selectedRow.akhirSml else selectedRow.akhirNpl
+                                    val delta = dSum.os - aSum.os
+                                    val deltaDeb = dSum.debtors - aSum.debtors
+                                    val deltaClr = when {
+                                        delta < -0.5 -> Color(0xFF166534)
+                                        delta > 0.5 -> Color(0xFFDC2626)
+                                        else -> Color(0xFF475569)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .background(selectedRow.color, CircleShape)
+                                        )
+                                        Text(
+                                            text = selectedRow.name,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFF0F172A),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFFF8FAFC))
+                                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = akhirLabel,
+                                            fontSize = 8.5.sp,
+                                            color = Color(0xFF64748B)
+                                        )
+                                        Text(
+                                            text = "Rp ${formatIdrFull(aSum.os, formatter)} (${aSum.debtors})",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF334155),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = dailyLabel,
+                                            fontSize = 8.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = activeMetric.accent
+                                        )
+                                        Text(
+                                            text = "Rp ${formatIdrFull(dSum.os, formatter)} (${dSum.debtors})",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = activeMetric.accent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = deltaClr.copy(alpha = 0.11f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Selisih: ${formatSignedIdrFull(delta, formatter)} (${formatSignedInt(deltaDeb)})",
+                                            fontSize = 8.8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = deltaClr,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Ketuk ulang irisan untuk semua mantri",
+                                        fontSize = 8.sp,
+                                        color = Color(0xFF94A3B8),
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Terbesar (ketuk untuk fokus):",
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF64748B)
+                                    )
+                                    donutSlices.take(5).forEach { slice ->
+                                        val share = if (dailyDonutTotal > 0.0) (slice.value / dailyDonutTotal) * 100.0 else 0.0
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onSelectMantriKey(slice.key) }
+                                                .padding(horizontal = 4.dp, vertical = 2.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(7.dp)
+                                                    .background(slice.color, CircleShape)
+                                            )
+                                            Text(
+                                                text = slice.label,
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color(0xFF1E293B),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "${String.format(java.util.Locale.forLanguageTag("id-ID"), "%.1f", share)}%",
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = slice.color
+                                            )
+                                        }
+                                    }
+                                    if (donutSlices.size > 5) {
+                                        Text(
+                                            text = "+${donutSlices.size - 5} mantri lain di bawah",
+                                            fontSize = 8.5.sp,
+                                            color = Color(0xFF94A3B8),
+                                            modifier = Modifier.padding(start = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1434,19 +1613,19 @@ private fun SmlNplComparisonTabContent(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
+                    .padding(horizontal = 2.dp, vertical = 1.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Perbandingan ${activeMetric.label} per Mantri",
-                    fontSize = 13.sp,
+                    text = "Perbandingan ${activeMetric.label} Mantri (${rows.size})",
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF0F172A)
                 )
                 Text(
                     text = "$akhirLabel vs $dailyLabel",
-                    fontSize = 9.5.sp,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF64748B)
                 )
@@ -1457,7 +1636,7 @@ private fun SmlNplComparisonTabContent(
             item(key = "quality_empty") {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White)
                 ) {
                     EmptyChartPlaceholder("Data perbandingan mantri belum tersedia")
@@ -1492,9 +1671,9 @@ private fun SmlNplComparisonTabContent(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { onSelectMantriKey(row.key) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(
                         containerColor = if (isSelected) Color(0xFFF0F9FF) else Color.White
                     ),
@@ -1506,8 +1685,8 @@ private fun SmlNplComparisonTabContent(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1516,17 +1695,17 @@ private fun SmlNplComparisonTabContent(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(10.dp)
+                                        .size(9.dp)
                                         .background(row.color, CircleShape)
                                 )
                                 Text(
                                     text = row.name,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF0F172A),
                                     maxLines = 1,
@@ -1534,14 +1713,16 @@ private fun SmlNplComparisonTabContent(
                                 )
                             }
 
+                            Spacer(modifier = Modifier.width(6.dp))
+
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = deltaBg
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Icon(
                                         imageVector = when {
@@ -1551,16 +1732,17 @@ private fun SmlNplComparisonTabContent(
                                         },
                                         contentDescription = null,
                                         tint = deltaFg,
-                                        modifier = Modifier.size(12.dp)
+                                        modifier = Modifier.size(11.dp)
                                     )
                                     Text(
                                         text = when {
-                                            abs(deltaOs) <= 0.5 -> "Tetap"
-                                            else -> formatSignedIdrCompact(deltaOs)
+                                            abs(deltaOs) <= 0.5 -> "Rp 0"
+                                            else -> formatSignedIdrFull(deltaOs, formatter)
                                         },
-                                        fontSize = 9.5.sp,
+                                        fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = deltaFg
+                                        color = deltaFg,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -1593,7 +1775,7 @@ private fun SmlNplComparisonTabContent(
 }
 
 @Composable
-private fun UnitQualityCompareCard(
+private fun UnitQualityCompactRow(
     title: String,
     accentColor: Color,
     akhirSummary: UnitSummaryData,
@@ -1604,10 +1786,10 @@ private fun UnitQualityCompareCard(
     dailyDate: String,
     formatter: NumberFormat,
     isHighlighted: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    onClick: () -> Unit
 ) {
     val deltaOs = dailySummary.os - akhirSummary.os
+    val deltaDeb = dailySummary.debtors - akhirSummary.debtors
     val isImproved = deltaOs < -0.5
     val isWorse = deltaOs > 0.5
     val deltaColor = when {
@@ -1618,89 +1800,125 @@ private fun UnitQualityCompareCard(
     val akhirPct = if (akhirTotalOs > 0.0) (akhirSummary.os / akhirTotalOs) * 100.0 else 0.0
     val dailyPct = if (dailyTotalOs > 0.0) (dailySummary.os / dailyTotalOs) * 100.0 else 0.0
 
-    Card(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(
-            width = if (isHighlighted) 1.6.dp else 0.8.dp,
-            color = if (isHighlighted) accentColor else Color(0xFFE2E8F0)
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isHighlighted) 3.dp else 1.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isHighlighted) accentColor.copy(alpha = 0.06f) else Color.White)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(11.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        // Row 1: Metric badge + FULL exact Rupiah delta & debtor delta
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 4.dp, height = 14.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(if (isHighlighted) accentColor else accentColor.copy(alpha = 0.45f))
+                )
                 Text(
                     text = title,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accentColor
                 )
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = deltaColor.copy(alpha = 0.12f)
+            }
+
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = deltaColor.copy(alpha = 0.12f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Icon(
+                        imageVector = when {
+                            isImproved -> Icons.AutoMirrored.Filled.TrendingDown
+                            isWorse -> Icons.AutoMirrored.Filled.TrendingUp
+                            else -> Icons.Default.Remove
+                        },
+                        contentDescription = null,
+                        tint = deltaColor,
+                        modifier = Modifier.size(11.dp)
+                    )
                     Text(
-                        text = if (abs(deltaOs) <= 0.5) "0" else formatSignedIdrCompact(deltaOs),
+                        text = if (abs(deltaOs) <= 0.5) {
+                            "Rp 0 (${formatSignedInt(deltaDeb)} Deb)"
+                        } else {
+                            "${formatSignedIdrFull(deltaOs, formatter)} (${formatSignedInt(deltaDeb)} Deb)"
+                        },
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold,
                         color = deltaColor,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        maxLines = 1
                     )
                 }
             }
+        }
 
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        // Row 2: Two side-by-side full-value date columns separated by hairline
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = akhirDate,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 8.5.sp,
                     color = Color(0xFF64748B)
                 )
                 Text(
-                    text = formatIdrCompact(akhirSummary.os),
-                    fontSize = 12.sp,
+                    text = "Rp ${formatIdrFull(akhirSummary.os, formatter)}",
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF334155),
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${akhirSummary.debtors} Deb • ${formatPct(akhirPct)}",
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
                     color = Color(0xFF64748B)
                 )
             }
 
-            HorizontalDivider(color = Color(0xFFF1F5F9))
+            VerticalDivider(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                color = Color(0xFFE2E8F0),
+                thickness = 0.8.dp
+            )
 
-            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = dailyDate,
-                    fontSize = 9.5.sp,
-                    color = accentColor.copy(alpha = 0.85f),
-                    fontWeight = FontWeight.SemiBold
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor
                 )
                 Text(
-                    text = formatIdrCompact(dailySummary.os),
-                    fontSize = 12.5.sp,
+                    text = "Rp ${formatIdrFull(dailySummary.os, formatter)}",
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.ExtraBold,
                     color = accentColor,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "${dailySummary.debtors} Deb • ${formatPct(dailyPct)}",
-                    fontSize = 9.sp,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Medium,
                     color = Color(0xFF475569)
                 )
             }
@@ -1904,57 +2122,11 @@ private fun InteractiveDonutChart(
 }
 
 @Composable
-private fun MetricSummaryMiniCard(
-    label: String,
-    value: String,
-    sublabel: String,
-    accentColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.22f))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 11.dp, vertical = 9.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF64748B),
-                maxLines = 1
-            )
-            Text(
-                text = value,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = sublabel,
-                fontSize = 9.sp,
-                color = Color(0xFF64748B),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun EmptyChartPlaceholder(message: String) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 24.dp, horizontal = 16.dp),
+            .padding(vertical = 20.dp, horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1962,24 +2134,21 @@ private fun EmptyChartPlaceholder(message: String) {
             imageVector = Icons.Default.PieChart,
             contentDescription = null,
             tint = Color(0xFF94A3B8),
-            modifier = Modifier.size(36.dp)
+            modifier = Modifier.size(34.dp)
         )
         Text(
             text = message,
-            fontSize = 12.sp,
+            fontSize = 11.5.sp,
             color = Color(0xFF64748B),
             textAlign = TextAlign.Center
         )
     }
 }
 
-private fun formatMonthNameOnly(month: Int): String {
+private fun formatMonthShortName(month: Int): String {
     if (month !in 1..12) return "-"
-    val fullNames = listOf(
-        "Januari", "Februari", "Maret", "April", "Mei", "Juni",
-        "Juli", "Agustus", "September", "Oktober", "November", "Desember"
-    )
-    return fullNames[month - 1]
+    val shortNames = listOf("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agt", "Sep", "Okt", "Nov", "Des")
+    return shortNames[month - 1]
 }
 
 private fun formatDateToDmy(raw: String): String {
