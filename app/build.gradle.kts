@@ -14,8 +14,8 @@ android {
     applicationId = "com.aistudio.tablenavigator.htfovt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 47
-    versionName = "1.8.6"
+    versionCode = 48
+    versionName = "1.8.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

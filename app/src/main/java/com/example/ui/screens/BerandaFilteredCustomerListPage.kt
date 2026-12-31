@@ -208,7 +208,7 @@ private enum class NplStatusFilter(val key: String, val label: String, val dotCo
     TETAP_NPL("tetap_npl", "Tetap NPL", 0xFF991B1B)
 }
 
-private fun getBaseTunggakan(cust: CustomerEntity): Double {
+internal fun getBaseTunggakan(cust: CustomerEntity): Double {
     return if (cust.totalTunggakan > 0.0) {
         cust.totalTunggakan
     } else {
@@ -216,7 +216,7 @@ private fun getBaseTunggakan(cust: CustomerEntity): Double {
     }
 }
 
-private fun getActivityTodayDeduction(
+internal fun getActivityTodayDeduction(
     collectionReportMap: Map<String, com.example.data.network.CollectionReportInfo>,
     cust: CustomerEntity
 ): Double {
@@ -240,9 +240,47 @@ private fun estimateMonthlyAnnuity(plafond: Double, annualRatePct: Double, tenor
     }
 }
 
+internal fun calculateMinAngsuranForNpl(cust: CustomerEntity): Double? {
+    val currentKolekRaw = cust.kolek.trim().uppercase()
+    val currentKolekNormalized = currentKolekRaw.replace(" ", "")
+    val isSml3 = currentKolekNormalized == "SML3" || currentKolekNormalized == "SML-3"
+    val isKl = currentKolekNormalized == "KL" || currentKolekRaw == "KURANG LANCAR"
+    if (!isSml3 && !isKl) return null
+
+    val baseTunggakan = getBaseTunggakan(cust)
+    if (baseTunggakan <= 0.0) return null
+
+    val resolvedTenor = if (cust.tenor in 1..240) {
+        cust.tenor
+    } else {
+        DateTenorUtils.effectiveTenor(cust.tenor, cust.tglReal, cust.tglLunas) ?: cust.tenor
+    }
+    val jumlahAngsuran = DateTenorUtils.calculateMonthlyInstallment(
+        plafond = cust.plafond,
+        annualRatePercent = cust.rate,
+        tenorMonths = resolvedTenor,
+        flag = cust.flag
+    )
+    if (jumlahAngsuran <= 0.0) return null
+
+    return if (isKl) {
+        baseTunggakan - (jumlahAngsuran * 3.0)
+    } else {
+        baseTunggakan - (jumlahAngsuran * 2.0)
+    }
+}
+
 private fun isSmlKembaliLancar(cust: CustomerEntity, activityTodayAmount: Double): Boolean {
     if (activityTodayAmount <= 1.0) return false
     val baseTunggakan = getBaseTunggakan(cust)
+    val sisa = (baseTunggakan - activityTodayAmount).coerceAtLeast(0.0)
+    return sisa <= 0.5
+}
+
+internal fun isTunggakanClosedByActivityToday(cust: CustomerEntity, activityTodayAmount: Double): Boolean {
+    if (activityTodayAmount <= 1.0) return false
+    val baseTunggakan = getBaseTunggakan(cust)
+    if (baseTunggakan <= 0.0) return false
     val sisa = (baseTunggakan - activityTodayAmount).coerceAtLeast(0.0)
     return sisa <= 0.5
 }
@@ -260,6 +298,18 @@ private fun isNplKembaliSml(cust: CustomerEntity, activityTodayAmount: Double): 
         0.0
     }
     return max3Bulan > 0.0 && sisa <= max3Bulan + 0.5
+}
+
+internal fun isNplClosedByActivityToday(cust: CustomerEntity, activityTodayAmount: Double): Boolean {
+    if (activityTodayAmount <= 1.0) return false
+    val baseTunggakan = getBaseTunggakan(cust)
+    val sisa = (baseTunggakan - activityTodayAmount).coerceAtLeast(0.0)
+    if (sisa <= 0.5) return true
+    val minAngsuran = calculateMinAngsuranForNpl(cust)
+    if (minAngsuran != null && minAngsuran > 0.0) {
+        return activityTodayAmount >= minAngsuran - 0.5
+    }
+    return isNplKembaliSml(cust, activityTodayAmount)
 }
 
 private data class ProcessedBerandaCustomerList(
@@ -429,11 +479,17 @@ fun BerandaFilteredCustomerListPage(
                     cust.segmen.trim().uppercase().ifBlank { "LAINNYA" } == targetValueUpper
                 }
                 BerandaListFilterType.REALISASI,
-                BerandaListFilterType.TUSIM,
+                BerandaListFilterType.TUSIM -> request.customers
                 BerandaListFilterType.TUCIL,
                 BerandaListFilterType.TUNGGAKAN_UNDER_6,
-                BerandaListFilterType.NEW_SML,
-                BerandaListFilterType.NEW_NPL -> request.customers
+                BerandaListFilterType.NEW_SML -> request.customers.filter { cust ->
+                    val act = getActivityTodayDeduction(request.collectionReportMap, cust)
+                    !isTunggakanClosedByActivityToday(cust, act)
+                }
+                BerandaListFilterType.NEW_NPL -> request.customers.filter { cust ->
+                    val act = getActivityTodayDeduction(request.collectionReportMap, cust)
+                    !isNplClosedByActivityToday(cust, act)
+                }
                 BerandaListFilterType.PIPELINE -> when (pipelineSegmenFilter) {
                     PipelineSegmenFilter.SEMUA -> request.customers
                     PipelineSegmenFilter.KUR -> request.customers.filter { cust ->
@@ -1257,9 +1313,9 @@ fun BerandaFilteredCustomerListPage(
                                     val custSaldo = if (showSaldoInfo) {
                                         lookupDoubleByCustomer(request.savingsSaldoByKey, customer) ?: 0.0
                                     } else null
-                                    val custTransition = if (isNewSml || isNewNpl) {
-                                        lookupStringByCustomer(request.kolekTransitionByKey, customer)
-                                    } else null
+                                    val custActivityToday = if (isNewSml || isNewNpl) {
+                                        getActivityTodayDeduction(request.collectionReportMap, customer)
+                                    } else 0.0
                                     val isKupedesKuningItem = isPipeline &&
                                         containsCustomerInKeySet(request.pipelineKupedesKuningKeys, customer)
                                     val isLupusItem = isPipeline &&
@@ -1278,7 +1334,9 @@ fun BerandaFilteredCustomerListPage(
                                         isLupus = isLupusItem,
                                         lupusPaidLabel = lupusPaidLabel,
                                         isTunggakanUnder6Mode = isTunggakanUnder6,
-                                        kolekTransitionText = custTransition,
+                                        isNewSmlOrNplMode = isNewSml || isNewNpl,
+                                        activityTodayAmount = custActivityToday,
+                                        kolekTransitionText = null,
                                         saldoTabungan = custSaldo,
                                         accentColor = accentColor,
                                         badgeBgColor = badgeBgColor,
@@ -1321,6 +1379,8 @@ private fun BerandaFilteredCustomerCard(
     isLupus: Boolean = false,
     lupusPaidLabel: String? = null,
     isTunggakanUnder6Mode: Boolean = false,
+    isNewSmlOrNplMode: Boolean = false,
+    activityTodayAmount: Double = 0.0,
     kolekTransitionText: String? = null,
     saldoTabungan: Double? = null,
     accentColor: Color,
@@ -1446,37 +1506,89 @@ private fun BerandaFilteredCustomerCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val primaryPillText = kolekTransitionText?.takeIf { it.isNotBlank() } ?: kolekText
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = kolekBg,
-                        border = BorderStroke(0.8.dp, kolekBorder)
-                    ) {
-                        Text(
-                            text = primaryPillText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = kolekAccent,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                    if (saldoTabungan != null) {
+                    if (isNewSmlOrNplMode) {
+                        if (customer.umurTgk > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFFFF1F2),
+                                border = BorderStroke(0.8.dp, Color(0xFFFECDD3))
+                            ) {
+                                Text(
+                                    text = "Tgk ${customer.umurTgk} hr",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFBE123C),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (saldoTabungan != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFF0FDFA),
+                                border = BorderStroke(0.8.dp, Color(0xFF99F6E4))
+                            ) {
+                                Text(
+                                    text = "Saldo Rp ${formatDoubleClean(saldoTabungan, formatter)}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F766E),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (activityTodayAmount > 0.0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFF0FDF4),
+                                border = BorderStroke(0.8.dp, Color(0xFF86EFAC))
+                            ) {
+                                Text(
+                                    text = "Activity Today Rp ${formatDoubleClean(activityTodayAmount, formatter)}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF15803D),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        val primaryPillText = kolekTransitionText?.takeIf { it.isNotBlank() } ?: kolekText
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFF0FDFA),
-                            border = BorderStroke(0.8.dp, Color(0xFF99F6E4))
+                            color = kolekBg,
+                            border = BorderStroke(0.8.dp, kolekBorder)
                         ) {
                             Text(
-                                text = "Saldo Rp ${formatDoubleClean(saldoTabungan, formatter)}",
+                                text = primaryPillText,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F766E),
+                                color = kolekAccent,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
+                        }
+                        if (saldoTabungan != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFF0FDFA),
+                                border = BorderStroke(0.8.dp, Color(0xFF99F6E4))
+                            ) {
+                                Text(
+                                    text = "Saldo Rp ${formatDoubleClean(saldoTabungan, formatter)}",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F766E),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                     if (isTunggakanUnder6Mode) {
@@ -1626,7 +1738,7 @@ private fun BerandaFilteredCustomerCard(
                             )
                         }
                     }
-                    if (customer.umurTgk > 0) {
+                    if (!isNewSmlOrNplMode && customer.umurTgk > 0) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFFFFF1F2),

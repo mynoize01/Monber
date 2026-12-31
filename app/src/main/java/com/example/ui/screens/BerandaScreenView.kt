@@ -291,7 +291,8 @@ private data class BerandaAlertCustomerItem(
     val lamaPinjamanBulan: Int?,
     val namaMantri: String,
     val segmen: String,
-    val customer: CustomerEntity
+    val customer: CustomerEntity,
+    val activityTodayAmount: Double = 0.0
 )
 
 private data class BerandaAlertCategoryData(
@@ -1184,6 +1185,15 @@ fun BerandaScreenView(
                         totalTunggakan = dailyCust.totalTunggakan,
                         tunggakanPokok = dailyCust.tunggakanPokok,
                         tunggakanBunga = dailyCust.tunggakanBunga,
+                        pinalty = dailyCust.pinalty,
+                        plafond = cust.plafond.takeIf { it > 0.0 } ?: dailyCust.plafond,
+                        rate = cust.rate.takeIf { it > 0.0 } ?: dailyCust.rate,
+                        tenor = cust.tenor.takeIf { it in 1..240 } ?: dailyCust.tenor,
+                        flag = if ((cust.flag.isBlank() || cust.flag.equals("AKTIF", ignoreCase = true)) && dailyCust.flag.isNotBlank()) {
+                            dailyCust.flag.trim()
+                        } else {
+                            cust.flag
+                        },
                         umurTgk = dailyCust.umurTgk
                     )
                 } else {
@@ -1198,7 +1208,10 @@ fun BerandaScreenView(
                         kolekBlnLalu = baseCust.kolekBlnLalu.ifBlank { mainCust.kolekBlnLalu },
                         tglReal = baseCust.tglReal.ifBlank { mainCust.tglReal },
                         tglLunas = baseCust.tglLunas.ifBlank { mainCust.tglLunas },
-                        tenor = baseCust.tenor.takeIf { it > 0 } ?: mainCust.tenor,
+                        plafond = baseCust.plafond.takeIf { it > 0.0 } ?: mainCust.plafond,
+                        rate = baseCust.rate.takeIf { it > 0.0 } ?: mainCust.rate,
+                        tenor = baseCust.tenor.takeIf { it in 1..240 } ?: mainCust.tenor,
+                        flag = baseCust.flag.ifBlank { mainCust.flag },
                         segmen = baseCust.segmen.ifBlank { mainCust.segmen },
                         extraColumns = baseCust.extraColumns.ifBlank { mainCust.extraColumns }
                     )
@@ -1286,6 +1299,20 @@ fun BerandaScreenView(
                 }
                 val elapsedMonths = DateTenorUtils.monthsElapsedSince(rawTglReal, nowDate)
 
+                val collInfo = com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
+                    collectionReportMap,
+                    resolvedCust.noRekening
+                )
+                val rawActivityToday = collInfo?.activityToday.orEmpty()
+                val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
+                val activityAmount = if (hasActivityToday) {
+                    com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday)?.takeIf { it > 0.0 } ?: 0.0
+                } else {
+                    0.0
+                }
+                val isClosedByActivityToday = isTunggakanClosedByActivityToday(resolvedCust, activityAmount)
+                val isNplClosed = isNplClosedByActivityToday(resolvedCust, activityAmount)
+
                 fun buildAlertItem(): BerandaAlertCustomerItem = BerandaAlertCustomerItem(
                     namaNasabah = resolvedCust.namaNasabah.trim().ifBlank { "Tanpa Nama" },
                     noRekening = resolvedCust.noRekening.trim(),
@@ -1299,7 +1326,8 @@ fun BerandaScreenView(
                     lamaPinjamanBulan = elapsedMonths,
                     namaMantri = mantriLabel,
                     segmen = resolvedCust.segmen.trim(),
-                    customer = resolvedCust
+                    customer = resolvedCust,
+                    activityTodayAmount = activityAmount
                 )
 
                 if (currentTunggakan > 0.0) {
@@ -1308,7 +1336,7 @@ fun BerandaScreenView(
                         tusimCount++
                         tusimList.add(buildAlertItem())
                     }
-                    if (currentTunggakan < 100_000.0) {
+                    if (currentTunggakan < 100_000.0 && !isClosedByActivityToday) {
                         tucilOs += currentOs
                         tucilCount++
                         tucilList.add(buildAlertItem())
@@ -1318,7 +1346,7 @@ fun BerandaScreenView(
                 val hasArrears = currentTunggakan > 0.0 ||
                     currentUmurTgk > 0 ||
                     isNonLancarBerandaKolek(currentKolek)
-                if (hasArrears && elapsedMonths != null && elapsedMonths < 6) {
+                if (hasArrears && elapsedMonths != null && elapsedMonths < 6 && !isClosedByActivityToday) {
                     tg6Os += currentOs
                     tg6Count++
                     tg6List.add(buildAlertItem())
@@ -1326,7 +1354,7 @@ fun BerandaScreenView(
 
                 val akhirKolekGroup = classifyBerandaKolekGroup(rawAkhirBulanKolek)
                 val dailyKolekGroup = classifyBerandaKolekGroup(dailyKolekForCompare)
-                if (akhirKolekGroup == "LANCAR" && dailyKolekGroup == "SML") {
+                if (akhirKolekGroup == "LANCAR" && dailyKolekGroup == "SML" && !isClosedByActivityToday) {
                     newSmlOs += currentOs
                     newSmlCount++
                     val transitionText = "${formatReadableBerandaKolek(rawAkhirBulanKolek, "Lancar")} --> ${formatReadableBerandaKolek(dailyKolekForCompare, "SML")}"
@@ -1336,7 +1364,7 @@ fun BerandaScreenView(
                             kolek = dailyKolekForCompare.ifBlank { currentKolek.trim().ifBlank { "SML" } }
                         )
                     )
-                } else if (akhirKolekGroup == "SML" && dailyKolekGroup == "NPL") {
+                } else if (akhirKolekGroup == "SML" && dailyKolekGroup == "NPL" && !isNplClosed) {
                     newNplOs += currentOs
                     newNplCount++
                     val transitionText = "${formatReadableBerandaKolek(rawAkhirBulanKolek, "SML")} --> ${formatReadableBerandaKolek(dailyKolekForCompare, "Kurang Lancar")}"
@@ -1402,14 +1430,6 @@ fun BerandaScreenView(
                     val npdDay = resolvedCust.npd.trim().toIntOrNull()
                         ?: resolvedCust.tglLunas.trim().split('/', '-', '.').firstOrNull()?.toIntOrNull()
                     val isDueToday = npdDay == todayDayOfMonth
-
-                    val collInfo = com.example.data.network.SpreadsheetService.findCollectionReportForCustomer(
-                        collectionReportMap,
-                        resolvedCust.noRekening
-                    )
-                    val rawActivityToday = collInfo?.activityToday.orEmpty()
-                    val hasActivityToday = com.example.data.network.SpreadsheetService.isMeaningfulActivityToday(rawActivityToday)
-                    val activityAmount = com.example.data.network.SpreadsheetService.parseNumericActivityToday(rawActivityToday) ?: 0.0
 
                     if (isDueToday || hasActivityToday) {
                         notifResult.add(
@@ -3325,7 +3345,8 @@ fun BerandaScreenView(
                                     filterValue = "Tucil <100 rb",
                                     scopeLabel = effectiveScope.label,
                                     customers = tucilData.customers.map { it.customer },
-                                    savingsSaldoByKey = savingsSaldoByKey
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    collectionReportMap = collectionReportMap
                                 )
                             )
                         },
@@ -3349,7 +3370,8 @@ fun BerandaScreenView(
                                     filterValue = "Tunggakan <6 bln",
                                     scopeLabel = effectiveScope.label,
                                     customers = tunggakanUnder6Data.customers.map { it.customer },
-                                    savingsSaldoByKey = savingsSaldoByKey
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    collectionReportMap = collectionReportMap
                                 )
                             )
                         },
@@ -3382,7 +3404,8 @@ fun BerandaScreenView(
                                     scopeLabel = effectiveScope.label,
                                     customers = newSmlData.customers.map { it.customer },
                                     savingsSaldoByKey = savingsSaldoByKey,
-                                    kolekTransitionByKey = kolekTransitionByKey
+                                    kolekTransitionByKey = kolekTransitionByKey,
+                                    collectionReportMap = collectionReportMap
                                 )
                             )
                         },
@@ -3407,7 +3430,8 @@ fun BerandaScreenView(
                                     scopeLabel = effectiveScope.label,
                                     customers = newNplData.customers.map { it.customer },
                                     savingsSaldoByKey = savingsSaldoByKey,
-                                    kolekTransitionByKey = kolekTransitionByKey
+                                    kolekTransitionByKey = kolekTransitionByKey,
+                                    collectionReportMap = collectionReportMap
                                 )
                             )
                         },
@@ -5634,6 +5658,7 @@ private fun PantauanCustomerCard(
         }
     }
 
+    val isNewSmlOrNpl = category == PantauanCategory.NEW_SML || category == PantauanCategory.NEW_NPL
     val highlightTag = when (category) {
         PantauanCategory.TUSIM -> "Saldo Tabungan: ${formatFullIdr(item.saldoTabungan, formatter)}"
         PantauanCategory.TUCIL -> if (item.umurTunggakanHari > 0) "Umur Tgk: ${item.umurTunggakanHari} hari" else "Tunggakan ringan"
@@ -5641,8 +5666,8 @@ private fun PantauanCustomerCard(
             val ageText = item.lamaPinjamanBulan?.let { "$it bln" } ?: "<6 bln"
             if (item.umurTunggakanHari > 0) "Usia Pinjaman: $ageText • Tgk ${item.umurTunggakanHari} hr" else "Usia Pinjaman: $ageText"
         }
-        PantauanCategory.NEW_SML -> "${formatReadableBerandaKolek(item.kolekAkhirBulan.ifBlank { item.kolekBulanLalu }, "Lancar")} --> ${formatReadableBerandaKolek(item.kolek, "SML")}"
-        PantauanCategory.NEW_NPL -> "${formatReadableBerandaKolek(item.kolekAkhirBulan.ifBlank { item.kolekBulanLalu }, "SML")} --> ${formatReadableBerandaKolek(item.kolek, "Kurang Lancar")}"
+        PantauanCategory.NEW_SML,
+        PantauanCategory.NEW_NPL -> ""
     }
 
     Surface(
@@ -5699,20 +5724,45 @@ private fun PantauanCustomerCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = category.containerColor,
-                    border = BorderStroke(0.8.dp, category.borderColor)
-                ) {
-                    Text(
-                        text = highlightTag,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = category.accentColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
+                if (isNewSmlOrNpl) {
+                    val orderedTags = buildList {
+                        if (item.umurTunggakanHari > 0) add("Tgk ${item.umurTunggakanHari} hr")
+                        add("Saldo ${formatFullIdr(item.saldoTabungan, formatter)}")
+                        if (item.activityTodayAmount > 0.0) {
+                            add("Activity Today ${formatFullIdr(item.activityTodayAmount, formatter)}")
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (item.activityTodayAmount > 0.0) Color(0xFFF0FDF4) else category.containerColor,
+                        border = BorderStroke(0.8.dp, if (item.activityTodayAmount > 0.0) Color(0xFF86EFAC) else category.borderColor)
+                    ) {
+                        Text(
+                            text = orderedTags.joinToString(" • "),
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (item.activityTodayAmount > 0.0) Color(0xFF15803D) else category.accentColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = category.containerColor,
+                        border = BorderStroke(0.8.dp, category.borderColor)
+                    ) {
+                        Text(
+                            text = highlightTag,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = category.accentColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
                 }
             }
 
