@@ -2628,6 +2628,8 @@ fun BerandaScreenView(
                                 displayedTrendPoint?.let { tpt ->
                                     val smlPctText = "${String.format(Locale.US, "%.2f", tpt.smlPct)}%"
                                     val nplPctText = "${String.format(Locale.US, "%.2f", tpt.nplPct)}%"
+                                    val smlOsText = formatFullIdr(tpt.smlOs, formatter)
+                                    val nplOsText = formatFullIdr(tpt.nplOs, formatter)
                                     val yrShort = (tpt.yearNumber % 100).toString().padStart(2, '0')
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
@@ -2646,16 +2648,12 @@ fun BerandaScreenView(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                                                .padding(horizontal = 9.dp, vertical = 5.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
-                                                text = if (isTrendCustomSelected) {
-                                                    "${tpt.shortLabel} '$yrShort"
-                                                } else {
-                                                    "Laporan ${tpt.shortLabel} '$yrShort"
-                                                },
+                                                text = "${tpt.shortLabel} '$yrShort",
                                                 fontSize = 9.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = Color(0xFFE0F2FE),
@@ -2664,66 +2662,122 @@ fun BerandaScreenView(
                                             Box(
                                                 modifier = Modifier
                                                     .width(1.dp)
-                                                    .height(12.dp)
+                                                    .height(22.dp)
                                                     .background(Color.White.copy(alpha = 0.22f))
                                             )
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                verticalArrangement = Arrangement.spacedBy(1.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .background(Color(0xFFFCD34D), CircleShape)
-                                                )
-                                                Text(
-                                                    text = "SML",
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFFFDE68A),
-                                                    maxLines = 1
-                                                )
-                                                Text(
-                                                    text = if (tpt.hasData) "$smlPctText (${formatter.format(tpt.smlDeb)})" else "-",
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .background(Color(0xFFFCD34D), CircleShape)
+                                                    )
+                                                    Text(
+                                                        text = "SML",
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = Color(0xFFFDE68A),
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        text = if (tpt.hasData) smlPctText else "-",
+                                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        maxLines = 1
+                                                    )
+                                                    if (tpt.hasData) {
+                                                        Text(
+                                                            text = "(${formatter.format(tpt.smlDeb)})",
+                                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = Color(0xFFE0F2FE).copy(alpha = 0.85f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                if (tpt.hasData) {
+                                                    Text(
+                                                        text = smlOsText,
+                                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                                        fontSize = adaptiveOsFontSize(smlOsText, maxSp = 9.2f, minSp = 7.4f),
+                                                        letterSpacing = (-0.2).sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFFDE68A),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(start = 9.dp)
+                                                    )
+                                                }
                                             }
                                             Box(
                                                 modifier = Modifier
                                                     .width(1.dp)
-                                                    .height(12.dp)
+                                                    .height(22.dp)
                                                     .background(Color.White.copy(alpha = 0.22f))
                                             )
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                verticalArrangement = Arrangement.spacedBy(1.dp)
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(6.dp)
-                                                        .background(Color(0xFFFB7185), CircleShape)
-                                                )
-                                                Text(
-                                                    text = "NPL",
-                                                    fontSize = 8.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFFFECDD3),
-                                                    maxLines = 1
-                                                )
-                                                Text(
-                                                    text = if (tpt.hasData) "$nplPctText (${formatter.format(tpt.nplDeb)})" else "-",
-                                                    fontSize = 9.5.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = Color.White,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .background(Color(0xFFFB7185), CircleShape)
+                                                    )
+                                                    Text(
+                                                        text = "NPL",
+                                                        fontSize = 8.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = Color(0xFFFECDD3),
+                                                        maxLines = 1
+                                                    )
+                                                    Text(
+                                                        text = if (tpt.hasData) nplPctText else "-",
+                                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                                        fontSize = 9.5.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        maxLines = 1
+                                                    )
+                                                    if (tpt.hasData) {
+                                                        Text(
+                                                            text = "(${formatter.format(tpt.nplDeb)})",
+                                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = Color(0xFFE0F2FE).copy(alpha = 0.85f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                }
+                                                if (tpt.hasData) {
+                                                    Text(
+                                                        text = nplOsText,
+                                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                                        fontSize = adaptiveOsFontSize(nplOsText, maxSp = 9.2f, minSp = 7.4f),
+                                                        letterSpacing = (-0.2).sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(0xFFFECDD3),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(start = 9.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -2802,476 +2856,638 @@ fun BerandaScreenView(
                         .padding(top = 4.dp, bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-            // Top Action Card (compact): Rencana Kunjungan
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .testTag("beranda_kunjungan_button")
-                    .clickable(onClick = onOpenKunjungan),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFFFF8F1),
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, Color(0xFFFED7AA))
+            // ==================== ZONA 1: AKSI HARIAN (2 Kolom) ====================
+            val hasKunjungan = loggedInPN.isNotBlank() && kunjunganKeys.isNotEmpty()
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Text(
+                    text = "Aksi Harian",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF475569),
+                    letterSpacing = 0.2.sp,
+                    modifier = Modifier.padding(start = 2.dp)
+                )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(Color(0xFFFFEDD5), RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.EventNote,
-                            contentDescription = "Kunjungan",
-                            tint = Color(0xFFEA580C),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Rencana Kunjungan",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF7C2D12),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 6.dp),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (loggedInPN.isNotBlank()) {
-                                BerandaDebtorCountBadge(
-                                    countText = formatter.format(kunjunganKeys.size),
-                                    accentColor = if (kunjunganKeys.isNotEmpty()) Color(0xFFEA580C) else Color(0xFF94A3B8),
-                                    contentDescription = "Total Nasabah Kunjungan"
-                                )
-                            }
-                        }
-                        Text(
-                            text = if (loggedInPN.isBlank()) {
-                                "Login PN untuk mengelola rencana kunjungan"
-                            } else {
-                                "Tgl $activeVisitDateStr"
-                            },
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF9A3412),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    // Rencana Kunjungan
+                    val kunjAccent = if (hasKunjungan) Color(0xFFEA580C) else Color(0xFF64748B)
+                    val kunjBg = if (hasKunjungan) Color(0xFFFFFBF7) else Color(0xFFF8FAFC)
+                    val kunjBorder = if (hasKunjungan) Color(0xFFFED7AA) else Color(0xFFE2E8F0)
+                    val kunjIconBg = if (hasKunjungan) Color(0xFFFFEDD5) else Color(0xFFF1F5F9)
                     Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFEA580C)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Kunjungan",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(12.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Second Action Card (compact): Kelolaan Nasabah
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .testTag("beranda_kelolaan_card")
-                    .clickable(onClick = onOpenKelolaan),
-                shape = RoundedCornerShape(14.dp),
-                color = Color(0xFFF8FBFF),
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, Color(0xFFE2ECF8))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
                         modifier = Modifier
-                            .size(32.dp)
-                            .background(Color(0xFFE1EEFF), RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .heightIn(min = 82.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .testTag("beranda_kunjungan_button")
+                            .clickable(onClick = onOpenKunjungan),
+                        shape = RoundedCornerShape(14.dp),
+                        color = kunjBg,
+                        shadowElevation = if (hasKunjungan) 1.5.dp else 0.dp,
+                        border = BorderStroke(1.dp, kunjBorder)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Groups,
-                            contentDescription = "Kelolaan Nasabah",
-                            tint = Color(0xFF005FAF),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(1.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(
-                                text = "Kelolaan Nasabah",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A),
-                                modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (loggedInPN.isNotBlank()) {
-                                BerandaDebtorCountBadge(
-                                    countText = formatter.format(kelolaanActiveSummary.debtors),
-                                    accentColor = if (kelolaanActiveSummary.debtors > 0) Color(0xFF005FAF) else Color(0xFF94A3B8),
-                                    contentDescription = "Total Nasabah Kelolaan"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(kunjIconBg, RoundedCornerShape(9.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.EventNote,
+                                        contentDescription = "Rencana Kunjungan",
+                                        tint = kunjAccent,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                if (loggedInPN.isNotBlank()) {
+                                    BerandaDebtorCountBadge(
+                                        countText = formatter.format(kunjunganKeys.size),
+                                        accentColor = if (hasKunjungan) Color(0xFFEA580C) else Color(0xFF94A3B8),
+                                        contentDescription = "Total Nasabah Kunjungan",
+                                        showCheckWhenZero = true,
+                                        isZero = !hasKunjungan
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Rencana Kunjungan",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasKunjungan) Color(0xFF7C2D12) else Color(0xFF334155),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (loggedInPN.isBlank()) "Login PN dulu" else "Tgl $activeVisitDateStr",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (hasKunjungan) Color(0xFF9A3412) else Color(0xFF64748B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Buka Rencana Kunjungan",
+                                        tint = kunjAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
                             }
                         }
-                        val kelolaanSubtitle = if (loggedInPN.isBlank()) {
-                            "Login PN Mantri untuk melihat kelolaan pribadi"
-                        } else {
-                            val dateSuffix = if (latestDateText.isNotBlank()) " • $latestDateText" else ""
-                            "${formatFullIdr(kelolaanActiveSummary.os, formatter)}$dateSuffix"
-                        }
-                        Text(
-                            text = kelolaanSubtitle,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF475569),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "Buka Kelolaan",
-                        tint = Color(0xFF005FAF),
-                        modifier = Modifier.size(18.dp)
-                    )
+
+                    // Kelolaan Nasabah
+                    val hasKelolaan = loggedInPN.isNotBlank() && kelolaanActiveSummary.debtors > 0
+                    val kelAccent = if (hasKelolaan || loggedInPN.isBlank()) Color(0xFF005FAF) else Color(0xFF64748B)
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .heightIn(min = 82.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .testTag("beranda_kelolaan_card")
+                            .clickable(onClick = onOpenKelolaan),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        shadowElevation = 1.5.dp,
+                        border = BorderStroke(1.dp, Color(0xFFDBEAFE))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .background(Color(0xFFEFF6FF), RoundedCornerShape(9.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Groups,
+                                        contentDescription = "Kelolaan Nasabah",
+                                        tint = kelAccent,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                                if (loggedInPN.isNotBlank()) {
+                                    BerandaDebtorCountBadge(
+                                        countText = formatter.format(kelolaanActiveSummary.debtors),
+                                        accentColor = if (hasKelolaan) Color(0xFF005FAF) else Color(0xFF94A3B8),
+                                        contentDescription = "Total Nasabah Kelolaan",
+                                        showCheckWhenZero = true,
+                                        isZero = !hasKelolaan
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Kelolaan Nasabah",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F172A),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    val kelSub = if (loggedInPN.isBlank()) {
+                                        "Login PN Mantri"
+                                    } else {
+                                        formatFullIdr(kelolaanActiveSummary.os, formatter)
+                                    }
+                                    Text(
+                                        text = kelSub,
+                                        fontSize = if (loggedInPN.isBlank()) 10.sp else adaptiveOsFontSize(kelSub, maxSp = 10.8f, minSp = 8.8f),
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (loggedInPN.isBlank()) Color(0xFF64748B) else Color(0xFF005FAF),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Buka Kelolaan",
+                                        tint = kelAccent,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            // 2 Side-by-Side Popup Action Buttons (compact): Kualitas & Segmen
+            // ==================== ZONA 2: PORTOFOLIO ====================
             val kualitasTotalDeb = (lancarDeb + smlDeb + nplDeb).takeIf { it > 0 } ?: activeScopeSummary.debtors
             val segmenTotalCount = segmenKelolaanGroups.size
             val segmenTotalDeb = remember(segmenKelolaanGroups) { segmenKelolaanGroups.sumOf { it.third } }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Max),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .heightIn(min = 52.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { showKualitasSheet = true }
-                        .testTag("beranda_btn_kualitas"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFF8FBFF),
-                    shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, Color(0xFFDBEAFE))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .background(Color(0xFFDBEAFE), RoundedCornerShape(7.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.VerifiedUser,
-                                        contentDescription = "Kualitas Kredit",
-                                        tint = Color(0xFF005FAF),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "Kualitas",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            BerandaDebtorCountBadge(
-                                countText = formatter.format(kualitasTotalDeb),
-                                accentColor = if (kualitasTotalDeb > 0) Color(0xFF005FAF) else Color(0xFF94A3B8),
-                                contentDescription = "Total Data Kualitas",
-                                modifier = Modifier.testTag("beranda_badge_kualitas")
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(3.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "SML ${String.format(Locale.US, "%.1f", smlOsPct)}% • NPL ${String.format(Locale.US, "%.1f", nplOsPct)}%",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF475569),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Lihat Kualitas",
-                                tint = Color(0xFF005FAF),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .heightIn(min = 52.dp)
-                        .minimumInteractiveComponentSize()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { showSegmenSheet = true }
-                        .testTag("beranda_btn_segmen"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFF8FBFF),
-                    shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, Color(0xFFE0E7FF))
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 9.dp, vertical = 7.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(24.dp)
-                                        .background(Color(0xFFE0E7FF), RoundedCornerShape(7.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Category,
-                                        contentDescription = "Segmen Kelolaan",
-                                        tint = Color(0xFF4338CA),
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "Segmen",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-
-                            BerandaDebtorCountBadge(
-                                countText = formatter.format(segmenTotalDeb),
-                                accentColor = if (segmenTotalDeb > 0) Color(0xFF4338CA) else Color(0xFF94A3B8),
-                                contentDescription = "Total Data Segmen",
-                                modifier = Modifier.testTag("beranda_badge_segmen")
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(3.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${formatter.format(segmenTotalCount)} Segmen • ${effectiveScope.label}",
-                                fontSize = 9.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF475569),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = "Lihat Segmen",
-                                tint = Color(0xFF4338CA),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Pipeline Pinjaman Button (below Kualitas & Segmen)
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 58.dp)
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable {
-                        onOpenCustomerListPage(
-                            BerandaCustomerListPageRequest(
-                                filterType = BerandaListFilterType.PIPELINE,
-                                filterValue = "Pipeline Pinjaman",
-                                scopeLabel = effectiveScope.label,
-                                customers = pipelineCustomers,
-                                savingsSaldoByKey = savingsSaldoByKey,
-                                pipelineKupedesKuningKeys = pipelineKupedesKuningKeys,
-                                pipelineLupusKeys = pipelineLupusKeys,
-                                pipelineLupusPaidLabelByKey = pipelineLupusPaidLabelByKey
-                            )
-                        )
-                    }
-                    .testTag("beranda_btn_pipeline_pinjaman"),
-                shape = RoundedCornerShape(16.dp),
-                color = Color(0xFFF3FBF7),
-                shadowElevation = 2.dp,
-                border = BorderStroke(1.dp, Color(0xFFA7F3D0))
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
+                    Text(
+                        text = "Portofolio",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF475569),
+                        letterSpacing = 0.2.sp
+                    )
+                    Text(
+                        text = effectiveScope.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF64748B)
+                    )
+                }
+
+                // 2 Side-by-Side: Kualitas (with 3-color progress bar) & Segmen
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
                         modifier = Modifier
-                            .size(34.dp)
-                            .background(Color(0xFFD1FAE5), RoundedCornerShape(10.dp)),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .heightIn(min = 68.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showKualitasSheet = true }
+                            .testTag("beranda_btn_kualitas"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        shadowElevation = 1.5.dp,
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
-                            contentDescription = "Pipeline Pinjaman",
-                            tint = Color(0xFF047857),
-                            modifier = Modifier.size(19.dp)
-                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .background(Color(0xFFEFF6FF), RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.VerifiedUser,
+                                            contentDescription = "Kualitas Kredit",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Kualitas",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BerandaDebtorCountBadge(
+                                    countText = formatter.format(kualitasTotalDeb),
+                                    accentColor = if (kualitasTotalDeb > 0) Color(0xFF005FAF) else Color(0xFF94A3B8),
+                                    contentDescription = "Total Data Kualitas",
+                                    modifier = Modifier.testTag("beranda_badge_kualitas")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Proportional 3-color health bar: Lancar / SML / NPL
+                            val barTotal = (lancarOsPct + smlOsPct + nplOsPct).coerceAtLeast(0.0)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFE2E8F0)),
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                if (barTotal > 0.0) {
+                                    if (lancarOsPct > 0.0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(lancarOsPct.toFloat().coerceAtLeast(0.01f))
+                                                .fillMaxHeight()
+                                                .background(Color(0xFF16A34A))
+                                        )
+                                    }
+                                    if (smlOsPct > 0.0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(smlOsPct.toFloat().coerceAtLeast(0.01f))
+                                                .fillMaxHeight()
+                                                .background(Color(0xFFF59E0B))
+                                        )
+                                    }
+                                    if (nplOsPct > 0.0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(nplOsPct.toFloat().coerceAtLeast(0.01f))
+                                                .fillMaxHeight()
+                                                .background(Color(0xFFDC2626))
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "SML ${String.format(Locale.US, "%.1f", smlOsPct)}% • NPL ${String.format(Locale.US, "%.1f", nplOsPct)}%",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF475569),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Lihat Kualitas",
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
                     }
 
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .heightIn(min = 68.dp)
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { showSegmenSheet = true }
+                            .testTag("beranda_btn_segmen"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.White,
+                        shadowElevation = 1.5.dp,
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .background(Color(0xFFEFF6FF), RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Category,
+                                            contentDescription = "Segmen Kelolaan",
+                                            tint = Color(0xFF005FAF),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "Segmen",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0F172A),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BerandaDebtorCountBadge(
+                                    countText = formatter.format(segmenTotalDeb),
+                                    accentColor = if (segmenTotalDeb > 0) Color(0xFF005FAF) else Color(0xFF94A3B8),
+                                    contentDescription = "Total Data Segmen",
+                                    modifier = Modifier.testTag("beranda_badge_segmen")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            // Clean visual proportion hint for top 3 segments
+                            val topSegSum = remember(segmenKelolaanGroups) {
+                                segmenKelolaanGroups.sumOf { it.second }.coerceAtLeast(0.0)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFE2E8F0)),
+                                horizontalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                if (topSegSum > 0.0) {
+                                    val barPalette = listOf(Color(0xFF005FAF), Color(0xFF38BDF8), Color(0xFF93C5FD), Color(0xFFCBD5E1))
+                                    segmenKelolaanGroups.take(4).forEachIndexed { idx, seg ->
+                                        if (seg.second > 0.0) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight((seg.second / topSegSum).toFloat().coerceAtLeast(0.02f))
+                                                    .fillMaxHeight()
+                                                    .background(barPalette.getOrElse(idx) { Color(0xFFCBD5E1) })
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${formatter.format(segmenTotalCount)} Segmen aktif",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF475569),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Lihat Segmen",
+                                    tint = Color(0xFF64748B),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Pipeline Pinjaman (Compact growth accent + 4 mini-chips)
+                val hasPipeline = pipelineSummary.debtors > 0
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(13.dp))
+                        .clickable {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.PIPELINE,
+                                    filterValue = "Pipeline Pinjaman",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = pipelineCustomers,
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    pipelineKupedesKuningKeys = pipelineKupedesKuningKeys,
+                                    pipelineLupusKeys = pipelineLupusKeys,
+                                    pipelineLupusPaidLabelByKey = pipelineLupusPaidLabelByKey
+                                )
+                            )
+                        }
+                        .testTag("beranda_btn_pipeline_pinjaman"),
+                    shape = RoundedCornerShape(13.dp),
+                    color = if (hasPipeline) Color(0xFFF3FBF7) else Color(0xFFF8FAFC),
+                    shadowElevation = if (hasPipeline) 1.dp else 0.dp,
+                    border = BorderStroke(1.dp, if (hasPipeline) Color(0xFFA7F3D0) else Color(0xFFE2E8F0))
+                ) {
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Pipeline Pinjaman",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF0F172A),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .background(if (hasPipeline) Color(0xFFD1FAE5) else Color(0xFFF1F5F9), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                                    contentDescription = "Pipeline Pinjaman",
+                                    tint = if (hasPipeline) Color(0xFF047857) else Color(0xFF64748B),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Pipeline Pinjaman",
+                                    fontSize = 11.8.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasPipeline) Color(0xFF0F172A) else Color(0xFF64748B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = formatFullIdr(pipelineSummary.os, formatter),
+                                    fontSize = 10.2.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (hasPipeline) Color(0xFF047857) else Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
                             BerandaDebtorCountBadge(
                                 countText = formatter.format(pipelineSummary.debtors),
-                                accentColor = if (pipelineSummary.debtors > 0) Color(0xFF047857) else Color(0xFF94A3B8),
+                                accentColor = if (hasPipeline) Color(0xFF047857) else Color(0xFF94A3B8),
                                 contentDescription = "Total Debitur Pipeline Pinjaman",
+                                iconSize = 9.dp,
+                                fontSize = 9.5.sp,
+                                horizontalPadding = 5.dp,
+                                verticalPadding = 1.5.dp,
+                                showCheckWhenZero = true,
+                                isZero = !hasPipeline,
                                 modifier = Modifier.testTag("beranda_badge_pipeline_pinjaman")
                             )
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Buka Pipeline Pinjaman",
+                                tint = if (hasPipeline) Color(0xFF047857) else Color(0xFF94A3B8),
+                                modifier = Modifier.size(14.dp)
+                            )
                         }
-                        Text(
-                            text = "${formatFullIdr(pipelineSummary.os, formatter)} • KUR ${formatter.format(pipelineKurCount)} • Kupedes ${formatter.format(pipelineKupedesCount)} • Kuning ${formatter.format(pipelineKupedesKuningCount)} • Lupus ${formatter.format(pipelineLupusCount)}",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF475569),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
 
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "Buka Pipeline Pinjaman",
-                        tint = Color(0xFF047857),
-                        modifier = Modifier.size(18.dp)
-                    )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            BerandaPipelineMiniChip(
+                                label = "KUR",
+                                countText = formatter.format(pipelineKurCount),
+                                hasValue = pipelineKurCount > 0,
+                                accentColor = Color(0xFF047857),
+                                containerColor = Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            BerandaPipelineMiniChip(
+                                label = "Kupedes",
+                                countText = formatter.format(pipelineKupedesCount),
+                                hasValue = pipelineKupedesCount > 0,
+                                accentColor = Color(0xFF047857),
+                                containerColor = Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            BerandaPipelineMiniChip(
+                                label = "Kuning",
+                                countText = formatter.format(pipelineKupedesKuningCount),
+                                hasValue = pipelineKupedesKuningCount > 0,
+                                accentColor = Color(0xFFB45309),
+                                containerColor = if (pipelineKupedesKuningCount > 0) Color(0xFFFFFBEB) else Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                            BerandaPipelineMiniChip(
+                                label = "Lupus",
+                                countText = formatter.format(pipelineLupusCount),
+                                hasValue = pipelineLupusCount > 0,
+                                accentColor = Color(0xFF005FAF),
+                                containerColor = if (pipelineLupusCount > 0) Color(0xFFEFF6FF) else Color.White,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
             }
 
-            // Pantauan Khusus Section (below Kualitas & Segmen): Tusim, Tucil <100 rb, Tunggakan <6 bln
+            // ==================== ZONA 3: PANTAUAN TUNGGAKAN (Option A: 2 Prioritas + 2 + 1) ====================
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("beranda_pantauan_khusus_section"),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3282,146 +3498,39 @@ fun BerandaScreenView(
                         Icon(
                             imageVector = Icons.Default.Warning,
                             contentDescription = null,
-                            tint = Color(0xFF0F766E),
-                            modifier = Modifier.size(18.dp)
+                            tint = Color(0xFFBE123C),
+                            modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Pantauan Tunggakan",
-                            fontSize = 14.5.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF0F172A)
                         )
                     }
                     Text(
                         text = effectiveScope.label,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF64748B)
                     )
                 }
 
+                // Baris 1: 2 Kartu Prioritas Utama — New NPL & New SML (lebih besar & menonjol)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    BerandaAlertMiniCard(
-                        title = "Tusim",
-                        osText = formatFullIdr(tusimSummary.os, formatter),
-                        debText = formatter.format(tusimSummary.debtors),
-                        hasDebtors = tusimSummary.debtors > 0,
-                        accentColor = Color(0xFF0F766E),
-                        containerColor = Color(0xFFF0FDFA),
-                        borderColor = Color(0xFF99F6E4),
-                        onClick = {
-                            onOpenCustomerListPage(
-                                BerandaCustomerListPageRequest(
-                                    filterType = BerandaListFilterType.TUSIM,
-                                    filterValue = "Tusim",
-                                    scopeLabel = effectiveScope.label,
-                                    customers = tusimData.customers.map { it.customer },
-                                    savingsSaldoByKey = savingsSaldoByKey
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("beranda_card_tusim")
-                    )
-                    BerandaAlertMiniCard(
-                        title = "Tucil <100 rb",
-                        osText = formatFullIdr(tucilSummary.os, formatter),
-                        debText = formatter.format(tucilSummary.debtors),
-                        hasDebtors = tucilSummary.debtors > 0,
-                        accentColor = Color(0xFFC2410C),
-                        containerColor = Color(0xFFFFF7ED),
-                        borderColor = Color(0xFFFED7AA),
-                        onClick = {
-                            onOpenCustomerListPage(
-                                BerandaCustomerListPageRequest(
-                                    filterType = BerandaListFilterType.TUCIL,
-                                    filterValue = "Tucil <100 rb",
-                                    scopeLabel = effectiveScope.label,
-                                    customers = tucilData.customers.map { it.customer },
-                                    savingsSaldoByKey = savingsSaldoByKey,
-                                    collectionReportMap = collectionReportMap
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("beranda_card_tucil")
-                    )
-                    BerandaAlertMiniCard(
-                        title = "Tunggakan <6 bln",
-                        osText = formatFullIdr(tunggakanUnder6Summary.os, formatter),
-                        debText = formatter.format(tunggakanUnder6Summary.debtors),
-                        hasDebtors = tunggakanUnder6Summary.debtors > 0,
-                        accentColor = Color(0xFFBE123C),
-                        containerColor = Color(0xFFFFF1F2),
-                        borderColor = Color(0xFFFECDD3),
-                        onClick = {
-                            onOpenCustomerListPage(
-                                BerandaCustomerListPageRequest(
-                                    filterType = BerandaListFilterType.TUNGGAKAN_UNDER_6,
-                                    filterValue = "Tunggakan <6 bln",
-                                    scopeLabel = effectiveScope.label,
-                                    customers = tunggakanUnder6Data.customers.map { it.customer },
-                                    savingsSaldoByKey = savingsSaldoByKey,
-                                    collectionReportMap = collectionReportMap
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("beranda_card_tunggakan_under_6")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    BerandaAlertMiniCard(
-                        title = "New SML",
-                        osText = formatFullIdr(newSmlSummary.os, formatter),
-                        debText = formatter.format(newSmlSummary.debtors),
-                        hasDebtors = newSmlSummary.debtors > 0,
-                        accentColor = PantauanCategory.NEW_SML.accentColor,
-                        containerColor = PantauanCategory.NEW_SML.containerColor,
-                        borderColor = PantauanCategory.NEW_SML.borderColor,
-                        onClick = {
-                            onOpenCustomerListPage(
-                                BerandaCustomerListPageRequest(
-                                    filterType = BerandaListFilterType.NEW_SML,
-                                    filterValue = "New SML",
-                                    scopeLabel = effectiveScope.label,
-                                    customers = newSmlData.customers.map { it.customer },
-                                    savingsSaldoByKey = savingsSaldoByKey,
-                                    kolekTransitionByKey = kolekTransitionByKey,
-                                    collectionReportMap = collectionReportMap
-                                )
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("beranda_card_new_sml")
-                    )
-                    BerandaAlertMiniCard(
+                    BerandaPriorityAlertCard(
                         title = "New NPL",
                         osText = formatFullIdr(newNplSummary.os, formatter),
                         debText = formatter.format(newNplSummary.debtors),
                         hasDebtors = newNplSummary.debtors > 0,
-                        accentColor = PantauanCategory.NEW_NPL.accentColor,
-                        containerColor = PantauanCategory.NEW_NPL.containerColor,
-                        borderColor = PantauanCategory.NEW_NPL.borderColor,
+                        accentColor = Color(0xFFBE123C),
+                        containerColor = Color(0xFFFFF5F6),
+                        borderColor = Color(0xFFFECDD3),
                         onClick = {
                             onOpenCustomerListPage(
                                 BerandaCustomerListPageRequest(
@@ -3440,7 +3549,118 @@ fun BerandaScreenView(
                             .fillMaxHeight()
                             .testTag("beranda_card_new_npl")
                     )
+                    BerandaPriorityAlertCard(
+                        title = "New SML",
+                        osText = formatFullIdr(newSmlSummary.os, formatter),
+                        debText = formatter.format(newSmlSummary.debtors),
+                        hasDebtors = newSmlSummary.debtors > 0,
+                        accentColor = Color(0xFFD97706),
+                        containerColor = Color(0xFFFFFBF0),
+                        borderColor = Color(0xFFFDE68A),
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.NEW_SML,
+                                    filterValue = "New SML",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = newSmlData.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    kolekTransitionByKey = kolekTransitionByKey,
+                                    collectionReportMap = collectionReportMap
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("beranda_card_new_sml")
+                    )
                 }
+
+                // Baris 2: 2 Kartu Sekunder Lega — Tunggakan <6 bln & Tusim
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BerandaAlertMiniCard(
+                        title = "Tunggakan <6 bln",
+                        osText = formatFullIdr(tunggakanUnder6Summary.os, formatter),
+                        debText = formatter.format(tunggakanUnder6Summary.debtors),
+                        hasDebtors = tunggakanUnder6Summary.debtors > 0,
+                        accentColor = Color(0xFFBE123C),
+                        containerColor = Color.White,
+                        borderColor = Color(0xFFFECDD3),
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.TUNGGAKAN_UNDER_6,
+                                    filterValue = "Tunggakan <6 bln",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = tunggakanUnder6Data.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey,
+                                    collectionReportMap = collectionReportMap
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("beranda_card_tunggakan_under_6")
+                    )
+                    BerandaAlertMiniCard(
+                        title = "Tusim",
+                        osText = formatFullIdr(tusimSummary.os, formatter),
+                        debText = formatter.format(tusimSummary.debtors),
+                        hasDebtors = tusimSummary.debtors > 0,
+                        accentColor = Color(0xFF005FAF),
+                        containerColor = Color.White,
+                        borderColor = Color(0xFFBFDBFE),
+                        onClick = {
+                            onOpenCustomerListPage(
+                                BerandaCustomerListPageRequest(
+                                    filterType = BerandaListFilterType.TUSIM,
+                                    filterValue = "Tusim",
+                                    scopeLabel = effectiveScope.label,
+                                    customers = tusimData.customers.map { it.customer },
+                                    savingsSaldoByKey = savingsSaldoByKey
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("beranda_card_tusim")
+                    )
+                }
+
+                // Baris 3: 1 Kartu Lebar Ringkas — Tucil <100 rb
+                BerandaWideAlertCard(
+                    title = "Tucil <100 rb",
+                    subtitle = if (tucilSummary.debtors > 0) "Nominal tunggakan di bawah Rp 100.000" else "Tidak ada tunggakan kecil",
+                    osText = formatFullIdr(tucilSummary.os, formatter),
+                    debText = formatter.format(tucilSummary.debtors),
+                    hasDebtors = tucilSummary.debtors > 0,
+                    accentColor = Color(0xFFEA580C),
+                    containerColor = Color.White,
+                    borderColor = Color(0xFFFED7AA),
+                    onClick = {
+                        onOpenCustomerListPage(
+                            BerandaCustomerListPageRequest(
+                                filterType = BerandaListFilterType.TUCIL,
+                                filterValue = "Tucil <100 rb",
+                                scopeLabel = effectiveScope.label,
+                                customers = tucilData.customers.map { it.customer },
+                                savingsSaldoByKey = savingsSaldoByKey,
+                                collectionReportMap = collectionReportMap
+                            )
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("beranda_card_tucil")
+                )
             }
 
         }
@@ -4994,6 +5214,30 @@ private fun KualitasPopupItemCard(
     }
 }
 
+private data class SegmenColorTheme(
+    val accent: Color,
+    val container: Color,
+    val border: Color
+)
+
+private val SEGMEN_COLOR_PALETTE = listOf(
+    SegmenColorTheme(Color(0xFF005FAF), Color(0xFFEFF6FF), Color(0xFFBFDBFE)), // Blue
+    SegmenColorTheme(Color(0xFF16A34A), Color(0xFFF0FDF4), Color(0xFFBBF7D0)), // Green
+    SegmenColorTheme(Color(0xFFD97706), Color(0xFFFFFBEB), Color(0xFFFDE68A)), // Amber
+    SegmenColorTheme(Color(0xFF7C3AED), Color(0xFFF5F3FF), Color(0xFFDDD6FE)), // Violet
+    SegmenColorTheme(Color(0xFFDC2626), Color(0xFFFEF2F2), Color(0xFFFECACA)), // Red
+    SegmenColorTheme(Color(0xFF0891B2), Color(0xFFECFEFF), Color(0xFFA5F3FC)), // Cyan
+    SegmenColorTheme(Color(0xFFDB2777), Color(0xFFFDF2F8), Color(0xFFFBCFE8)), // Pink
+    SegmenColorTheme(Color(0xFF0F766E), Color(0xFFF0FDFA), Color(0xFF99F6E4)), // Teal
+    SegmenColorTheme(Color(0xFFEA580C), Color(0xFFFFF7ED), Color(0xFFFED7AA)), // Orange
+    SegmenColorTheme(Color(0xFF4F46E5), Color(0xFFEEF2FF), Color(0xFFC7D2FE)), // Indigo
+    SegmenColorTheme(Color(0xFF65A30D), Color(0xFFF7FEE7), Color(0xFFD9F99D)), // Lime
+    SegmenColorTheme(Color(0xFF9333EA), Color(0xFFFAF5FF), Color(0xFFE9D5FF))  // Purple
+)
+
+private fun segmenColorAt(index: Int): SegmenColorTheme =
+    SEGMEN_COLOR_PALETTE[index % SEGMEN_COLOR_PALETTE.size]
+
 @Composable
 private fun SegmenPopupBottomSheet(
     segmenGroups: List<Triple<String, Double, Int>>,
@@ -5007,6 +5251,7 @@ private fun SegmenPopupBottomSheet(
     val segmenTotalOs = remember(segmenGroups, totalOs) {
         segmenGroups.sumOf { it.second }.takeIf { it > 0.0 } ?: totalOs
     }
+    val safeSumOs = remember(segmenTotalOs) { segmenTotalOs.coerceAtLeast(1.0) }
     val totalDeb = remember(segmenGroups) { segmenGroups.sumOf { it.third } }
 
     AnimatedBerandaBottomSheet(onDismiss = onDismiss) { requestDismiss ->
@@ -5015,8 +5260,10 @@ private fun SegmenPopupBottomSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
                 .testTag("beranda_segmen_bottom_sheet")
         ) {
+            // Header mirrors KualitasPopupBottomSheet (scope + deb + total OS inline)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -5036,13 +5283,13 @@ private fun SegmenPopupBottomSheet(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFFE0E7FF)
+                            color = Color(0xFFEBF4FF)
                         ) {
                             Text(
-                                text = "$scopeLabel • ${segmenGroups.size} Segmen",
+                                text = scopeLabel,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF4338CA),
+                                color = Color(0xFF005FAF),
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -5060,9 +5307,19 @@ private fun SegmenPopupBottomSheet(
                                 text = formatter.format(totalDeb),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF475569)
+                                color = Color(0xFF475569),
+                                style = TextStyle(fontFeatureSettings = "tnum")
                             )
                         }
+                        Text(
+                            text = "• ${formatFullIdr(segmenTotalOs, formatter)}",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F172A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
                     }
                 }
 
@@ -5078,47 +5335,42 @@ private fun SegmenPopupBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            if (segmenGroups.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(12.dp))
 
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color(0xFFF8FBFF),
-                border = BorderStroke(1.dp, Color(0xFFDBEAFE)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
+                // Stacked proportion bar colored distinctly per segment (matches Kualitas popup)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xFFF1F5F9)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = "Total OS Segmen",
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF475569)
-                    )
-                    val totalSegmenOsText = formatFullIdr(segmenTotalOs, formatter)
-                    Text(
-                        text = totalSegmenOsText,
-                        fontSize = adaptiveOsFontSize(totalSegmenOsText, maxSp = 12f),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF005FAF)
-                    )
+                    segmenGroups.forEachIndexed { idx, (_, segOs, _) ->
+                        if (segOs > 0.0) {
+                            val weightVal = (segOs / safeSumOs).toFloat().coerceAtLeast(0.015f)
+                            Box(
+                                modifier = Modifier
+                                    .weight(weightVal)
+                                    .fillMaxHeight()
+                                    .background(segmenColorAt(idx).accent)
+                            )
+                        }
+                    }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+            } else {
+                Spacer(modifier = Modifier.height(10.dp))
+            }
 
             if (segmenGroups.isEmpty()) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = Color(0xFFF8FAFC),
                     border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 24.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
@@ -5130,13 +5382,13 @@ private fun SegmenPopupBottomSheet(
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .background(Color(0xFFE0E7FF), CircleShape),
+                                .background(Color(0xFFEFF6FF), CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PieChart,
                                 contentDescription = null,
-                                tint = Color(0xFF4338CA),
+                                tint = Color(0xFF005FAF),
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -5173,119 +5425,127 @@ private fun SegmenPopupBottomSheet(
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
                         .testTag("beranda_segmen_sheet_list"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 8.dp)
                 ) {
                     itemsIndexed(
                         items = pagedSegmenGroups.visibleItems,
                         key = { idx, item -> "${item.first}_$idx" }
                     ) { idx, (segName, segOs, segDeb) ->
+                        val colorTheme = segmenColorAt(idx)
                         val sharePct = if (segmenTotalOs > 0.0) (segOs / segmenTotalOs) * 100.0 else 0.0
+                        val pctText = if (sharePct >= 99.95) {
+                            "100%"
+                        } else {
+                            "${String.format(Locale.US, "%.1f", sharePct)}%"
+                        }
                         val progressRatio = (sharePct / 100.0).toFloat().coerceIn(0f, 1f)
+                        val segOsText = formatFullIdr(segOs, formatter)
+
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItem()
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable { requestDismiss { onSelectSegmen(segName) } }
                                 .testTag("beranda_segmen_${segName.lowercase().replace(" ", "_")}"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color(0xFFF8FAFC),
-                            border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+                            shape = RoundedCornerShape(16.dp),
+                            color = colorTheme.container,
+                            border = BorderStroke(1.dp, colorTheme.border)
                         ) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                // Percentage circle matching KualitasPopupItemCard
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .background(Color.White, CircleShape)
+                                        .border(2.dp, colorTheme.accent.copy(alpha = 0.25f), CircleShape),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(26.dp)
-                                                .background(Color(0xFFE0E7FF), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Text(
-                                                text = "${idx + 1}",
-                                                fontSize = 10.5.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFF4338CA)
-                                            )
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = segName,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF0F172A),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${String.format(Locale.US, "%.1f", sharePct)}% dari Total OS",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color(0xFF64748B)
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = pctText,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = colorTheme.accent,
+                                        maxLines = 1,
+                                        style = TextStyle(fontFeatureSettings = "tnum")
+                                    )
+                                }
 
-                                    Column(
-                                        horizontalAlignment = Alignment.End,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = segName,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = colorTheme.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+
+                                    // Inline row: OS nominal & jumlah debitur sejajar
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Text(
+                                            text = segOsText,
+                                            fontSize = adaptiveOsFontSize(segOsText, maxSp = 12.2f, minSp = 9.8f),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFF0F172A),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp),
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Person,
                                                 contentDescription = "Jumlah Debitur",
-                                                tint = Color(0xFF005FAF),
-                                                modifier = Modifier.size(11.dp)
+                                                tint = colorTheme.accent,
+                                                modifier = Modifier.size(12.dp)
                                             )
                                             Text(
                                                 text = formatter.format(segDeb),
-                                                fontSize = 10.5.sp,
+                                                fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color(0xFF334155)
+                                                color = Color(0xFF334155),
+                                                maxLines = 1,
+                                                style = TextStyle(fontFeatureSettings = "tnum")
                                             )
                                         }
-                                        val segOsText = formatFullIdr(segOs, formatter)
-                                        Text(
-                                            text = segOsText,
-                                            fontSize = adaptiveOsFontSize(segOsText, maxSp = 12f),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF005FAF),
-                                            maxLines = 1
-                                        )
                                     }
-                                }
 
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0xFFE2E8F0))
-                                ) {
+                                    // Colored bar below OS & debtor row matching segment color
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxWidth(fraction = progressRatio.coerceAtLeast(0.02f))
-                                            .fillMaxHeight()
-                                            .background(Color(0xFF005FAF), RoundedCornerShape(999.dp))
-                                    )
+                                            .fillMaxWidth()
+                                            .height(5.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(Color.White.copy(alpha = 0.85f))
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(fraction = progressRatio.coerceAtLeast(0.02f))
+                                                .fillMaxHeight()
+                                                .background(colorTheme.accent, RoundedCornerShape(999.dp))
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -5296,7 +5556,7 @@ private fun SegmenPopupBottomSheet(
                             LazyLoadingFooterRow(
                                 visibleCount = pagedSegmenGroups.visibleItems.size,
                                 totalCount = pagedSegmenGroups.totalCount,
-                                accentColor = Color(0xFF4338CA)
+                                accentColor = Color(0xFF005FAF)
                             )
                         }
                     }
@@ -7523,11 +7783,15 @@ private fun BerandaDebtorCountBadge(
     iconSize: Dp = 10.dp,
     fontSize: TextUnit = 10.sp,
     horizontalPadding: Dp = 6.dp,
-    verticalPadding: Dp = 2.dp
+    verticalPadding: Dp = 2.dp,
+    showCheckWhenZero: Boolean = false,
+    isZero: Boolean = false
 ) {
+    val badgeBg = if (showCheckWhenZero && isZero) Color(0xFFDCFCE7) else accentColor
+    val badgeFg = if (showCheckWhenZero && isZero) Color(0xFF15803D) else Color.White
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = accentColor,
+        color = badgeBg,
         modifier = modifier
     ) {
         Row(
@@ -7536,17 +7800,18 @@ private fun BerandaDebtorCountBadge(
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.Person,
+                imageVector = if (showCheckWhenZero && isZero) Icons.Default.Check else Icons.Default.Person,
                 contentDescription = contentDescription,
-                tint = Color.White,
+                tint = badgeFg,
                 modifier = Modifier.size(iconSize)
             )
             Text(
                 text = countText,
                 fontSize = fontSize,
                 fontWeight = FontWeight.ExtraBold,
-                color = Color.White,
-                maxLines = 1
+                color = badgeFg,
+                maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum")
             )
         }
     }
@@ -7637,6 +7902,151 @@ private fun CompactBerandaSearchField(
 }
 
 @Composable
+private fun BerandaPipelineMiniChip(
+    label: String,
+    countText: String,
+    hasValue: Boolean,
+    accentColor: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = if (hasValue) containerColor else Color(0xFFF1F5F9),
+        border = BorderStroke(
+            width = 0.8.dp,
+            color = if (hasValue) accentColor.copy(alpha = 0.25f) else Color(0xFFE2E8F0)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 3.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (hasValue) Color(0xFF475569) else Color(0xFF94A3B8),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(2.5.dp))
+            Text(
+                text = countText,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (hasValue) accentColor else Color(0xFF94A3B8),
+                maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+        }
+    }
+}
+
+@Composable
+private fun BerandaPriorityAlertCard(
+    title: String,
+    osText: String,
+    debText: String,
+    hasDebtors: Boolean,
+    accentColor: Color,
+    containerColor: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeBg = if (hasDebtors) containerColor else Color(0xFFF8FAFC)
+    val activeBorder = if (hasDebtors) borderColor else Color(0xFFE2E8F0)
+    val barColor = if (hasDebtors) accentColor else Color(0xFFCBD5E1)
+    val titleColor = if (hasDebtors) accentColor else Color(0xFF64748B)
+    val osColor = if (hasDebtors) Color(0xFF0F172A) else Color(0xFF94A3B8)
+
+    Surface(
+        modifier = modifier
+            .heightIn(min = 58.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(13.dp),
+        color = activeBg,
+        shadowElevation = if (hasDebtors) 1.5.dp else 0.dp,
+        border = BorderStroke(1.dp, activeBorder)
+    ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .fillMaxHeight()
+                    .background(barColor)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    BerandaDebtorCountBadge(
+                        countText = debText,
+                        accentColor = if (hasDebtors) accentColor else Color(0xFF94A3B8),
+                        contentDescription = "Debitur $title",
+                        iconSize = 9.dp,
+                        fontSize = 9.5.sp,
+                        horizontalPadding = 5.5.dp,
+                        verticalPadding = 2.dp,
+                        showCheckWhenZero = true,
+                        isZero = !hasDebtors
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(5.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = osText,
+                        fontSize = adaptiveOsFontSize(osText, maxSp = 13f, minSp = 10.2f),
+                        lineHeight = 15.sp,
+                        letterSpacing = (-0.2).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = osColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Lihat $title",
+                        tint = if (hasDebtors) accentColor else Color(0xFF94A3B8),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun BerandaAlertMiniCard(
     title: String,
     osText: String,
@@ -7648,21 +8058,121 @@ private fun BerandaAlertMiniCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeBg = if (hasDebtors) containerColor else Color(0xFFF8FAFC)
+    val activeBorder = if (hasDebtors) borderColor else Color(0xFFE2E8F0)
+    val titleColor = if (hasDebtors) accentColor else Color(0xFF64748B)
+    val osColor = if (hasDebtors) Color(0xFF0F172A) else Color(0xFF94A3B8)
+
     Surface(
         modifier = modifier
-            .heightIn(min = 42.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .heightIn(min = 60.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(13.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor)
+        shape = RoundedCornerShape(13.dp),
+        color = activeBg,
+        shadowElevation = if (hasDebtors) 1.dp else 0.dp,
+        border = BorderStroke(1.dp, activeBorder)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = titleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 4.dp)
+                )
+                BerandaDebtorCountBadge(
+                    countText = debText,
+                    accentColor = if (hasDebtors) accentColor else Color(0xFF94A3B8),
+                    contentDescription = "Debitur $title",
+                    iconSize = 8.5.dp,
+                    fontSize = 9.sp,
+                    horizontalPadding = 5.dp,
+                    verticalPadding = 1.5.dp,
+                    showCheckWhenZero = true,
+                    isZero = !hasDebtors
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = osText,
+                    fontSize = adaptiveOsFontSize(osText, maxSp = 12f, minSp = 9.5f),
+                    lineHeight = 14.sp,
+                    letterSpacing = (-0.2).sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = osColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = "Lihat $title",
+                    tint = if (hasDebtors) accentColor else Color(0xFF94A3B8),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BerandaWideAlertCard(
+    title: String,
+    subtitle: String,
+    osText: String,
+    debText: String,
+    hasDebtors: Boolean,
+    accentColor: Color,
+    containerColor: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeBg = if (hasDebtors) containerColor else Color(0xFFF8FAFC)
+    val activeBorder = if (hasDebtors) borderColor else Color(0xFFE2E8F0)
+    val titleColor = if (hasDebtors) accentColor else Color(0xFF64748B)
+    val osColor = if (hasDebtors) Color(0xFF0F172A) else Color(0xFF94A3B8)
+
+    Surface(
+        modifier = modifier
+            .heightIn(min = 54.dp)
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(13.dp),
+        color = activeBg,
+        shadowElevation = if (hasDebtors) 1.dp else 0.dp,
+        border = BorderStroke(1.dp, activeBorder)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 6.dp, vertical = 5.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -7670,34 +8180,50 @@ private fun BerandaAlertMiniCard(
             ) {
                 Text(
                     text = title,
-                    fontSize = 9.sp,
-                    lineHeight = 10.sp,
+                    fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = accentColor,
-                    maxLines = 2,
+                    color = titleColor,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-
                 Text(
-                    text = osText,
-                    fontSize = adaptiveOsFontSize(osText, maxSp = 10.5f, minSp = 7.6f),
-                    lineHeight = 12.sp,
-                    letterSpacing = (-0.35).sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFF0F172A),
+                    text = subtitle,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (hasDebtors) Color(0xFF64748B) else Color(0xFF94A3B8),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            BerandaDebtorCountBadge(
-                countText = debText,
-                accentColor = if (hasDebtors) accentColor else Color(0xFF94A3B8),
-                contentDescription = "Debitur $title",
-                iconSize = 7.5.dp,
-                fontSize = 8.sp,
-                horizontalPadding = 4.dp,
-                verticalPadding = 1.5.dp
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = osText,
+                    fontSize = adaptiveOsFontSize(osText, maxSp = 12.2f, minSp = 9.8f),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = osColor,
+                    maxLines = 1,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+                BerandaDebtorCountBadge(
+                    countText = debText,
+                    accentColor = if (hasDebtors) accentColor else Color(0xFF94A3B8),
+                    contentDescription = "Debitur $title",
+                    iconSize = 8.5.dp,
+                    fontSize = 9.sp,
+                    horizontalPadding = 5.dp,
+                    verticalPadding = 1.5.dp,
+                    showCheckWhenZero = true,
+                    isZero = !hasDebtors
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = "Lihat $title",
+                tint = if (hasDebtors) accentColor else Color(0xFF94A3B8),
+                modifier = Modifier.size(15.dp)
             )
         }
     }
