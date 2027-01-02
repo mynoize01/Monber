@@ -2047,80 +2047,95 @@ private fun UnitQualityCompactRow(
             }
         }
 
-        // Row 2: Full-width date rows so OS amount and Debtor/Percentage sit inline cleanly
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+        // Row 2: Horizontal side-by-side Akhir Bulan & Daily separated by a VerticalDivider (matching Realisasi & Net)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = akhirDate,
-                    fontSize = 8.5.sp,
-                    color = Color(0xFF64748B),
-                    maxLines = 1
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Rp ${formatIdrFull(akhirSummary.os, formatter)}",
-                        fontSize = 10.8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF334155),
+                        text = akhirDate,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF64748B),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${akhirSummary.debtors} Deb • ${formatPct(akhirPct)}",
-                        fontSize = 9.5.sp,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF64748B),
                         maxLines = 1
                     )
                 }
+                Text(
+                    text = "Rp ${formatIdrFull(akhirSummary.os, formatter)}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF334155),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
 
-            HorizontalDivider(color = Color(0xFFF1F5F9), thickness = 0.7.dp)
+            VerticalDivider(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                color = Color(0xFFE2E8F0),
+                thickness = 0.8.dp
+            )
 
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = dailyDate,
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = accentColor,
-                    maxLines = 1
-                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Rp ${formatIdrFull(dailySummary.os, formatter)}",
-                        fontSize = 10.8.sp,
-                        fontWeight = FontWeight.ExtraBold,
+                        text = dailyDate,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = accentColor,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${dailySummary.debtors} Deb • ${formatPct(dailyPct)}",
-                        fontSize = 9.5.sp,
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF334155),
                         maxLines = 1
                     )
                 }
+                Text(
+                    text = "Rp ${formatIdrFull(dailySummary.os, formatter)}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

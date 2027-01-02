@@ -164,6 +164,7 @@ Tgl {tanggal}
 {daftar_kolek}"""
 
 const val DEFAULT_COLLECTION_REPORT_URL = "https://docs.google.com/spreadsheets/d/18zR4oepaGYDB3JwHMnADk7Hp6UaZpqUZ/edit?gid=876709050#gid=876709050"
+const val DEFAULT_MASTER_LINK_URL = "https://docs.google.com/spreadsheets/d/1L6PP0qW-juAXIAIR4nghwjcwoEdeqE7_OMKZWwZyhKw/edit?usp=drive_link"
 
 class CustomerViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
@@ -262,7 +263,11 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
     }
 
     // Master Link (1-Link 3-column config sheet)
-    val masterLinkUrl = MutableStateFlow(sharedPrefs.getString("master_link_url", "") ?: "")
+    val masterLinkUrl = MutableStateFlow(
+        sharedPrefs.getString("master_link_url", "")
+            ?.ifBlank { DEFAULT_MASTER_LINK_URL }
+            ?: DEFAULT_MASTER_LINK_URL
+    )
     val isApplyingMasterLink = MutableStateFlow(false)
     val masterLinkStatusMessage = MutableStateFlow<Pair<Boolean, String>?>(null)
 
@@ -1355,7 +1360,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 val missingMonths = mutableListOf<Int>()
 
                 val hydratedCustomers = monthlyCustomersByMonth.value.toMutableMap()
-                val monthsNeedingRoom = (1..12).filter { m ->
+                val monthsNeedingRoom = (1..24).filter { m ->
                     val url = lw321AllUrls[m]?.value ?: ""
                     val isDirty = isMonthHistoryDirty(m, url)
                     !forceRefresh && !isDirty && (!updatedSummary.containsKey(m) || !updatedKolek.containsKey(m))
@@ -1398,11 +1403,12 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     }
                 }
                 if (forceRefresh && hasNetwork) {
-                    for (m in 1..12) {
-                        if (m !in missingMonths) missingMonths.add(m)
+                    for (m in 1..24) {
+                        val url = lw321AllUrls[m]?.value ?: ""
+                        if (url.isNotBlank() && m !in missingMonths) missingMonths.add(m)
                     }
                 } else if (hasNetwork) {
-                    for (m in 1..12) {
+                    for (m in 1..24) {
                         val url = lw321AllUrls[m]?.value ?: ""
                         if (url.isNotBlank() && isMonthHistoryDirty(m, url) && m !in missingMonths) {
                             missingMonths.add(m)
@@ -1933,7 +1939,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     val monthPeriodNeeded = (1..24).filter { m ->
                         val urlForM = lw321AllUrls[m]?.value?.trim() ?: ""
                         if (isMonthHistoryDirty(m, urlForM)) return@filter false
-                        val needSummary = m in 1..12 && (!updatedSummary.containsKey(m) || !updatedKolek.containsKey(m))
+                        val needSummary = !updatedSummary.containsKey(m) || !updatedKolek.containsKey(m)
                         val needCustomerSnap = m in recentEntityKeys && !hydratedMonthlyCustomers.containsKey(m)
                         val needOsFallback = (m in cachedHistoryMonths && m !in cachedHistoryMonthsWithOs) || m !in cachedHistoryMonths
                         needSummary || needCustomerSnap || needOsFallback
@@ -1956,10 +1962,10 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                 }
 
                 var monthlyChanged = false
-                for (m in (1..12).toSet() + recentEntityKeys) {
+                for (m in 1..24) {
                     val urlForM = lw321AllUrls[m]?.value?.trim() ?: ""
                     if (isMonthHistoryDirty(m, urlForM)) continue
-                    val needSummary = m in 1..12 && (!updatedSummary.containsKey(m) || !updatedKolek.containsKey(m))
+                    val needSummary = !updatedSummary.containsKey(m) || !updatedKolek.containsKey(m)
                     val needCustomerSnap = m in recentEntityKeys && !hydratedMonthlyCustomers.containsKey(m)
                     if (needSummary || needCustomerSnap) {
                         val cachedMonth = preloadedEntities[m].orEmpty()
@@ -3961,7 +3967,7 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
                     false
                 } else {
                     val custNormCif = normalizeCifLocal(cust.cif)
-                    custNormCif.isNotBlank() && (maxSaldoByNormCif[custNormCif] ?: 0.0) > 25000.0
+                    custNormCif.isNotBlank() && (maxSaldoByNormCif[custNormCif] ?: 0.0) > 25001.0
                 }
             }
         }
@@ -4833,6 +4839,9 @@ class CustomerViewModel(application: Application) : AndroidViewModel(application
         }
         if (collectionReportUrl.value.isBlank()) {
             saveLink("collection_report_url", DEFAULT_COLLECTION_REPORT_URL)
+        }
+        if (masterLinkUrl.value.isBlank()) {
+            saveMasterLinkUrl(DEFAULT_MASTER_LINK_URL)
         }
 
         loadTindakLanjutMap()

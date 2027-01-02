@@ -416,7 +416,7 @@ fun BerandaFilteredCustomerListPage(
             BerandaListFilterType.SEGMEN -> "Daftar Nasabah Segmen"
             BerandaListFilterType.REALISASI -> "Daftar Debitur Realisasi Kredit"
             BerandaListFilterType.PIPELINE -> "Kolek Lancar • <6 Bln, 1/2 Jangka Waktu & Lupus"
-            BerandaListFilterType.TUSIM -> "Tunggakan dengan Saldo Tabungan > Rp 25.000"
+            BerandaListFilterType.TUSIM -> "Tunggakan dengan Saldo Tabungan > Rp 25.001"
             BerandaListFilterType.TUCIL -> "Nominal Tunggakan di Bawah Rp 100.000"
             BerandaListFilterType.TUNGGAKAN_UNDER_6 -> "Pinjaman Usia < 6 Bulan yang Menunggak"
             BerandaListFilterType.NEW_SML -> "Akhir Bulan Lancar ke Daily SML"

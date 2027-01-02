@@ -234,6 +234,11 @@ private enum class BerandaChartTab(val label: String) {
     TREND_HEALTH("SML & NPL")
 }
 
+private enum class BerandaChartRangeMode(val label: String) {
+    REPORT_YEAR("Tahun Laporan"),
+    LAST_12_MONTHS("12 Bulan Terakhir")
+}
+
 private enum class PantauanCategory(
     val title: String,
     val subtitle: String,
@@ -243,7 +248,7 @@ private enum class PantauanCategory(
 ) {
     TUSIM(
         title = "Tusim",
-        subtitle = "Nasabah bertunggakan dengan saldo tabungan di atas Rp 25.000",
+        subtitle = "Nasabah bertunggakan dengan saldo tabungan di atas Rp 25.001",
         accentColor = Color(0xFF0F766E),
         containerColor = Color(0xFFF0FDFA),
         borderColor = Color(0xFF99F6E4)
@@ -529,7 +534,8 @@ fun BerandaScreenView(
         mutableStateOf(if (loggedInPN.isNotBlank()) BerandaScope.KELOLAAN else BerandaScope.UNIT)
     }
     var activeChartTab by remember { mutableStateOf(BerandaChartTab.REALISASI) }
-    val chartPeriodMonths = 12
+    var chartRangeMode by remember { mutableStateOf(BerandaChartRangeMode.REPORT_YEAR) }
+    var showChartRangeMenu by remember { mutableStateOf(false) }
     var selectedChartMonthIndex by remember { mutableIntStateOf(-1) }
     var showKualitasSheet by remember { mutableStateOf(false) }
     var showSegmenSheet by remember { mutableStateOf(false) }
@@ -709,10 +715,17 @@ fun BerandaScreenView(
         )
     }
 
-    // Build 3/6/9/12-month rolling timeline for Realisasi & Netdisburse
+    // Build Tahun Laporan (default) or 12-month rolling timeline for Realisasi & Netdisburse
+    val reportChartYear = remember(periodDateDaily, periodDateAkhirBulan, periodDateBulanLalu) {
+        val cal = Calendar.getInstance()
+        val activeDateRaw = periodDateDaily
+            .ifBlank { periodDateAkhirBulan.ifBlank { periodDateBulanLalu } }
+        DateTenorUtils.parseYearMonthDay(activeDateRaw)?.first ?: cal.get(Calendar.YEAR)
+    }
+
     val realisasiPoints = remember(
         effectiveScope,
-        chartPeriodMonths,
+        chartRangeMode,
         dashboardMonthlyRealisasi,
         summaryDaily,
         summaryAkhirBulan,
@@ -766,9 +779,16 @@ fun BerandaScreenView(
             }?.value ?: emptyList()
         }
 
-        // Fixed 12-month calendar range starting from January of the report year
-        (1..12).map { mo ->
-            val yr = endYear
+        val targetMonths: List<Pair<Int, Int>> = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
+            (-11..0).map { offset ->
+                val totalMonths = endYear * 12 + (endMonth - 1) + offset
+                totalMonths.floorDiv(12) to ((totalMonths % 12 + 12) % 12 + 1)
+            }
+        } else {
+            (1..12).map { mo -> endYear to mo }
+        }
+
+        targetMonths.map { (yr, mo) ->
             val snapshot = dashboardMonthlyRealisasi[yr * 100 + mo]
 
             val metrics = if (effectiveScope == BerandaScope.KELOLAAN) {
@@ -797,10 +817,10 @@ fun BerandaScreenView(
         }
     }
 
-    // Build 3/6/9/12-month historical SML & NPL trend timeline
+    // Build Tahun Laporan (default) or 12-month rolling historical SML & NPL trend timeline
     val kolekTrendPoints = remember(
         effectiveScope,
-        chartPeriodMonths,
+        chartRangeMode,
         dashboardMonthlySummary,
         dashboardMonthlyKolekSummary,
         dashboardMonthlyMantriSummary,
@@ -841,22 +861,42 @@ fun BerandaScreenView(
 
         val (endYear, endMonth) = dailyYm ?: akhirYm ?: blnLaluYm ?: (fallbackY to fallbackM)
 
-        // Fixed 12-month calendar range starting from January of the report year
-        (1..12).map { mo ->
-            val yr = endYear
-            val ym = yr to mo
+        val targetMonths: List<Pair<Int, Int>> = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
+            (-11..0).map { offset ->
+                val totalMonths = endYear * 12 + (endMonth - 1) + offset
+                totalMonths.floorDiv(12) to ((totalMonths % 12 + 12) % 12 + 1)
+            }
+        } else {
+            (1..12).map { mo -> endYear to mo }
+        }
 
-            val (totalOs, smlData, nplData) = if (mo > endMonth) {
+        val hasExtendedKeys = dashboardMonthlySummary.keys.any { it > 12 } ||
+            dashboardMonthlyKolekSummary.keys.any { it > 12 } ||
+            dashboardMonthlyMantriSummary.keys.any { it > 12 }
+
+        targetMonths.map { (yr, mo) ->
+            val ym = yr to mo
+            val isFuture = yr > endYear || (yr == endYear && mo > endMonth)
+            val preferredKey = if (yr % 2 == 0) mo + 12 else mo
+            val lookupKey: Int? = when {
+                dashboardMonthlySummary.containsKey(preferredKey) ||
+                    dashboardMonthlyKolekSummary.containsKey(preferredKey) ||
+                    dashboardMonthlyMantriSummary.containsKey(preferredKey) -> preferredKey
+                !hasExtendedKeys && yr == endYear -> mo
+                else -> null
+            }
+
+            val (totalOs, smlData, nplData) = if (isFuture) {
                 Triple(0.0, UnitSummaryData(), UnitSummaryData())
             } else if (effectiveScope == BerandaScope.KELOLAAN) {
                 val mantriDetail = when {
                     dailyYm == ym -> findMantriDetail(mantriSummaryDaily)
-                        ?: dashboardMonthlyMantriSummary[mo]?.let { findMantriDetail(it) }
+                        ?: lookupKey?.let { dashboardMonthlyMantriSummary[it] }?.let { findMantriDetail(it) }
                     akhirYm == ym -> findMantriDetail(mantriSummaryAkhirBulan)
-                        ?: dashboardMonthlyMantriSummary[mo]?.let { findMantriDetail(it) }
+                        ?: lookupKey?.let { dashboardMonthlyMantriSummary[it] }?.let { findMantriDetail(it) }
                     blnLaluYm == ym -> findMantriDetail(mantriSummaryBulanLalu)
-                        ?: dashboardMonthlyMantriSummary[mo]?.let { findMantriDetail(it) }
-                    else -> dashboardMonthlyMantriSummary[mo]?.let { findMantriDetail(it) }
+                        ?: lookupKey?.let { dashboardMonthlyMantriSummary[it] }?.let { findMantriDetail(it) }
+                    else -> lookupKey?.let { dashboardMonthlyMantriSummary[it] }?.let { findMantriDetail(it) }
                 }
                 if (mantriDetail != null) {
                     val tOs = mantriDetail.total.os.takeIf { it > 0.0 }
@@ -870,8 +910,8 @@ fun BerandaScreenView(
                     dailyYm == ym && summaryDaily.debtors > 0 -> summaryDaily to kolekSummaryDaily
                     akhirYm == ym && summaryAkhirBulan.debtors > 0 -> summaryAkhirBulan to kolekSummaryAkhirBulan
                     blnLaluYm == ym && summaryBulanLalu.debtors > 0 -> summaryBulanLalu to kolekSummaryBulanLalu
-                    else -> (dashboardMonthlySummary[mo] ?: UnitSummaryData()) to
-                        (dashboardMonthlyKolekSummary[mo] ?: KolekSummaryData())
+                    else -> (lookupKey?.let { dashboardMonthlySummary[it] } ?: UnitSummaryData()) to
+                        (lookupKey?.let { dashboardMonthlyKolekSummary[it] } ?: KolekSummaryData())
                 }
                 val tOs = uSum.os.takeIf { it > 0.0 }
                     ?: (kSum.lancar.os + kSum.sml.os + kSum.npl.os)
@@ -1331,7 +1371,7 @@ fun BerandaScreenView(
                 )
 
                 if (currentTunggakan > 0.0) {
-                    if (normCif.isNotBlank() && savingsSaldo > 25_000.0) {
+                    if (normCif.isNotBlank() && savingsSaldo > 25_001.0) {
                         tusimOs += currentOs
                         tusimCount++
                         tusimList.add(buildAlertItem())
@@ -2329,6 +2369,126 @@ fun BerandaScreenView(
                                 }
                             }
 
+                            Box {
+                                val reportYearShort = (reportChartYear % 100).toString().padStart(2, '0')
+                                val rangeLabel = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
+                                    "Thn '$reportYearShort"
+                                } else {
+                                    "12 Bln"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color.White.copy(alpha = 0.20f),
+                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f)),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable { showChartRangeMenu = true }
+                                        .testTag("beranda_chart_range_selector")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        modifier = Modifier.padding(start = 7.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = rangeLabel,
+                                            fontSize = 9.2.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Default.KeyboardArrowDown,
+                                            contentDescription = "Pilih rentang waktu grafik",
+                                            tint = Color.White.copy(alpha = 0.90f),
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showChartRangeMenu,
+                                    onDismissRequest = { showChartRangeMenu = false },
+                                    containerColor = Color.White
+                                ) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Tahun Laporan $reportChartYear",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.Medium
+                                                },
+                                                color = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
+                                                    Color(0xFF005FAF)
+                                                } else {
+                                                    Color(0xFF1E293B)
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
+                                                    Color(0xFF005FAF)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            chartRangeMode = BerandaChartRangeMode.REPORT_YEAR
+                                            selectedChartMonthIndex = -1
+                                            selectedTrendMonthIndex = -1
+                                            showChartRangeMenu = false
+                                        },
+                                        modifier = Modifier.testTag("chart_range_report_year")
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "12 Bulan Terakhir",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
+                                                    FontWeight.Bold
+                                                } else {
+                                                    FontWeight.Medium
+                                                },
+                                                color = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
+                                                    Color(0xFF005FAF)
+                                                } else {
+                                                    Color(0xFF1E293B)
+                                                }
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.Check,
+                                                contentDescription = null,
+                                                tint = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
+                                                    Color(0xFF005FAF)
+                                                } else {
+                                                    Color.Transparent
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            chartRangeMode = BerandaChartRangeMode.LAST_12_MONTHS
+                                            selectedChartMonthIndex = -1
+                                            selectedTrendMonthIndex = -1
+                                            showChartRangeMenu = false
+                                        },
+                                        modifier = Modifier.testTag("chart_range_last_12_months")
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
@@ -2885,7 +3045,7 @@ fun BerandaScreenView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .heightIn(min = 82.dp)
+                            .heightIn(min = 68.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(14.dp))
                             .testTag("beranda_kunjungan_button")
@@ -2898,27 +3058,37 @@ fun BerandaScreenView(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .background(kunjIconBg, RoundedCornerShape(9.dp)),
+                                        .size(28.dp)
+                                        .background(kunjIconBg, RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.EventNote,
                                         contentDescription = "Rencana Kunjungan",
                                         tint = kunjAccent,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
+                                Text(
+                                    text = "Rencana Kunjungan",
+                                    fontSize = 11.2.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (hasKunjungan) Color(0xFF7C2D12) else Color(0xFF334155),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 if (loggedInPN.isNotBlank()) {
                                     BerandaDebtorCountBadge(
                                         countText = formatter.format(kunjunganKeys.size),
@@ -2930,37 +3100,27 @@ fun BerandaScreenView(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 Text(
-                                    text = "Rencana Kunjungan",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (hasKunjungan) Color(0xFF7C2D12) else Color(0xFF334155),
+                                    text = if (loggedInPN.isBlank()) "Login PN dulu" else "Tgl $activeVisitDateStr",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (hasKunjungan) Color(0xFF9A3412) else Color(0xFF64748B),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(fontFeatureSettings = "tnum")
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (loggedInPN.isBlank()) "Login PN dulu" else "Tgl $activeVisitDateStr",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (hasKunjungan) Color(0xFF9A3412) else Color(0xFF64748B),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                        style = TextStyle(fontFeatureSettings = "tnum")
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Buka Rencana Kunjungan",
-                                        tint = kunjAccent,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Buka Rencana Kunjungan",
+                                    tint = kunjAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
                         }
                     }
@@ -2972,7 +3132,7 @@ fun BerandaScreenView(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .heightIn(min = 82.dp)
+                            .heightIn(min = 68.dp)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(14.dp))
                             .testTag("beranda_kelolaan_card")
@@ -2985,27 +3145,37 @@ fun BerandaScreenView(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 11.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(30.dp)
-                                        .background(Color(0xFFEFF6FF), RoundedCornerShape(9.dp)),
+                                        .size(28.dp)
+                                        .background(Color(0xFFEFF6FF), RoundedCornerShape(8.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Groups,
                                         contentDescription = "Kelolaan Nasabah",
                                         tint = kelAccent,
-                                        modifier = Modifier.size(17.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                 }
+                                Text(
+                                    text = "Kelolaan Nasabah",
+                                    fontSize = 11.2.sp,
+                                    lineHeight = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF0F172A),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 if (loggedInPN.isNotBlank()) {
                                     BerandaDebtorCountBadge(
                                         countText = formatter.format(kelolaanActiveSummary.debtors),
@@ -3017,42 +3187,32 @@ fun BerandaScreenView(
                                 }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Kelolaan Nasabah",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF0F172A),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val kelSub = if (loggedInPN.isBlank()) {
-                                        "Login PN Mantri"
-                                    } else {
-                                        formatFullIdr(kelolaanActiveSummary.os, formatter)
-                                    }
-                                    Text(
-                                        text = kelSub,
-                                        fontSize = if (loggedInPN.isBlank()) 10.sp else adaptiveOsFontSize(kelSub, maxSp = 10.8f, minSp = 8.8f),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = if (loggedInPN.isBlank()) Color(0xFF64748B) else Color(0xFF005FAF),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                        style = TextStyle(fontFeatureSettings = "tnum")
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Buka Kelolaan",
-                                        tint = kelAccent,
-                                        modifier = Modifier.size(15.dp)
-                                    )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val kelSub = if (loggedInPN.isBlank()) {
+                                    "Login PN Mantri"
+                                } else {
+                                    formatFullIdr(kelolaanActiveSummary.os, formatter)
                                 }
+                                Text(
+                                    text = kelSub,
+                                    fontSize = if (loggedInPN.isBlank()) 10.sp else adaptiveOsFontSize(kelSub, maxSp = 10.8f, minSp = 8.8f),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (loggedInPN.isBlank()) Color(0xFF64748B) else Color(0xFF005FAF),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = "Buka Kelolaan",
+                                    tint = kelAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
                         }
                     }

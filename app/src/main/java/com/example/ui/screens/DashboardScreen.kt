@@ -645,7 +645,7 @@ fun DashboardScreen(
             val customerCifKey = clean.dropWhile { it == '0' }
             val savingsList = savingsMap[customerCifKey] ?: emptyList()
 
-            val matchedSavings = savingsList.filter { it.saldo > 25000.0 }
+            val matchedSavings = savingsList.filter { it.saldo > 25001.0 }
             for (saving in matchedSavings) {
                 result.add(
                     TusimPopupItem(
@@ -9166,7 +9166,7 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Daftar TUSIM (Simpanan > 25.000)",
+                            text = "Daftar TUSIM (Simpanan > 25.001)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF001C3B)
@@ -9186,7 +9186,7 @@ fun DashboardScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Tidak ada nasabah dengan simpanan > 25.000",
+                                text = "Tidak ada nasabah dengan simpanan > 25.001",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.Gray
                             )
