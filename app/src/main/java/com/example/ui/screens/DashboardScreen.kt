@@ -691,7 +691,7 @@ fun DashboardScreen(
     var minStartupSplashElapsed by remember { mutableStateOf(viewModel.hasShownStartupSplash) }
     LaunchedEffect(Unit) {
         if (!minStartupSplashElapsed) {
-            delay(3400L)
+            delay(4000L)
             minStartupSplashElapsed = true
         }
     }

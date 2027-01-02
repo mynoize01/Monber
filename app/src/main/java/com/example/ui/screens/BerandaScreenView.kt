@@ -535,7 +535,6 @@ fun BerandaScreenView(
     }
     var activeChartTab by remember { mutableStateOf(BerandaChartTab.REALISASI) }
     var chartRangeMode by remember { mutableStateOf(BerandaChartRangeMode.REPORT_YEAR) }
-    var showChartRangeMenu by remember { mutableStateOf(false) }
     var selectedChartMonthIndex by remember { mutableIntStateOf(-1) }
     var showKualitasSheet by remember { mutableStateOf(false) }
     var showSegmenSheet by remember { mutableStateOf(false) }
@@ -2340,10 +2339,8 @@ fun BerandaScreenView(
                             }
 
                             if (loggedInPN.isNotBlank()) {
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = Color.White.copy(alpha = 0.20f),
-                                    border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f)),
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(999.dp))
@@ -2358,39 +2355,59 @@ fun BerandaScreenView(
                                         }
                                         .testTag("beranda_scope_toggle")
                                 ) {
-                                    Text(
-                                        text = effectiveScope.label,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = Color.White.copy(alpha = 0.20f),
+                                        border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f)),
+                                        modifier = Modifier
+                                            .width(58.dp)
+                                            .height(22.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = effectiveScope.label,
+                                                fontSize = 9.2.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                maxLines = 1,
+                                                style = TextStyle(fontFeatureSettings = "tnum")
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
-                            Box {
-                                val reportYearShort = (reportChartYear % 100).toString().padStart(2, '0')
-                                val rangeLabel = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
-                                    "Thn '$reportYearShort"
-                                } else {
-                                    "12 Bln"
-                                }
+                            val reportYearShort = (reportChartYear % 100).toString().padStart(2, '0')
+                            val rangeLabel = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
+                                "Thn '$reportYearShort"
+                            } else {
+                                "12 Bln"
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        chartRangeMode = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
+                                            BerandaChartRangeMode.LAST_12_MONTHS
+                                        } else {
+                                            BerandaChartRangeMode.REPORT_YEAR
+                                        }
+                                        selectedChartMonthIndex = -1
+                                        selectedTrendMonthIndex = -1
+                                    }
+                                    .testTag("beranda_chart_range_selector")
+                            ) {
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
                                     color = Color.White.copy(alpha = 0.20f),
                                     border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f)),
                                     modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable { showChartRangeMenu = true }
-                                        .testTag("beranda_chart_range_selector")
+                                        .width(58.dp)
+                                        .height(22.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                        modifier = Modifier.padding(start = 7.dp, end = 4.dp, top = 3.dp, bottom = 3.dp)
-                                    ) {
+                                    Box(contentAlignment = Alignment.Center) {
                                         Text(
                                             text = rangeLabel,
                                             fontSize = 9.2.sp,
@@ -2399,93 +2416,7 @@ fun BerandaScreenView(
                                             maxLines = 1,
                                             style = TextStyle(fontFeatureSettings = "tnum")
                                         )
-                                        Icon(
-                                            imageVector = Icons.Default.KeyboardArrowDown,
-                                            contentDescription = "Pilih rentang waktu grafik",
-                                            tint = Color.White.copy(alpha = 0.90f),
-                                            modifier = Modifier.size(13.dp)
-                                        )
                                     }
-                                }
-                                DropdownMenu(
-                                    expanded = showChartRangeMenu,
-                                    onDismissRequest = { showChartRangeMenu = false },
-                                    containerColor = Color.White
-                                ) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Tahun Laporan $reportChartYear",
-                                                fontSize = 12.5.sp,
-                                                fontWeight = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
-                                                    FontWeight.Bold
-                                                } else {
-                                                    FontWeight.Medium
-                                                },
-                                                color = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
-                                                    Color(0xFF005FAF)
-                                                } else {
-                                                    Color(0xFF1E293B)
-                                                }
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = if (chartRangeMode == BerandaChartRangeMode.REPORT_YEAR) {
-                                                    Color(0xFF005FAF)
-                                                } else {
-                                                    Color.Transparent
-                                                },
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            chartRangeMode = BerandaChartRangeMode.REPORT_YEAR
-                                            selectedChartMonthIndex = -1
-                                            selectedTrendMonthIndex = -1
-                                            showChartRangeMenu = false
-                                        },
-                                        modifier = Modifier.testTag("chart_range_report_year")
-                                    )
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "12 Bulan Terakhir",
-                                                fontSize = 12.5.sp,
-                                                fontWeight = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
-                                                    FontWeight.Bold
-                                                } else {
-                                                    FontWeight.Medium
-                                                },
-                                                color = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
-                                                    Color(0xFF005FAF)
-                                                } else {
-                                                    Color(0xFF1E293B)
-                                                }
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = if (chartRangeMode == BerandaChartRangeMode.LAST_12_MONTHS) {
-                                                    Color(0xFF005FAF)
-                                                } else {
-                                                    Color.Transparent
-                                                },
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        },
-                                        onClick = {
-                                            chartRangeMode = BerandaChartRangeMode.LAST_12_MONTHS
-                                            selectedChartMonthIndex = -1
-                                            selectedTrendMonthIndex = -1
-                                            showChartRangeMenu = false
-                                        },
-                                        modifier = Modifier.testTag("chart_range_last_12_months")
-                                    )
                                 }
                             }
 

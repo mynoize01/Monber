@@ -22,16 +22,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowDropUp
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,15 +50,24 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.zIndex
 import com.example.ui.theme.BentoOnSurface
 import com.example.ui.theme.BentoOutlineVariant
@@ -87,6 +100,28 @@ fun PnLoginPopupDialog(
     var selectedOption by remember(initialOption) { mutableStateOf(initialOption) }
     var dropdownExpanded by remember { mutableStateOf(false) }
     var promptFontSize by remember { mutableStateOf(10.5.sp) }
+    var dropdownWidthPx by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val abovePositionProvider = remember(density) {
+        val gapPx = with(density) { 12.dp.roundToPx() }
+        val topMarginPx = with(density) { 8.dp.roundToPx() }
+        object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize
+            ): IntOffset {
+                val x = anchorBounds.left.coerceIn(
+                    0,
+                    (windowSize.width - popupContentSize.width).coerceAtLeast(0)
+                )
+                val y = (anchorBounds.top - popupContentSize.height - gapPx)
+                    .coerceAtLeast(topMarginPx)
+                return IntOffset(x, y)
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -137,6 +172,11 @@ fun PnLoginPopupDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
+                                    .onGloballyPositioned { coords ->
+                                        if (coords.size.width > 0) {
+                                            dropdownWidthPx = coords.size.width
+                                        }
+                                    }
                                     .clip(RoundedCornerShape(50))
                                     .background(Color.White)
                                     .border(
@@ -214,77 +254,102 @@ fun PnLoginPopupDialog(
                                 }
                             }
 
-                            DropdownMenu(
-                                expanded = dropdownExpanded,
-                                onDismissRequest = { dropdownExpanded = false },
-                                modifier = Modifier
-                                    .background(Color.White)
-                                    .widthIn(min = 240.dp, max = 360.dp)
-                                    .heightIn(max = 260.dp)
-                                    .testTag("pn_login_dropdown_menu")
-                            ) {
-                                if (mantriOptions.isEmpty()) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "Data mantri belum tersedia. Sinkronkan data terlebih dahulu.",
-                                                fontSize = 12.sp,
-                                                color = Color(0xFF64748B)
-                                            )
-                                        },
-                                        onClick = { dropdownExpanded = false }
-                                    )
-                                } else {
-                                    mantriOptions.forEachIndexed { idx, option ->
-                                        val isSelected = selectedOption == option
-                                        DropdownMenuItem(
-                                            onClick = {
-                                                selectedOption = option
-                                                dropdownExpanded = false
-                                            },
+                            if (dropdownExpanded) {
+                                Popup(
+                                    popupPositionProvider = abovePositionProvider,
+                                    onDismissRequest = { dropdownExpanded = false },
+                                    properties = PopupProperties(focusable = true)
+                                ) {
+                                    val popupWidthModifier = if (dropdownWidthPx > 0) {
+                                        Modifier.width(with(density) { dropdownWidthPx.toDp() })
+                                    } else {
+                                        Modifier.fillMaxWidth()
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, Color(0xFFD6E0EA)),
+                                        shadowElevation = 10.dp,
+                                        modifier = popupWidthModifier
+                                            .heightIn(max = 260.dp)
+                                            .testTag("pn_login_dropdown_menu")
+                                    ) {
+                                        Column(
                                             modifier = Modifier
-                                                .background(if (isSelected) Color(0xFFEBF5FF) else Color.White)
-                                                .testTag("pn_login_option_$idx"),
-                                            text = {
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                .fillMaxWidth()
+                                                .verticalScroll(rememberScrollState())
+                                        ) {
+                                            if (mantriOptions.isEmpty()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clickable { dropdownExpanded = false }
+                                                        .padding(horizontal = 16.dp, vertical = 14.dp)
                                                 ) {
-                                                    Column(
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .padding(end = 8.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = option.name,
-                                                            fontSize = 13.5.sp,
-                                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                            color = if (isSelected) BentoPrimary else BentoOnSurface,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                    Text(
+                                                        text = "Data mantri belum tersedia. Sinkronkan data terlebih dahulu.",
+                                                        fontSize = 12.sp,
+                                                        color = Color(0xFF64748B)
+                                                    )
+                                                }
+                                            } else {
+                                                mantriOptions.forEachIndexed { idx, option ->
+                                                    val isSelected = selectedOption == option
+                                                    if (idx > 0) {
+                                                        HorizontalDivider(
+                                                            color = Color(0xFFF1F5F9),
+                                                            thickness = 0.7.dp
                                                         )
-                                                        if (option.pn.isNotBlank()) {
+                                                    }
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 48.dp)
+                                                            .background(if (isSelected) Color(0xFFEBF5FF) else Color.White)
+                                                            .clickable {
+                                                                selectedOption = option
+                                                                dropdownExpanded = false
+                                                            }
+                                                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                                                            .testTag("pn_login_option_$idx"),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .padding(end = 8.dp)
+                                                        ) {
                                                             Text(
-                                                                text = "PN ${option.pn}",
-                                                                fontSize = 10.5.sp,
-                                                                fontWeight = FontWeight.Medium,
-                                                                color = Color(0xFF64748B),
-                                                                maxLines = 1
+                                                                text = option.name,
+                                                                fontSize = 13.5.sp,
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                                color = if (isSelected) BentoPrimary else BentoOnSurface,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                            if (option.pn.isNotBlank()) {
+                                                                Text(
+                                                                    text = "PN ${option.pn}",
+                                                                    fontSize = 10.5.sp,
+                                                                    fontWeight = FontWeight.Medium,
+                                                                    color = Color(0xFF64748B),
+                                                                    maxLines = 1
+                                                                )
+                                                            }
+                                                        }
+                                                        if (isSelected) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = "Terpilih",
+                                                                tint = BentoPrimary,
+                                                                modifier = Modifier.size(16.dp)
                                                             )
                                                         }
                                                     }
-                                                    if (isSelected) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.Check,
-                                                            contentDescription = "Terpilih",
-                                                            tint = BentoPrimary,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    }
                                                 }
                                             }
-                                        )
+                                        }
                                     }
                                 }
                             }
